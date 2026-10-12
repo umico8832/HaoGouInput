@@ -149,12 +149,12 @@ def build(destination, namespace):
     for key in ["NSContactsUsageDescription","NSMicrophoneUsageDescription","NSAppleEventsUsageDescription"]: d.pop(key,None)
     info.write_bytes(plistlib.dumps(d, sort_keys=False))
     resources = destination / "Contents/Resources"
-    shutil.copy2(ROOT/"build/assets/HaoGou.icns",resources/"HaoGou.icns")
-    shutil.copy2(ROOT/"build/assets/HaoGou.icns",resources/"sogou.icns")
+    shutil.copy2(ROOT/"build/assets/HaoGouSettings.icns",resources/"HaoGou.icns")
+    shutil.copy2(ROOT/"build/assets/HaoGouSettings.icns",resources/"sogou.icns")
     for filename,size in [("statusIconSogouApp.png",16),("statusIconSogouApp@2x.png",32)]:
         shutil.copy2(ROOT/("build/assets/HaoGouMark"+str(size)+".png"),resources/filename)
-    for filename,source in [("alert_logo.png","icon_128x128.png"),("alert_logo@2x.png","icon_128x128@2x.png")]:
-        shutil.copy2(ROOT/"build/assets/HaoGou.iconset"/source,resources/filename)
+    for filename in ["alert_logo.png","alert_logo@2x.png"]:
+        shutil.copy2(ROOT/"build/assets"/filename,resources/filename)
     for p in list(resources.iterdir()):
         if p.name.startswith(("login_", "user_btn_")) or p.name in {"SGLogoutWindowController.nib", "SGSyncRuleWindowController.nib", "networkFail.html", "offline.html"}:
             if p.is_dir(): shutil.rmtree(p)

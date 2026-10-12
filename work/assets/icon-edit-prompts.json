@@ -1,0 +1,27 @@
+{
+  "tool": "imagegen built-in",
+  "method": "Image edits provided lettering references; SVG cleanup preserves the original icon palettes, alpha silhouettes, native sizes and glyph footprints.",
+  "requests": [
+    {
+      "asset": "haogou-color-h.png",
+      "request_summary": "Replace the white S with a flowing bold H; preserve the original tilted orange gradient square, rounded corners, transparent exterior and red-orange letter shadow.",
+      "prompt": "Edit target: the attached original application icon. Precise letter replacement only: replace the white capital S with a capital H. Preserve the existing original Sogou icon style exactly: same counterclockwise tilted orange rounded square, identical square silhouette and corner radius, same orange gradient (peach orange upper area to vivid orange bottom), same placement and scale, same transparent exterior, same white ribbon-like bold letter treatment, same red-orange offset drop shadow/extrusion behind the white letter. Design the H to belong to the exact same custom letter family as this S: heavy, flowing, gently curved strokes, rounded internal transitions, subtly slanted geometry, broad white bands, angled terminal cuts matching the S. A clean unmistakable uppercase H, with two upright strokes and a connecting middle stroke, not an ordinary typed sans-serif H. Keep the original tile unchanged; change only the letter and its matching existing shadow. Full 1024x1024 square icon with exactly the same original margins and orientation. No paw, no animal, no extra decoration, no text besides H, no new color palette, no border, no background beyond the transparent exterior. This is a production icon, retain crisp original vector-like edges."
+    },
+    {
+      "asset": "haogou-mono-h.png",
+      "request_summary": "Replace the dark S with an H of the same heavy flowing oblique style; preserve the upright light rounded square, flat monochrome treatment, margins and transparent exterior.",
+      "prompt": "Use case: precise-object-edit / letter replacement. Image 1 is the exact monochrome icon EDIT TARGET; image 2 is supporting reference for the new custom H letter family only. Create the standalone edited icon from image 1: preserve its upright light gray/off-white rounded square, its exact corner rounding, proportions and flat monochrome appearance, replacing only the dark S inside with a dark H. The H must use the same heavy, flowing, subtly oblique custom lettering style as the S: bold rounded strokes, softly curved internal junctions, slightly angled stroke ends. Refer to the flowing H in image 2, but remove its tile rotation and colored shadow; adapt it to the subtle italic style of the monochrome S. Keep the original square upright, not tilted. Preserve identical glyph scale and spacing, centered within the square. Isolate the icon, remove only the surrounding dark screenshot background and export transparent outside the rounded square. The icon must be a crisp, flat vector-like monochrome mark at high resolution, no grain, no texture, no extraneous pixels, no border or drop shadow, no orange or blue, no paw. The only letter is uppercase H. The square and letter should have the same exact styling as the original S icon."
+    },
+    {
+      "asset": "haogou-flat-h.png",
+      "request_summary": "Replace only S with H in the original flat settings icon; preserve warm orange palette, counterclockwise tilt, corner rounding and flat treatment without shadow.",
+      "prompt": "Precise edit of image 1, the ORIGINAL FLAT SETTINGS ICON. Image 2 is the same original flat logo at another size. Image 3 is supporting reference for the new H family only. Replace only the white S with a white uppercase H. Keep the original orange rounded-square tile, its counterclockwise tilt, corner roundness, warm orange palette, subtle original color variation, exact proportions and transparent exterior. Preserve the clean FLAT graphic treatment of images 1 and 2: no extrusion, no offset shadow behind the letter, no border, no grain, no texture. The H should be a matching custom flowing bold letter: thick white strokes, curved joins and gently angled stroke ends, subtly slanted consistently with the original S. Adapt the H in image 3 to the thinner, compact flat-letter treatment of images 1 and 2 rather than importing its shadow. Keep the original tile unchanged and use the same original margins and glyph footprint. One standalone icon on true transparent background, crisp edges, no stray pixels, no additional symbols, no paw. Only change S to H, with the original style preserved."
+    }
+  ],
+  "production_vector": "haogou-letter-h.svg",
+  "variants": [
+    "original-style main app icon with shadow",
+    "original-style flat settings and alert icons",
+    "original-style monochrome menu and status icons"
+  ]
+}

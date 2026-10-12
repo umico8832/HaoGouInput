@@ -13,12 +13,13 @@
 
 - 现有离线版基于搜狗 Mac 6.25.1.11973，保留原输入引擎二进制和词库；现有自编代码负责精简补丁、兼容层、设置界面和本地统计。
 - 本项目尚未获得搜狗的完整原始源码。反汇编、符号资料和以后生成的反编译伪代码须明确标注其性质。
-- 当前工程版本为 0.5.0，配置入口是 `work/project.json`，构建为 `work/build/HaoGouInput.app`。v0.4 和此前安装包继续保留。
+- 当前工程版本为 0.5.1，配置入口是 `work/project.json`，构建为 `work/build/HaoGouInput.app`。v0.5.0、v0.4 和此前安装包继续保留。
+- 图标遵循用户要求：保留原版的圆角、倾斜、配色、阴影及字母风格，只把 S 改为 H。禁止重新使用爪印或另行更换视觉风格。字母轮廓为 `work/assets/haogou-letter-h.svg`，原版外轮廓和色卡由 `work/build_assets.swift` 读取备份并保留。
 - 对外名称、主程序、设置程序、动态库及系统注册标识已改为 HaoGou / 好狗。原生类名、资源索引、双拼方案名称和来源标识按兼容需要保留，禁止无差别替换。
 - `/Library/Input Methods/SogouInput.app` 是原版，须保持不变；`/Library/Input Methods/SGOffInput.app` 是已安装的离线版。
 - 好狗安装到 `~/Library/Input Methods/HaoGouInput.app`，数据已迁移到 `~/Library/Application Support/HaoGouInput/InputMethod/HaoGouPY`，43 个迁移文件逐个校验一致。
 - SGOff 数据目录是指向好狗目录的兼容链接，新目录内 SGOffPY 指向 HaoGouPY；原引擎路径逻辑仍使用该隔离名称。迁移前数据和 v0.4 程序保存在 `work/private/pre-haogou-v0.4/`。
-- 用户已要求本轮跳过需要重新登录的系统启用步骤；0.5.0 的真实键盘上屏和统计增量验收尚未完成，不能把后台引擎测试当作前台验收。
+- 用户已要求跳过需要重新登录的系统启用步骤；0.5 系列的真实键盘上屏和统计增量验收尚未完成，不能把后台引擎测试当作前台验收。
 
 ## 工具与验证
 

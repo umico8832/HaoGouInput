@@ -172,6 +172,7 @@ def main():
     assets.mkdir(exist_ok=True)
     subprocess.run(["xcrun", "swift", str(ROOT/"build_assets.swift"), str(assets)], check=True)
     subprocess.run(["iconutil", "-c", "icns", str(assets/"HaoGou.iconset"), "-o", str(assets/"HaoGou.icns")], check=True)
+    subprocess.run(["iconutil", "-c", "icns", str(assets/"HaoGouSettings.iconset"), "-o", str(assets/"HaoGouSettings.icns")], check=True)
     if DEST.exists(): shutil.rmtree(DEST)
     DEST.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ditto", str(SOURCE), str(DEST)], check=True)
@@ -313,6 +314,7 @@ def main():
         p.write_bytes(plistlib.dumps(strings,sort_keys=False))
     for name in ["HaoGou.icns","HaoGouMenu.pdf"]: shutil.copy2(assets/name, resources/name)
     shutil.copy2(assets/"HaoGou.icns",resources/"sogou.icns")
+    shutil.copy2(assets/"HaoGouMenu.pdf",resources/"menubarpinyin.pdf")
     import build_preferences
     build_preferences.build(project.SETTINGS,"SGOff")
     if "SogouPreference.app" in removed: removed.remove("SogouPreference.app")

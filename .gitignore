@@ -18,4 +18,8 @@
 !/work/assets/
 /work/assets/*
 !/work/assets/*.svg
+!/work/assets/haogou-color-h.png
+!/work/assets/haogou-flat-h.png
+!/work/assets/haogou-mono-h.png
+!/work/assets/icon-edit-prompts.json
 
