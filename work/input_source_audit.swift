@@ -6,7 +6,7 @@ func value(_ source: TISInputSource, _ key: CFString) -> Any? {
     return Unmanaged<CFTypeRef>.fromOpaque(pointer).takeUnretainedValue()
 }
 
-let identifiers = ["com.sogou.inputmethod.sogou", "dev.sgoff.inputmethod.sogou"]
+let identifiers = ["com.sogou.inputmethod.sogou", "dev.sgoff.inputmethod.sogou", "dev.haogou.inputmethod"]
 let fields: [(String, CFString)] = [
     ("id", kTISPropertyInputSourceID),
     ("bundle", kTISPropertyBundleID),

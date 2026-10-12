@@ -92,7 +92,7 @@ __attribute__((constructor)) static void InstallContactProbe(void) {
             Dl_info info;
             // Only wrap the denial shim; never call an unguarded system accessor.
             if (!dladdr((const void *)guard,&info) || !info.dli_fname ||
-                (!strstr(info.dli_fname,"SGOff.dylib") && !strstr(info.dli_fname,"SGOffPrefs.dylib"))) _exit(76);
+                (!strstr(info.dli_fname,"HaoGou.dylib") && !strstr(info.dli_fname,"HaoGouPrefs.dylib"))) _exit(76);
             AddressBookGuards[index++]=method_setImplementation(method,(IMP)CountAddressBook);
         }
         if (getenv("SGOFF_CONTACTS_PREFS")) {

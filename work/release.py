@@ -1,0 +1,83 @@
+import argparse
+import ast
+import hashlib
+import json
+import pathlib
+import subprocess
+import tempfile
+
+import project
+
+ROOT = project.ROOT
+
+
+def digest(path):
+    result = hashlib.sha256()
+    with path.open("rb") as handle:
+        for data in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+            result.update(data)
+    return result.hexdigest()
+
+
+def build_hashes():
+    return {str(p.relative_to(project.APP)): digest(p)
+            for p in sorted(project.APP.rglob("*")) if p.is_file() and not p.is_symlink()}
+
+
+def verify():
+    import run_contacts_tests
+    import run_layout_tests
+    for path in ROOT.glob("*.py"):
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(project.APP)], check=True)
+    test = run_contacts_tests.TEST
+    run_contacts_tests.prepare()
+    executable = test / "local-regressions"
+    subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min="+project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-framework", "Foundation", "-framework", "AppKit", str(ROOT/"local_regressions.mm"), str(ROOT/"statistics_storage.mm"), str(ROOT/"ui_helpers.mm"), "-o", str(executable)], check=True)
+    subprocess.run([str(executable), str(test/"regressions")], check=True)
+    results = {
+        "regressions": json.loads((test/"regressions/summary.json").read_text()),
+        "training": run_contacts_tests.phase("training", train=True),
+        "restart": run_contacts_tests.phase("restart"),
+        "settings": run_contacts_tests.phase("settings", settings=True),
+        "layout": run_layout_tests.run(test, run_contacts_tests.PROFILE),
+    }
+    results["project"] = project.CONFIG
+    results["test_directory"] = str(test)
+    results["build_hashes"] = build_hashes()
+    results["keyboard_frontend"] = "pending user-approved real keyboard acceptance"
+    results["status"] = "backend_verified"
+    path = ROOT/"build/verification.json"
+    path.write_text(json.dumps(results, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+    print(json.dumps({"backend_verified": True, "report": str(path)}, ensure_ascii=False))
+
+
+def package():
+    report_path = ROOT/"build/verification.json"
+    report = json.loads(report_path.read_text())
+    if report["build_hashes"] != build_hashes():
+        raise SystemExit("Build changed after verification; rerun checks")
+    outputs = ROOT.parent/"outputs"
+    archive = outputs/("HaoGouInput-"+project.CONFIG["version"]+"-arm64.zip")
+    if archive.exists():
+        raise SystemExit("Release archive exists; preserve it before replacing")
+    subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(project.APP), str(archive)], check=True)
+    with tempfile.TemporaryDirectory(prefix="haogou-archive-", dir=ROOT/"private") as temporary:
+        subprocess.run(["ditto", "-x", "-k", str(archive), temporary], check=True)
+        extracted = pathlib.Path(temporary)/project.APP.name
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(extracted)], check=True)
+        extracted_hashes = {str(p.relative_to(extracted)): digest(p) for p in sorted(extracted.rglob("*")) if p.is_file() and not p.is_symlink()}
+        if extracted_hashes != report["build_hashes"]:
+            raise SystemExit("Extracted archive differs from verified build")
+    checksum = digest(archive)
+    (outputs/("SHA256-HaoGouInput-"+project.CONFIG["version"]+".txt")).write_text(checksum+"  "+archive.name+"\n")
+    report["archive"] = {"name": archive.name, "sha256": checksum, "extraction_verified": True, "personal_data_included": False}
+    (outputs/("HaoGouInput-"+project.CONFIG["version"]+"-验证.json")).write_text(json.dumps(report, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+    print(json.dumps({"archive": str(archive), "sha256": checksum}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["verify", "package"])
+    args = parser.parse_args()
+    verify() if args.action == "verify" else package()

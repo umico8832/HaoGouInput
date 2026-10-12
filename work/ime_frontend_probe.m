@@ -28,7 +28,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     self.report[@"original_source_restored"]=@([SourceID(current) isEqualToString:SourceID(OriginalSource)]);
     if (current) CFRelease(current);
     self.report[@"text"]=self.text.string ?: @"";
-    self.report[@"passed"]=@([self.text.string isEqualToString:@"中国"]);
+    self.report[@"passed"]=@([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:@"中国"]);
     NSData *data=[NSJSONSerialization dataWithJSONObject:self.report options:NSJSONWritingPrettyPrinted error:nil];
     [data writeToFile:ReportPath atomically:YES];
     [self.window close];
@@ -41,7 +41,7 @@ static NSString *SourceID(TISInputSourceRef source) {
         return;
     }
     TISInputSourceRef current=TISCopyCurrentKeyboardInputSource();
-    BOOL correct=[SourceID(current) isEqualToString:@"dev.sgoff.inputmethod.sogou.pinyin"];
+    BOOL correct=[SourceID(current) isEqualToString:@"dev.haogou.inputmethod.pinyin"];
     if (current) CFRelease(current);
     if (!correct) {
         self.report[@"status"]=@"input source changed; no further test input sent";
@@ -71,7 +71,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     self.report[@"original_source"]=SourceID(OriginalSource);
     OSStatus registration=TISRegisterInputSource((__bridge CFURLRef)[NSURL fileURLWithPath:AppPath]);
     self.report[@"registration_status"]=@(registration);
-    NSDictionary *bundleFilter=@{(__bridge NSString *)kTISPropertyBundleID:@"dev.sgoff.inputmethod.sogou"};
+    NSDictionary *bundleFilter=@{(__bridge NSString *)kTISPropertyBundleID:@"dev.haogou.inputmethod"};
     CFArrayRef bundleSources=TISCreateInputSourceList((__bridge CFDictionaryRef)bundleFilter,true);
     if (bundleSources) {
         for (CFIndex i=0;i<CFArrayGetCount(bundleSources);i++) {
@@ -80,7 +80,7 @@ static NSString *SourceID(TISInputSourceRef source) {
         }
         CFRelease(bundleSources);
     }
-    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:@"dev.sgoff.inputmethod.sogou.pinyin"};
+    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:@"dev.haogou.inputmethod.pinyin"};
     CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true);
     if (!sources || CFArrayGetCount(sources)==0) {
         self.report[@"status"]=@"isolated input source unavailable";
@@ -91,7 +91,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     TISInputSourceRef target=(TISInputSourceRef)CFArrayGetValueAtIndex(sources,0);
     self.report[@"enable_status"]=@(TISEnableInputSource(target));
     self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(80,80,580,250) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-    self.window.title=@"离线输入法自动验收";
+    self.window.title=@"好狗输入法验收";
     self.text=[[NSTextView alloc] initWithFrame:self.window.contentView.bounds];
     self.text.font=[NSFont systemFontOfSize:20];
     self.window.contentView=self.text;
@@ -103,7 +103,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     CFRelease(sources);
     if (selection!=noErr) { self.report[@"status"]=@"selection failed"; [self finish]; return; }
     self.report[@"context_source_before"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
-    self.text.inputContext.selectedKeyboardInputSource=@"dev.sgoff.inputmethod.sogou.pinyin";
+    self.text.inputContext.selectedKeyboardInputSource=@"dev.haogou.inputmethod.pinyin";
     [self.text.inputContext activate];
     self.report[@"context_source_after"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
     self.report[@"status"]=@"completed";

@@ -4,12 +4,14 @@
 #import <objc/runtime.h>
 #include <initializer_list>
 #include <unistd.h>
+#import "ui_helpers.h"
 
 static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
 static IMP OriginalAnimationRect;
 static const CGFloat SettingsContentWidth=540;
 static const char StatisticsViewKey=1, StatisticsTimerKey=2;
 static const char CommonSizeKey=3;
+static const char NaturalContentSizeKey=4, SaveStatusObserverKey=5;
 static __weak id ActiveSettingsController;
 
 @interface SGOfflinePreferencesRuntime : NSObject
@@ -44,6 +46,7 @@ static void RegisterLocalProviders(id self, SEL selector) {
 static NSRect FixedAnimationRect(id self,SEL selector,NSRect content) {
     NSRect frame=((NSRect(*)(id,SEL,NSRect))OriginalAnimationRect)(self,selector,content);
     NSWindow *panel=Object(self,"m_panel");
+    if (panel) objc_setAssociatedObject(panel,&NaturalContentSizeKey,[NSValue valueWithSize:content.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     frame.size.width=SettingsContentWidth;
     if (panel) {
         frame.origin.x=panel.frame.origin.x;
@@ -87,7 +90,7 @@ static void PruneView(NSView *view) {
 static void PruneWindows(void) {
     for (NSWindow *window in NSApp.windows) {
         if (window.toolbar) {
-            window.title=@"搜狗离线精简设置";
+            window.title=[HAOGOU_DISPLAY_NAME stringByAppendingString:@"设置"];
             window.toolbar.allowsUserCustomization=NO;
         }
         PruneView(window.contentView);
@@ -112,6 +115,7 @@ static void PruneAppearance(id controller) {
 @property(strong) NSTextField *today;
 @property(strong) NSTextField *total;
 @property(strong) NSTextField *status;
+@property BOOL saveFailed;
 - (void)refresh;
 @end
 @implementation SGOfflineStatisticsView
@@ -135,15 +139,25 @@ static void PruneAppearance(id controller) {
         self.today.font=[NSFont monospacedDigitSystemFontOfSize:40 weight:NSFontWeightMedium];
         self.total.font=self.today.font;
         [self label:@"沿用输入法的计字规则，记录保存在本机。" frame:NSMakeRect(40,top-192,frame.size.width-80,24) size:13];
-        self.status=[self label:@"切换到离线输入法后更新。" frame:NSMakeRect(40,top-230,frame.size.width-80,24) size:12];
+        self.status=[self label:@"切换到好狗输入法后更新。" frame:NSMakeRect(40,top-230,frame.size.width-80,24) size:12];
         self.status.textColor=NSColor.secondaryLabelColor;
+        __weak SGOfflineStatisticsView *weakSelf=self;
+        id observer=[[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.statisticsSaveStatus" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            weakSelf.saveFailed=![note.userInfo[@"saved"] boolValue];
+            if (weakSelf.saveFailed) weakSelf.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
+            else [weakSelf refresh];
+        }];
+        objc_setAssociatedObject(self,&SaveStatusObserverKey,observer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self refresh];
     }
     return self;
 }
+- (void)dealloc {
+    id observer=objc_getAssociatedObject(self,&SaveStatusObserverKey);
+    if (observer) [[NSDistributedNotificationCenter defaultCenter] removeObserver:observer];
+}
 - (void)refresh {
-    NSString *scope=[NSBundle.mainBundle.bundleIdentifier hasPrefix:@"dev.sgtry."]?@"dev.sgtry":@"dev.sgoff";
-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[scope stringByAppendingString:@".requestLocalStatistics"] object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.requestLocalStatistics" object:nil];
     NSString *path=[ProfileRoot() stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
     NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
     NSNumber *total=snapshot[@"total"], *today=snapshot[@"today"];
@@ -152,19 +166,24 @@ static void PruneAppearance(id controller) {
     NSString *currentDay=[day stringFromDate:NSDate.date];
     if (![snapshot[@"day"] isEqualToString:currentDay]) today=@0;
     NSNumberFormatter *number=[NSNumberFormatter new]; number.numberStyle=NSNumberFormatterDecimalStyle;
-    self.today.stringValue=[number stringFromNumber:today];
-    self.total.stringValue=[number stringFromNumber:total];
+    HaoGouFitNumber(self.today,[number stringFromNumber:today]);
+    HaoGouFitNumber(self.total,[number stringFromNumber:total]);
     NSDate *updated=snapshot[@"updated"];
     if ([updated isKindOfClass:[NSDate class]]) {
         NSDateFormatter *clock=[NSDateFormatter new]; clock.dateFormat=@"HH:mm:ss";
         self.status.stringValue=[NSString stringWithFormat:@"最近更新：%@",[clock stringFromDate:updated]];
     }
+    if (self.saveFailed) self.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
 }
 @end
 
 static void ShowStatistics(id controller) {
     NSWindow *previousPanel=Object(controller,"m_panel");
+    HaoGouUnwrapPanel(previousPanel);
     NSRect previousFrame=previousPanel.frame;
+    NSValue *commonSize=objc_getAssociatedObject(controller,&CommonSizeKey);
+    SGOfflineStatisticsView *previousStatistics=objc_getAssociatedObject(controller,&StatisticsViewKey);
+    if (commonSize && previousPanel.contentView==previousStatistics) [previousPanel setContentSize:commonSize.sizeValue];
     ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
     NSWindow *panel=Object(controller,"m_panel");
     if (!panel) return;
@@ -184,23 +203,31 @@ static void ShowStatistics(id controller) {
     }
     [view refresh];
     PruneWindows();
+    objc_setAssociatedObject(panel,&NaturalContentSizeKey,[NSValue valueWithSize:NSMakeSize(SettingsContentWidth,370)],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    HaoGouFitPanel(panel,NSMakeSize(SettingsContentWidth,370),(panel.screen ?: NSScreen.mainScreen).visibleFrame);
 }
 static void SwitchTab(id self, SEL selector, NSInteger index) {
     if (index<0 || index>3) return;
     if (index==0) { ShowStatistics(self); return; }
     NSWindow *panel=Object(self,"m_panel");
+    HaoGouUnwrapPanel(panel);
     SGOfflineStatisticsView *statistics=objc_getAssociatedObject(self,&StatisticsViewKey);
     if (panel.contentView==statistics) {
         NSView *common=Object(Object(self,"commonViewViewController"),"view");
         if (common) {
-            panel.contentView=common; common.hidden=NO;
             NSValue *size=objc_getAssociatedObject(self,&CommonSizeKey);
-            if (size) [panel setContentSize:size.sizeValue];
+            if (size) {
+                [panel setContentSize:size.sizeValue];
+                objc_setAssociatedObject(panel,&NaturalContentSizeKey,size,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            panel.contentView=common; common.hidden=NO;
         }
     }
     ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(self,selector,index);
     PruneAppearance(self);
     PruneWindows();
+    NSValue *natural=objc_getAssociatedObject(panel,&NaturalContentSizeKey);
+    HaoGouFitPanel(panel,natural?natural.sizeValue:panel.contentView.bounds.size,(panel.screen ?: NSScreen.mainScreen).visibleFrame);
 }
 static void RefreshTab(id self, SEL selector, int index) {
     if (index==4 || index==5) return;
@@ -240,8 +267,7 @@ static void InitPage(id self, SEL selector) {
     }];
     objc_setAssociatedObject(self,&StatisticsTimerKey,timer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PruneWindows();
-    NSString *scope=[NSBundle.mainBundle.bundleIdentifier hasPrefix:@"dev.sgtry."]?@"dev.sgtry":@"dev.sgoff";
-    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[scope stringByAppendingString:@".openLocalStatistics"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.openLocalStatistics" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
         NSToolbarItem *item=Object(weakController,"itemUser");
         NSToolbar *bar=Object(weakController,"m_toolbar");
         bar.selectedItemIdentifier=item.itemIdentifier;

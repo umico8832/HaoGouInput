@@ -9,12 +9,13 @@ import struct
 import subprocess
 
 import lief
+import project
 
 ROOT = pathlib.Path(__file__).resolve().parent
 BACKUP = ROOT / "private/backup-6.25.1.11973"
 SOURCE = BACKUP / "SogouInput.app"
-DEST = ROOT / "build/SGOffInput.app"
-IDENTIFIER = "dev.sgoff.inputmethod.sogou"
+DEST = project.APP
+IDENTIFIER = project.CONFIG["bundle_identifier"]
 
 RET = bytes.fromhex("c0035fd6")
 FALSE = bytes.fromhex("000080d2c0035fd6")
@@ -166,6 +167,11 @@ def method_types():
 def main():
     if not json.loads((BACKUP / "verified.json").read_text())["program_verified"]:
         raise SystemExit("Verified original backup is required.")
+    header = project.write_runtime_header()
+    assets = ROOT / "build/assets"
+    assets.mkdir(exist_ok=True)
+    subprocess.run(["xcrun", "swift", str(ROOT/"build_assets.swift"), str(assets)], check=True)
+    subprocess.run(["iconutil", "-c", "icns", str(assets/"HaoGou.iconset"), "-o", str(assets/"HaoGou.icns")], check=True)
     if DEST.exists(): shutil.rmtree(DEST)
     DEST.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ditto", str(SOURCE), str(DEST)], check=True)
@@ -222,13 +228,13 @@ def main():
         if b"com.sogou." in new: new = new.replace(b"com.sogou.",b"dev.sgoff.")
         if b"gSogouNotify" in new: new = new.replace(b"gSogouNotify",b"gSGOffNotify")
         if b"kSogouNotify" in new: new = new.replace(b"kSogouNotify",b"kSGOffNotify")
-        if value == b"Sogou_InputMethod_Connection": new = b"SGOff_InputMethod_Connection"
+        if value == b"Sogou_InputMethod_Connection": new = project.CONFIG["connection_name"].encode()
         if value == b"Sogou": new = b"SGOff"
         if value == b"SogouPY": new = b"SGOffPY"
-        if len(new) != len(value): raise SystemExit("Namespace patch changed string length.")
+        if len(new) > len(value): raise SystemExit("Namespace patch exceeds string storage.")
         if new != value:
-            native[offset+cursor:offset+cursor+len(value)] = new
-            string_changes.append({"offset":offset+cursor,"before":value.decode("utf8","replace"),"after":new.decode("utf8","replace")})
+            constant_lengths = project.rewrite_short_cstring(native,binary,offset+cursor,value,new)
+            string_changes.append({"offset":offset+cursor,"before":value.decode("utf8","replace"),"after":new.decode("utf8","replace"),"constant_lengths_updated":constant_lengths})
         cursor += len(value)+1
 
     magic, cpu, subtype, kind, ncmds, sizeofcmds, flags, reserved = struct.unpack_from("<8I",native)
@@ -240,7 +246,7 @@ def main():
             name_offset = struct.unpack_from("<I",native,position+8)[0]
             old = bytes(native[position+name_offset:position+size]).split(b"\0")[0]
             if any(x in old for x in [b"BeaconAPI_Base",b"SocketRocket",b"CrashReporter",b"libnetworkbase"]):
-                new = b"@rpath/SGOff.dylib\0"
+                new = b"@rpath/HaoGou.dylib\0"
                 room = size-name_offset
                 if len(new)>room: raise SystemExit("Dylib load command has insufficient space.")
                 native[position+name_offset:position+size] = new+b"\0"*(room-len(new))
@@ -248,14 +254,14 @@ def main():
         position += size
     if len(libraries)!=4: raise SystemExit("Unexpected third-party dependency count.")
 
-    core = DEST / "Contents/MacOS/SGOffInput"
+    core = DEST / "Contents/MacOS" / project.CONFIG["name"]
     core.write_bytes(native)
     core.chmod(0o755)
     (DEST / "Contents/MacOS/SogouInput").unlink()
     frameworks = DEST / "Contents/Frameworks"
     shutil.rmtree(frameworks)
     frameworks.mkdir()
-    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min=13.0","-std=c++17","-fobjc-arc","-dynamiclib","-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/SGOff.dylib",str(ROOT/"offline_compatibility.mm"),"-o",str(frameworks/"SGOff.dylib")],check=True)
+    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
     removed = []
     for p in list((DEST / "Contents").iterdir()):
         if p.suffix==".app" or p.name in ["SogouHelper","SogouInstallerSelector","SogouLauncher","SogouProcessInfo","SogouServices","SogouXdelta","CodeResources","_CodeSignature"]:
@@ -278,30 +284,39 @@ def main():
     info = DEST / "Contents/Info.plist"
     data = plistlib.loads(info.read_bytes())
     data["CFBundleIdentifier"] = IDENTIFIER
-    data["CFBundleExecutable"] = "SGOffInput"
-    data["CFBundleName"] = "SGOffInput"
-    data["CFBundleDisplayName"] = "搜狗离线精简"
-    data["InputMethodConnectionName"] = "SGOff_InputMethod_Connection"
+    data["CFBundleExecutable"] = project.CONFIG["name"]
+    data["CFBundleName"] = project.CONFIG["name"]
+    data["CFBundleDisplayName"] = project.CONFIG["display_name"]
+    # Preserve native version metadata while versioning the wrapper separately.
+    data["HaoGouProjectVersion"] = project.CONFIG["version"]
+    data["HaoGouProjectBuild"] = project.CONFIG["build_number"]
+    data["LSMinimumSystemVersion"] = project.CONFIG["minimum_macos"]
+    data["CFBundleIconFile"] = "HaoGou.icns"
+    data["InputMethodConnectionName"] = project.CONFIG["connection_name"]
     modes = data["ComponentInputModeDict"]
     old_mode = modes["tsInputModeListKey"].pop("com.sogou.inputmethod.pinyin")
-    old_mode["TISInputSourceID"] = IDENTIFIER+".pinyin"
-    modes["tsInputModeListKey"]["dev.sgoff.inputmethod.pinyin"] = old_mode
-    modes["tsVisibleInputModeOrderedArrayKey"] = ["dev.sgoff.inputmethod.pinyin"]
-    for k in ["CFBundleURLTypes","SUFeedURL","SUEnableAutomaticChecks","NSContactsUsageDescription"]: data.pop(k,None)
+    old_mode["TISInputSourceID"] = project.CONFIG["input_source_identifier"]
+    for key in ["tsInputModeAlternateMenuIconFileKey","tsInputModeMenuIconFileKey","tsInputModePaletteIconFileKey"]:
+        old_mode[key] = "HaoGouMenu.pdf"
+    modes["tsInputModeListKey"][project.CONFIG["mode_identifier"]] = old_mode
+    modes["tsVisibleInputModeOrderedArrayKey"] = [project.CONFIG["mode_identifier"]]
+    for k in ["CFBundleURLTypes","SUFeedURL","SUEnableAutomaticChecks","NSContactsUsageDescription","NSMicrophoneUsageDescription","NSAppleEventsUsageDescription"]: data.pop(k,None)
     info.write_bytes(plistlib.dumps(data,sort_keys=False))
     for p in resources.glob("*.lproj/InfoPlist.strings"):
         strings = json.loads(subprocess.check_output(["plutil","-convert","json","-o","-",str(p)],text=True))
-        strings["CFBundleName"] = "搜狗离线精简"
-        strings["CFBundleDisplayName"] = "搜狗离线精简"
-        strings.pop("NSContactsUsageDescription",None)
+        strings["CFBundleName"] = project.CONFIG["display_name"]
+        strings["CFBundleDisplayName"] = project.CONFIG["display_name"]
+        for key in ["NSContactsUsageDescription","NSMicrophoneUsageDescription","NSAppleEventsUsageDescription"]: strings.pop(key,None)
         for k in list(strings):
             if k.endswith(".pinyin"): strings.pop(k)
-        strings["dev.sgoff.inputmethod.pinyin"] = "搜狗离线精简"
+        strings[project.CONFIG["mode_identifier"]] = project.CONFIG["display_name"]
         p.write_bytes(plistlib.dumps(strings,sort_keys=False))
+    for name in ["HaoGou.icns","HaoGouMenu.pdf"]: shutil.copy2(assets/name, resources/name)
+    shutil.copy2(assets/"HaoGou.icns",resources/"sogou.icns")
     import build_preferences
-    build_preferences.build(DEST/"Contents/SGOffPreference.app","SGOff")
+    build_preferences.build(project.SETTINGS,"SGOff")
     if "SogouPreference.app" in removed: removed.remove("SogouPreference.app")
-    subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(frameworks/"SGOff.dylib")],check=True)
+    subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(frameworks/"HaoGou.dylib")],check=True)
     subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(DEST)],check=True)
     subprocess.run(["codesign","--verify","--deep","--strict",str(DEST)],check=True)
     hooks = [
@@ -316,7 +331,9 @@ def main():
     report["local_settings_restored"]=True
     report["local_statistics_restored"]=True
     report["contacts_disabled"]=True
-    report["trial_version"]="v0.3"
+    report["trial_version"]="v"+project.CONFIG["version"]
+    report["project"] = project.CONFIG
+    report["compatibility_namespace"] = "SGOff"
     (ROOT/"build/patch-manifest.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
     print(json.dumps({"app":str(DEST),"method_patches":len(changes),"namespace_patches":len(string_changes),"removed_components":len(removed),"original_network_libraries_removed":len(libraries),"status":"unvalidated prototype"},ensure_ascii=False))
 

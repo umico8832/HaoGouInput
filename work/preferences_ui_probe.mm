@@ -2,6 +2,14 @@
 #import <Foundation/Foundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "ui_helpers.h"
+#include <initializer_list>
+
+static void NoActivation(id object,SEL selector,BOOL flag) {}
+static void NoOrdering(id object,SEL selector,id sender) {}
+static BOOL BackgroundPolicy(id object,SEL selector,NSApplicationActivationPolicy policy) {
+    return YES;
+}
 
 static NSMutableArray *Results;
 static NSUInteger LayoutStep;
@@ -61,5 +69,12 @@ static void InspectPage(NSInteger index) {
     } else if (index+1<(NSInteger)toolbar.items.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,400*NSEC_PER_MSEC),dispatch_get_main_queue(),^{InspectPage(index+1);});
 }
 __attribute__((constructor)) static void BeginInspection(void) {
+    [NSApplication.sharedApplication setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    class_replaceMethod(NSApplication.class,sel_registerName("activateIgnoringOtherApps:"),(IMP)NoActivation,"v20@0:8B16");
+    class_replaceMethod(NSApplication.class,sel_registerName("setActivationPolicy:"),(IMP)BackgroundPolicy,"B24@0:8q16");
+    for (const char *selector : {"makeKeyAndOrderFront:","orderFront:","orderFrontRegardless"}) {
+        Method method=class_getInstanceMethod(NSWindow.class,sel_registerName(selector));
+        if (method) class_replaceMethod(NSWindow.class,sel_registerName(selector),(IMP)NoOrdering,method_getTypeEncoding(method));
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{InspectPage(0);});
 }

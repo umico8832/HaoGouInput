@@ -8,6 +8,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <objc/message.h>
+#import "statistics_storage.h"
 
 static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
@@ -34,12 +35,12 @@ static void DisableSystemAddressBook(void) {
 
 #ifndef SG_OFF_PREFERENCES
 static void OpenLocalPreferences(BOOL statistics) {
-    NSString *path=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/SGOffPreference.app"];
+    NSString *path=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:[@"Contents/" stringByAppendingString:HAOGOU_SETTINGS_BUNDLE]];
     NSWorkspaceOpenConfiguration *configuration=[NSWorkspaceOpenConfiguration configuration];
     configuration.arguments=@[@"-SGPreferences",@"-1"];
     configuration.environment=@{@"SGOFF_SETTINGS_TAB":statistics?@"0":@"1"};
     [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
-        if (app && statistics) [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.sgoff.openLocalStatistics" object:nil];
+        if (app && statistics) [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.openLocalStatistics" object:nil];
     }];
 }
 static void OpenSettingsAction(id self,SEL selector,id sender) { OpenLocalPreferences(NO); }
@@ -60,7 +61,10 @@ static void WriteLocalStatistics(void) {
     if ([previous[@"total"] isEqual:@(total)] && [previous[@"today"] isEqual:@(today)] && [previous[@"day"] isEqual:day]) return;
     Class persistence=objc_getClass("SGDictPersistence");
     if (persistence) ((void(*)(id,SEL))objc_msgSend)((id)persistence,sel_registerName("saveUsrDict"));
-    [@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date} writeToFile:path atomically:YES];
+    NSError *error=nil;
+    BOOL saved=HaoGouSaveStatistics(@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date},path,&error);
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.statisticsSaveStatus" object:nil
+        userInfo:@{@"saved":@(saved)} deliverImmediately:YES];
 }
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
     ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
@@ -76,7 +80,7 @@ static NSString *OfflineInputSourceName(id object, SEL selector) {
     NSString *identifier=raw?[(__bridge NSString *)raw copy]:@"";
     CFRelease(source);
     // The private checker expects this fixed name; identify the isolated source by ID before returning its marker.
-    return [identifier isEqualToString:@"dev.sgoff.inputmethod.sogou.pinyin"]?@"搜狗拼音":identifier;
+    return [identifier isEqualToString:HAOGOU_INPUT_SOURCE]?@"搜狗拼音":identifier;
 }
 
 static NSMenu *OfflineInputMenu(id object, SEL selector) {
@@ -158,11 +162,11 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         OriginalDeactivateServer=method_setImplementation(class_getInstanceMethod(controller,sel_registerName("deactivateServer:")),(IMP)DeactivateAndSaveStatistics);
         class_addMethod(controller,sel_registerName("SGOffOpenSettings:"),(IMP)OpenSettingsAction,"v@:@");
         class_addMethod(controller,sel_registerName("SGOffOpenStatistics:"),(IMP)OpenStatisticsAction,"v@:@");
-        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.sgoff.requestLocalStatistics" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){WriteLocalStatistics();}];
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.requestLocalStatistics" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){WriteLocalStatistics();}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             WriteLocalStatistics();
             [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
-                if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"dev.sgoff.SGOffPreference"].count>0) WriteLocalStatistics();
+                if ([NSRunningApplication runningApplicationsWithBundleIdentifier:HAOGOU_SETTINGS_IDENTIFIER].count>0) WriteLocalStatistics();
                 else {
                     id source=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputSourceSwitch"),sel_registerName("sharedInstance"));
                     if (((BOOL(*)(id,SEL))objc_msgSend)(source,sel_registerName("isUsingSogou"))) WriteLocalStatistics();
