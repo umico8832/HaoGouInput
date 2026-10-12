@@ -1,0 +1,267 @@
+#import <AppKit/AppKit.h>
+#import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <initializer_list>
+#include <unistd.h>
+
+static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
+static IMP OriginalAnimationRect;
+static const CGFloat SettingsContentWidth=540;
+static const char StatisticsViewKey=1, StatisticsTimerKey=2;
+static const char CommonSizeKey=3;
+static __weak id ActiveSettingsController;
+
+@interface SGOfflinePreferencesRuntime : NSObject
++ (id)currentController;
+@end
+@implementation SGOfflinePreferencesRuntime
++ (id)currentController { return ActiveSettingsController; }
+@end
+
+static id Object(id receiver, const char *selector) {
+    SEL sel=sel_registerName(selector);
+    return [receiver respondsToSelector:sel]?((id(*)(id,SEL))objc_msgSend)(receiver,sel):nil;
+}
+static void Void(id receiver, const char *selector, id value) {
+    SEL sel=sel_registerName(selector);
+    if ([receiver respondsToSelector:sel]) ((void(*)(id,SEL,id))objc_msgSend)(receiver,sel,value);
+}
+static NSString *ProfileRoot(void) {
+    id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
+    NSString *path=Object(config,"preferencefilePath");
+    return [path stringByDeletingLastPathComponent];
+}
+static id PreferenceGetter(id self, SEL selector, NSString *key) {
+    id value=((id(*)(id,SEL,id))OriginalPrefGetter)(self,selector,key);
+    if ([key isEqualToString:@"keyPreferenceTab"] && (!value || [value integerValue]<0 || [value integerValue]>3)) return @"1";
+    return value;
+}
+static void RegisterLocalProviders(id self, SEL selector) {
+    ((void(*)(id,SEL))OriginalRegisterProviders)(self,selector);
+    for (const char *setter : {"setNetworkProvider:","setStatisticsProvider:","setScookieProvider:","setSogouServicesProvider:"}) Void(self,setter,nil);
+}
+static NSRect FixedAnimationRect(id self,SEL selector,NSRect content) {
+    NSRect frame=((NSRect(*)(id,SEL,NSRect))OriginalAnimationRect)(self,selector,content);
+    NSWindow *panel=Object(self,"m_panel");
+    frame.size.width=SettingsContentWidth;
+    if (panel) {
+        frame.origin.x=panel.frame.origin.x;
+        frame.origin.y=NSMaxY(panel.frame)-frame.size.height;
+    }
+    return frame;
+}
+
+static BOOL NoncoreText(NSString *text) {
+    for (NSString *word in @[@"语音",@"斗图",@"表情",@"手写",@"截图",@"OCR",@"图片转文字",@"文字识别",@"翻译",@"通讯录",@"皮肤商城",@"随机换肤",@"更多皮肤",@"云候选",@"云输入",@"云计算",@"检查更新",@"版本更新",@"自动更新",@"升级提醒",@"升级提示",@"皮肤推荐",@"推荐皮肤",@"跨设备",@"账号",@"帐号",@"登录",@"同步",@"反馈",@"官网",@"知乎",@"访问权限",@"辅助功能授权"])
+        if ([text containsString:word]) return YES;
+    return NO;
+}
+static BOOL NoncoreAction(SEL selector) {
+    if (!selector) return NO;
+    NSString *name=NSStringFromSelector(selector);
+    for (NSString *word in @[@"speech",@"emoji",@"picface",@"handwriting",@"ocr",@"skinsegmentedctrlclick",@"contact",@"contanc",@"contance"]) if ([name.lowercaseString containsString:word]) return YES;
+    static NSSet *actions;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{actions=[NSSet setWithArray:@[
+        @"setSpeechStatusItemState:",@"setPicFaceStatusItemState:",@"setShopStatusItemState:",
+        @"setKeyEnableZhihu:",@"changeZhihu:",@"onClickEnableAccsAuth:",
+        @"setKeyEmojiSwitch:",@"setKeySpeechSwitch:",@"setKeyPicFaceSwitch:",@"setKeyHandWritingSwitch:",@"setKeyOCRSwitch:",
+        @"setCloudStatusState:",@"setEmojiStatusState:",@"setTextFaceStatusState:",
+        @"setVersionUpdateNotice:",@"skinRecommendNotice:",@"moreSkin:",@"randomSkinChangeAction:"
+    ]];});
+    return [actions containsObject:name];
+}
+static void PruneView(NSView *view) {
+    for (NSView *child in [view.subviews copy]) {
+        NSString *text=@"";
+        if ([child isKindOfClass:[NSButton class]]) text=[(NSButton *)child title] ?: @"";
+        if ([child isKindOfClass:[NSTextField class]] && ![(NSTextField *)child isEditable]) text=[(NSTextField *)child stringValue] ?: @"";
+        BOOL remove=NoncoreText(text);
+        if ([child isKindOfClass:[NSControl class]]) remove|=NoncoreAction([(NSControl *)child action]);
+        if ([child isKindOfClass:[NSPopUpButton class]]) for (NSMenuItem *item in [(NSPopUpButton *)child itemArray]) remove|=NoncoreAction(item.action);
+        if (remove) { child.hidden=YES; if ([child isKindOfClass:[NSControl class]]) [(NSControl *)child setEnabled:NO]; }
+        PruneView(child);
+    }
+}
+static void PruneWindows(void) {
+    for (NSWindow *window in NSApp.windows) {
+        if (window.toolbar) {
+            window.title=@"搜狗离线精简设置";
+            window.toolbar.allowsUserCustomization=NO;
+        }
+        PruneView(window.contentView);
+    }
+}
+static void PruneAppearance(id controller) {
+    id keys=Object(controller,"m_controllerKeyPress");
+    for (const char *getter : {"m_keyEmojiSwitchBtn","m_keySpeechSwitchBtn","m_keySpeechSwitchTextField","m_keyPicFaceSwitchBtn","m_keyHandWritingSwitchBtn","keyScreenshotSwitchBtn","keyOCRSwitchBtn"}) {
+        NSView *view=Object(keys,getter);
+        if ([view isKindOfClass:[NSView class]]) view.hidden=YES;
+    }
+    id facade=Object(controller,"m_controllerFacadeSet");
+    NSView *gallery=Object(facade,"skinBgView");
+    if ([gallery isKindOfClass:[NSView class]]) gallery.hidden=YES;
+    NSView *preview=Object(facade,"m_skinPreView");
+    if ([preview isKindOfClass:[NSView class]]) preview.hidden=YES;
+    NSTableView *table=Object(facade,"m_skinTableView");
+    if ([table isKindOfClass:[NSTableView class]]) table.enclosingScrollView.hidden=YES;
+}
+
+@interface SGOfflineStatisticsView : NSView
+@property(strong) NSTextField *today;
+@property(strong) NSTextField *total;
+@property(strong) NSTextField *status;
+- (void)refresh;
+@end
+@implementation SGOfflineStatisticsView
+- (NSTextField *)label:(NSString *)text frame:(NSRect)frame size:(CGFloat)size {
+    NSTextField *field=[NSTextField labelWithString:text];
+    field.frame=frame; field.font=[NSFont systemFontOfSize:size];
+    field.textColor=NSColor.labelColor;
+    [self addSubview:field]; return field;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+    self=[super initWithFrame:frame];
+    if (self) {
+        CGFloat top=frame.size.height-70;
+        CGFloat right=frame.size.width/2+20;
+        CGFloat column=frame.size.width/2-56;
+        [self label:@"本地字数统计" frame:NSMakeRect(36,top,frame.size.width-72,32) size:24];
+        [self label:@"今日输入" frame:NSMakeRect(40,top-74,column,25) size:15];
+        [self label:@"累计输入" frame:NSMakeRect(right,top-74,column,25) size:15];
+        self.today=[self label:@"—" frame:NSMakeRect(38,top-132,column,52) size:40];
+        self.total=[self label:@"—" frame:NSMakeRect(right-2,top-132,column,52) size:40];
+        self.today.font=[NSFont monospacedDigitSystemFontOfSize:40 weight:NSFontWeightMedium];
+        self.total.font=self.today.font;
+        [self label:@"沿用输入法的计字规则，记录保存在本机。" frame:NSMakeRect(40,top-192,frame.size.width-80,24) size:13];
+        self.status=[self label:@"切换到离线输入法后更新。" frame:NSMakeRect(40,top-230,frame.size.width-80,24) size:12];
+        self.status.textColor=NSColor.secondaryLabelColor;
+        [self refresh];
+    }
+    return self;
+}
+- (void)refresh {
+    NSString *scope=[NSBundle.mainBundle.bundleIdentifier hasPrefix:@"dev.sgtry."]?@"dev.sgtry":@"dev.sgoff";
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[scope stringByAppendingString:@".requestLocalStatistics"] object:nil];
+    NSString *path=[ProfileRoot() stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
+    NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
+    NSNumber *total=snapshot[@"total"], *today=snapshot[@"today"];
+    if (![total isKindOfClass:[NSNumber class]] || ![today isKindOfClass:[NSNumber class]]) return;
+    NSDateFormatter *day=[NSDateFormatter new]; day.dateFormat=@"yyyy-MM-dd";
+    NSString *currentDay=[day stringFromDate:NSDate.date];
+    if (![snapshot[@"day"] isEqualToString:currentDay]) today=@0;
+    NSNumberFormatter *number=[NSNumberFormatter new]; number.numberStyle=NSNumberFormatterDecimalStyle;
+    self.today.stringValue=[number stringFromNumber:today];
+    self.total.stringValue=[number stringFromNumber:total];
+    NSDate *updated=snapshot[@"updated"];
+    if ([updated isKindOfClass:[NSDate class]]) {
+        NSDateFormatter *clock=[NSDateFormatter new]; clock.dateFormat=@"HH:mm:ss";
+        self.status.stringValue=[NSString stringWithFormat:@"最近更新：%@",[clock stringFromDate:updated]];
+    }
+}
+@end
+
+static void ShowStatistics(id controller) {
+    NSWindow *previousPanel=Object(controller,"m_panel");
+    NSRect previousFrame=previousPanel.frame;
+    ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
+    NSWindow *panel=Object(controller,"m_panel");
+    if (!panel) return;
+    if (!objc_getAssociatedObject(controller,&CommonSizeKey)) objc_setAssociatedObject(controller,&CommonSizeKey,[NSValue valueWithSize:panel.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGOfflineStatisticsView *view=objc_getAssociatedObject(controller,&StatisticsViewKey);
+    if (!view) {
+        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,370)];
+        objc_setAssociatedObject(controller,&StatisticsViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    panel.contentView=view;
+    [panel setContentSize:NSMakeSize(SettingsContentWidth,370)];
+    NSRect frame=panel.frame;
+    if (previousPanel) {
+        frame.origin.x=previousFrame.origin.x;
+        frame.origin.y=NSMaxY(previousFrame)-frame.size.height;
+        [panel setFrame:frame display:YES];
+    }
+    [view refresh];
+    PruneWindows();
+}
+static void SwitchTab(id self, SEL selector, NSInteger index) {
+    if (index<0 || index>3) return;
+    if (index==0) { ShowStatistics(self); return; }
+    NSWindow *panel=Object(self,"m_panel");
+    SGOfflineStatisticsView *statistics=objc_getAssociatedObject(self,&StatisticsViewKey);
+    if (panel.contentView==statistics) {
+        NSView *common=Object(Object(self,"commonViewViewController"),"view");
+        if (common) {
+            panel.contentView=common; common.hidden=NO;
+            NSValue *size=objc_getAssociatedObject(self,&CommonSizeKey);
+            if (size) [panel setContentSize:size.sizeValue];
+        }
+    }
+    ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(self,selector,index);
+    PruneAppearance(self);
+    PruneWindows();
+}
+static void RefreshTab(id self, SEL selector, int index) {
+    if (index==4 || index==5) return;
+    NSToolbar *toolbar=Object(self,"m_toolbar");
+    NSToolbarItem *item=Object(self,"itemUser");
+    if ([toolbar.selectedItemIdentifier isEqualToString:item.itemIdentifier]) { ShowStatistics(self); return; }
+    ((void(*)(id,SEL,int))OriginalRefreshTab)(self,selector,index);
+    PruneAppearance(self);
+    PruneWindows();
+}
+static void InitPage(id self, SEL selector) {
+    ActiveSettingsController=self;
+    ((void(*)(id,SEL))OriginalInitPage)(self,selector);
+    NSToolbar *toolbar=Object(self,"m_toolbar");
+    NSToolbarItem *statistics=Object(self,"itemUser");
+    if ([statistics isKindOfClass:[NSToolbarItem class]]) {
+        statistics.label=@"字数统计"; statistics.paletteLabel=@"字数统计"; statistics.toolTip=@"查看本地每日和累计字数";
+        statistics.image=[NSImage imageNamed:@"all_input_icon"];
+    }
+    NSToolbarItem *cross=Object(self,"itemCrossDevice");
+    NSToolbarItem *appearance=Object(self,"itemFacade");
+    for (NSInteger i=toolbar.items.count-1;i>=0;i--) {
+        NSString *identifier=toolbar.items[i].itemIdentifier;
+        if ([identifier isEqualToString:cross.itemIdentifier] || [identifier isEqualToString:appearance.itemIdentifier]) [toolbar removeItemAtIndex:i];
+    }
+    toolbar.allowsUserCustomization=NO;
+    NSWindow *panel=Object(self,"m_panel");
+    panel.contentMinSize=NSMakeSize(SettingsContentWidth,0);
+    panel.contentMaxSize=NSMakeSize(SettingsContentWidth,CGFLOAT_MAX);
+    __weak id weakController=self;
+    NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
+        id controller=weakController;
+        if (!controller) { [timer invalidate]; return; }
+        SGOfflineStatisticsView *view=objc_getAssociatedObject(controller,&StatisticsViewKey);
+        if (view.window.isVisible) [view refresh];
+        PruneWindows();
+    }];
+    objc_setAssociatedObject(self,&StatisticsTimerKey,timer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    PruneWindows();
+    NSString *scope=[NSBundle.mainBundle.bundleIdentifier hasPrefix:@"dev.sgtry."]?@"dev.sgtry":@"dev.sgoff";
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[scope stringByAppendingString:@".openLocalStatistics"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+        NSToolbarItem *item=Object(weakController,"itemUser");
+        NSToolbar *bar=Object(weakController,"m_toolbar");
+        bar.selectedItemIdentifier=item.itemIdentifier;
+        if (weakController) ShowStatistics(weakController);
+    }];
+    if ([[NSProcessInfo processInfo].environment[@"SGOFF_SETTINGS_TAB"] isEqualToString:@"0"]) {
+        toolbar.selectedItemIdentifier=statistics.itemIdentifier;
+        ShowStatistics(self);
+    }
+}
+__attribute__((constructor)) static void CustomizePreferences(void) {
+    Class config=objc_getClass("SGInputConfig");
+    OriginalPrefGetter=method_setImplementation(class_getInstanceMethod(config,sel_registerName("objectForKey:")),(IMP)PreferenceGetter);
+    Class cls=objc_getClass("SGPreferenceController");
+    Method animation=class_getInstanceMethod(cls,sel_registerName("getAnimationRc:"));
+    if (!animation || strcmp(method_getTypeEncoding(animation),"{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")!=0) _exit(75);
+    OriginalAnimationRect=method_setImplementation(animation,(IMP)FixedAnimationRect);
+    OriginalSwitchTab=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("toolbarWillSwitchToIndex:")),(IMP)SwitchTab);
+    OriginalInitPage=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("initLoadPage")),(IMP)InitPage);
+    OriginalRefreshTab=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("refreshTab:")),(IMP)RefreshTab);
+    Class service=objc_getClass("SGKernelService");
+    OriginalRegisterProviders=method_setImplementation(class_getInstanceMethod(service,sel_registerName("registerAllHostProviders")),(IMP)RegisterLocalProviders);
+}

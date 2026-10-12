@@ -1,0 +1,277 @@
+#import <Foundation/Foundation.h>
+#include <memory>
+#include <initializer_list>
+#include <pwd.h>
+#include <sandbox.h>
+#include <unistd.h>
+#import <objc/runtime.h>
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <objc/message.h>
+
+static IMP OriginalSettingGetter;
+static IMP OriginalInputMenu;
+static IMP OriginalDeactivateServer;
+
+static id OfflineAddressBook(id object, SEL selector) { return nil; }
+static void DisableSystemAddressBook(void) {
+    Class addressBook=objc_getClass("ABAddressBook");
+#ifndef SG_OFF_PREFERENCES
+    if (!addressBook) _exit(74);
+#endif
+    if (!addressBook) return;
+    for (const char *name : {"sharedAddressBook","addressBook"}) {
+        SEL selector=sel_registerName(name);
+        Method method=class_getClassMethod(addressBook,selector);
+        if (!method || method_getNumberOfArguments(method)!=2) _exit(74);
+        char *type=method_copyReturnType(method);
+        BOOL valid=type && type[0]=='@';
+        free(type);
+        if (!valid) _exit(74);
+        class_replaceMethod(object_getClass(addressBook),selector,(IMP)OfflineAddressBook,method_getTypeEncoding(method));
+    }
+}
+
+#ifndef SG_OFF_PREFERENCES
+static void OpenLocalPreferences(BOOL statistics) {
+    NSString *path=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/SGOffPreference.app"];
+    NSWorkspaceOpenConfiguration *configuration=[NSWorkspaceOpenConfiguration configuration];
+    configuration.arguments=@[@"-SGPreferences",@"-1"];
+    configuration.environment=@{@"SGOFF_SETTINGS_TAB":statistics?@"0":@"1"};
+    [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
+        if (app && statistics) [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.sgoff.openLocalStatistics" object:nil];
+    }];
+}
+static void OpenSettingsAction(id self,SEL selector,id sender) { OpenLocalPreferences(NO); }
+static void OpenStatisticsAction(id self,SEL selector,id sender) { OpenLocalPreferences(YES); }
+static void WriteLocalStatistics(void) {
+    Class stats=objc_getClass("SGEngineStats");
+    if (!stats) return;
+    NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)((id)stats,sel_registerName("totalInput"));
+    NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)((id)stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
+    if (total<0 || today<0) return;
+    id config=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputConfig"),sel_registerName("sharedInstance"));
+    NSString *prefs=((id(*)(id,SEL))objc_msgSend)(config,sel_registerName("preferencefilePath"));
+    NSString *path=[[prefs stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
+    if (!path) return;
+    NSDateFormatter *format=[NSDateFormatter new]; format.dateFormat=@"yyyy-MM-dd";
+    NSString *day=[format stringFromDate:NSDate.date];
+    NSDictionary *previous=[NSDictionary dictionaryWithContentsOfFile:path];
+    if ([previous[@"total"] isEqual:@(total)] && [previous[@"today"] isEqual:@(today)] && [previous[@"day"] isEqual:day]) return;
+    Class persistence=objc_getClass("SGDictPersistence");
+    if (persistence) ((void(*)(id,SEL))objc_msgSend)((id)persistence,sel_registerName("saveUsrDict"));
+    [@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date} writeToFile:path atomically:YES];
+}
+static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
+    ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
+    WriteLocalStatistics();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{WriteLocalStatistics();});
+}
+#endif
+
+static NSString *OfflineInputSourceName(id object, SEL selector) {
+    TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
+    if (!source) return @"";
+    CFStringRef raw=(CFStringRef)TISGetInputSourceProperty(source,kTISPropertyInputSourceID);
+    NSString *identifier=raw?[(__bridge NSString *)raw copy]:@"";
+    CFRelease(source);
+    // The private checker expects this fixed name; identify the isolated source by ID before returning its marker.
+    return [identifier isEqualToString:@"dev.sgoff.inputmethod.sogou.pinyin"]?@"搜狗拼音":identifier;
+}
+
+static NSMenu *OfflineInputMenu(id object, SEL selector) {
+    NSMenu *menu=((NSMenu *(*)(id,SEL))OriginalInputMenu)(object,selector);
+    NSMenu *visible=[menu copy];
+    NSSet *coreActions=[NSSet setWithArray:@[@"itemSwitchJF:",@"itemSwitchQB:",@"itemSwitchEngInput:",@"itemOpenPreference:"]];
+    for (NSMenuItem *item in [visible.itemArray copy]) {
+        if (item.isSeparatorItem || !item.action || ![coreActions containsObject:NSStringFromSelector(item.action)]) [visible removeItem:item];
+    }
+#ifndef SG_OFF_PREFERENCES
+    [visible addItem:NSMenuItem.separatorItem];
+    NSMenuItem *settings=[[NSMenuItem alloc] initWithTitle:@"设置…" action:sel_registerName("SGOffOpenSettings:") keyEquivalent:@""];
+    settings.target=object;
+    for (NSMenuItem *item in [visible.itemArray copy]) if (item.action==sel_registerName("itemOpenPreference:")) [visible removeItem:item];
+    [visible addItem:settings];
+    NSMenuItem *statistics=[[NSMenuItem alloc] initWithTitle:@"字数统计…" action:sel_registerName("SGOffOpenStatistics:") keyEquivalent:@""];
+    statistics.target=object; [visible addItem:statistics];
+#endif
+    return visible;
+}
+
+static id OfflineSettingGetter(id object, SEL selector, NSString *key) {
+    static NSSet<NSString *> *disabled;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        disabled = [NSSet setWithArray:@[
+            @"keyEnableCloudRequest", @"keySpeechSwitch", @"keyHandWritingSwitch",
+            @"keyScreenshotSwitch", @"keyOCRSwitch", @"keyPicFaceSwitch",
+            @"keyEmojiSwitch", @"keyEnableEmoji", @"keyEnableTextFace",
+            @"keyEnableEventMonitor", @"keyShopStatusItem", @"keySpeechStatusItem",
+            @"keyPicFaceStatusItem", @"keyNotiSwitch",
+            @"skinRecommendMode", @"keyTranslateInEIM",
+            @"keyEnableSyncUserDictWithOtherDevice", @"keyEnableSyncUserMobileDict",
+            @"keyEnableSyncUserConfigWithOtherMac", @"keyEnableSyncInputStatisticsWithOtherMac",
+            @"keyEnableContactFunction", @"keyEnablePhoneCandidate", @"keyHasContactAuthorization"
+        ]];
+    });
+    if ([disabled containsObject:key]) return @"0";
+    return ((id (*)(id, SEL, id))OriginalSettingGetter)(object, selector, key);
+}
+
+__attribute__((constructor)) static void InstallOfflineProtection(void) {
+    @autoreleasepool {
+        struct passwd *owner = getpwuid(getuid());
+        if (!owner || !owner->pw_dir) _exit(70);
+        NSString *home = [NSString stringWithUTF8String:owner->pw_dir];
+        NSString *support = [home stringByAppendingPathComponent:@"Library/Application Support/Sogou"];
+        NSString *appData = [home stringByAppendingPathComponent:@"Library/Application Support/com.sogou.inputmethod.sogou"];
+        NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences/com.sogou"];
+        NSString *contacts = [home stringByAppendingPathComponent:@"Library/Application Support/AddressBook"];
+        NSString *profile = [NSString stringWithFormat:
+            @"(version 1)(allow default)(deny network*)"
+             "(deny file-read* file-write* (subpath \"%@\") (subpath \"%@\"))"
+             "(deny file-read* file-write* (subpath \"%@\"))"
+             "(deny file-write* (subpath \"/Library/Input Methods/SogouInput.app\")"
+             " (regex #\"^%@.*\")"
+             " (subpath \"/Library/LaunchAgents/com.sogou.SogouServices.plist\")"
+             " (subpath \"/Library/LaunchAgents/com.sogou.SogouTaskManager.plist\"))"
+             "(deny process-exec (subpath \"/Library/Input Methods/SogouInput.app\"))",
+             support, appData, contacts, prefs];
+        char *error = nullptr;
+        if (sandbox_init(profile.UTF8String, 0, &error) != 0) {
+            if (error) sandbox_free_error(error);
+            _exit(70);
+        }
+        DisableSystemAddressBook();
+        Class settings = objc_getClass("SGInputConfig");
+        Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));
+        if (!getter) _exit(71);
+        OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
+#ifndef SG_OFF_PREFERENCES
+        Class controller=objc_getClass("SogouInputController");
+        Method menu=class_getInstanceMethod(controller,sel_registerName("menu"));
+        if (!menu) _exit(72);
+        OriginalInputMenu=method_setImplementation(menu,(IMP)OfflineInputMenu);
+        Method inputSourceName=class_getInstanceMethod(objc_getClass("SGInputSourceSwitch"),sel_registerName("getCurrentInputSourceName"));
+        if (!inputSourceName) _exit(73);
+        method_setImplementation(inputSourceName,(IMP)OfflineInputSourceName);
+        OriginalDeactivateServer=method_setImplementation(class_getInstanceMethod(controller,sel_registerName("deactivateServer:")),(IMP)DeactivateAndSaveStatistics);
+        class_addMethod(controller,sel_registerName("SGOffOpenSettings:"),(IMP)OpenSettingsAction,"v@:@");
+        class_addMethod(controller,sel_registerName("SGOffOpenStatistics:"),(IMP)OpenStatisticsAction,"v@:@");
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.sgoff.requestLocalStatistics" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){WriteLocalStatistics();}];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            WriteLocalStatistics();
+            [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
+                if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"dev.sgoff.SGOffPreference"].count>0) WriteLocalStatistics();
+                else {
+                    id source=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputSourceSwitch"),sel_registerName("sharedInstance"));
+                    if (((BOOL(*)(id,SEL))objc_msgSend)(source,sel_registerName("isUsingSogou"))) WriteLocalStatistics();
+                }
+            }];
+        });
+#endif
+    }
+}
+
+@interface BeaconEvent : NSObject
+@property(copy) NSString *appKey;
+@property(copy) NSString *code;
+@property(strong) NSDictionary *params;
+@property NSInteger type;
+@property BOOL success;
+@property BOOL reportAgainAfterOStarNotNull;
++ (instancetype)realTimeEventWithCode:(NSString *)code params:(NSDictionary *)params;
++ (instancetype)realTimeEventWithCode:(NSString *)code appKey:(NSString *)key params:(NSDictionary *)params;
++ (instancetype)normalEventWithCode:(NSString *)code params:(NSDictionary *)params;
++ (instancetype)normalEventWithCode:(NSString *)code appKey:(NSString *)key params:(NSDictionary *)params;
+@end
+
+@implementation BeaconEvent
++ (instancetype)realTimeEventWithCode:(NSString *)code params:(NSDictionary *)params { return [self realTimeEventWithCode:code appKey:nil params:params]; }
++ (instancetype)realTimeEventWithCode:(NSString *)code appKey:(NSString *)key params:(NSDictionary *)params {
+    BeaconEvent *event = [self new];
+    event.code = code;
+    event.appKey = key;
+    event.params = params;
+    return event;
+}
++ (instancetype)normalEventWithCode:(NSString *)code params:(NSDictionary *)params { return [self realTimeEventWithCode:code params:params]; }
++ (instancetype)normalEventWithCode:(NSString *)code appKey:(NSString *)key params:(NSDictionary *)params { return [self realTimeEventWithCode:code appKey:key params:params]; }
+@end
+
+@interface BeaconReport : NSObject
++ (instancetype)sharedInstance;
+- (void)startWithAppkey:(NSString *)key config:(NSDictionary *)config;
+- (BOOL)reportEvent:(BeaconEvent *)event;
+@end
+
+@implementation BeaconReport
++ (instancetype)sharedInstance {
+    static BeaconReport *report;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ report = [self new]; });
+    return report;
+}
+- (void)startWithAppkey:(NSString *)key config:(NSDictionary *)config {}
+- (BOOL)reportEvent:(BeaconEvent *)event { return NO; }
+@end
+
+@interface SRWebSocket : NSObject
+@property(weak) id delegate;
+@property(readonly) NSInteger readyState;
+- (instancetype)initWithURLRequest:(NSURLRequest *)request;
+- (instancetype)initWithURLRequest:(NSURLRequest *)request protocols:(NSArray *)protocols;
+- (void)open;
+- (void)close;
+- (void)closeWithCode:(NSInteger)code reason:(NSString *)reason;
+- (void)send:(id)value;
+- (void)sendPing:(NSData *)data;
+@end
+
+@implementation SRWebSocket
+- (instancetype)initWithURLRequest:(NSURLRequest *)request { return [super init]; }
+- (instancetype)initWithURLRequest:(NSURLRequest *)request protocols:(NSArray *)protocols { return [super init]; }
+- (NSInteger)readyState { return 3; }
+- (void)open {}
+- (void)close {}
+- (void)closeWithCode:(NSInteger)code reason:(NSString *)reason {}
+- (void)send:(id)value {}
+- (void)sendPing:(NSData *)data {}
+@end
+
+@interface PLCrashReporter : NSObject
+@end
+@implementation PLCrashReporter
+- (BOOL)enableCrashReporter { return NO; }
+- (BOOL)enableCrashReporterAndReturnError:(NSError **)error { return NO; }
+- (BOOL)hasPendingCrashReport { return NO; }
+@end
+
+@interface PLCrashReporterConfig : NSObject
+@end
+@implementation PLCrashReporterConfig
+@end
+
+@interface PLCrashReport : NSObject
+@end
+@implementation PLCrashReport
+@end
+
+@interface PLCrashReportTextFormatter : NSObject
+@end
+@implementation PLCrashReportTextFormatter
+@end
+
+namespace networkbase {
+struct NetworkConfig;
+class NetworkClient {
+public:
+    static std::shared_ptr<NetworkClient> Create(const NetworkConfig &config);
+};
+class ClipboardService {
+public:
+    static std::shared_ptr<ClipboardService> Create(std::shared_ptr<NetworkClient> client);
+};
+std::shared_ptr<NetworkClient> NetworkClient::Create(const NetworkConfig &) { return {}; }
+std::shared_ptr<ClipboardService> ClipboardService::Create(std::shared_ptr<NetworkClient>) { return {}; }
+}

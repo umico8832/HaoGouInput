@@ -1,0 +1,325 @@
+import hashlib
+import json
+import os
+import pathlib
+import plistlib
+import re
+import shutil
+import struct
+import subprocess
+
+import lief
+
+ROOT = pathlib.Path(__file__).resolve().parent
+BACKUP = ROOT / "private/backup-6.25.1.11973"
+SOURCE = BACKUP / "SogouInput.app"
+DEST = ROOT / "build/SGOffInput.app"
+IDENTIFIER = "dev.sgoff.inputmethod.sogou"
+
+RET = bytes.fromhex("c0035fd6")
+FALSE = bytes.fromhex("000080d2c0035fd6")
+DEFAULT = bytes.fromhex("e00303aac0035fd6")
+
+CONTACT_NIL_METHODS = {
+    "+[SGContactManager sharedInstance]",
+    "-[SGContactManager getPhoneHistoryByName:]",
+    "-[SGContactManager lastShowContact]",
+    "-[SGContactManager contactsLayout]",
+    "-[SGContactManager getContactInfoByName:]",
+    "-[SGContactManager showDetailInfo]",
+    "-[SGContactManager formatContactName:]",
+    "-[SGContactManager personDictFromABPerson:]",
+}
+CONTACT_METHODS = CONTACT_NIL_METHODS | {
+    "-[SGPyConversionEngine searchPhoneCandidate]",
+    "-[SGPyConversionEngine enableContactAllFunction]",
+    "-[SGPyConversionEngine setEnableContactAllFunction:isSettingDefault:]",
+    "-[SGPyConversionEngine syncContacts:showNotify:]",
+    "-[SGNotificationListenerManager authContacts:]",
+    "-[SGContactManager synchronizeContact:showNotify:]",
+    "-[SGContactManager syncContancAction:showNotify:]",
+    "-[SGContactManager hasAuthorization]",
+    "-[SGContactManager setPhoneHistory:phoneList:]",
+    "-[SGContactManager setLastShowContact:]",
+    "-[SGContactManager loadShowDetailInfoForCandidate:]",
+    "-[SGContactManager syncContactsWithNotify:]",
+    "-[SGContactManager addPersonInfo:byName:toContactDict:]",
+    "-[SGContactManager contactsChange:]",
+    "-[SGContactManager addOneAddress:]",
+    "-[SGContactManager delOneAddress:]",
+    "-[SGContactManager delAllAddress]",
+    "-[SGContactManager visibleRow:]",
+    "-[SGContactManager disableContactInfo]",
+    "-[SGContactManager notifyPreferenceContactAuthrization]",
+    "-[SGContactsViewController setup]",
+    "-[SGContactsViewController phoneCandidateSwitch:]",
+    "-[SGContactsViewController mouseDownOnContactField:]",
+}
+
+DISABLE = {
+    "+[SGAuthUtility ensureLaunchAgentsRegistered]": "auxiliary service registration",
+    "-[SGPerfMonitor beginMonitor]": "performance monitor",
+    "-[SGAPMManager startBlockPlugin]": "application monitoring",
+    "+[SGCrashReporter enableCrashReport]": "crash reporting",
+    "+[SGCrashReporter checkUploadCrashReport]": "crash upload scheduling",
+    "-[SGCrashReporter startUploadCrashReport]": "crash upload",
+    "-[SGCrashReporter uploadCrashReport]": "crash transport",
+    "-[SogouInputDelegate sendInstallPingback]": "installation telemetry",
+    "-[SogouInputDelegate notificationUserUpdateInfo]": "update notifications",
+    "-[SogouInputDelegate notificationUserTitleMessage:]": "promotional notifications",
+    "-[SGInputJsPatchUpdater runUpdate]": "online JavaScript update",
+    "-[SGBeaconReportTool initBeaconSDK]": "telemetry initialization",
+    "-[SGBeaconReportTool refreshOStarFromProvidersIfStarted]": "device identifier refresh",
+    "-[SGBeaconReportTool reportRealTimeWithEventCode:params:]": "telemetry",
+    "-[SGBeaconReportTool reportRealTimeWithAppKey:eventCode:params:]": "telemetry",
+    "-[SGBeaconReportTool reportRealTimeWithEventCode:params:sampleRate:]": "telemetry",
+    "-[SGBeaconReportTool reportNormalWithEventCode:params:]": "telemetry",
+    "-[SGBeaconReportTool reportDataWithEventCode:params:]": "telemetry",
+    "-[SGBeaconReportManager checkReportEventsCondition]": "telemetry scheduling",
+    "-[SGBeaconReportManager addEventParamKeyCount:code:paramKey:]": "telemetry counters",
+    "-[SGBeaconReportManager addEventParamKeyCountWithCode:paramKey:]": "telemetry counters",
+    "-[SGBeaconReportManager reportInstantlyRecordDataWithEventCode:extraDict:]": "telemetry",
+    "-[SGBeaconReportManager reportInstantlyWithCode:params:]": "telemetry",
+    "-[SGStatisticsAdapter reportEvent:]": "telemetry adapter",
+    "-[SGStatisticsAdapter reportCounterWithName:delta:]": "telemetry adapter",
+    "-[SGStatisticsAdapter reportBeaconEvent:params:]": "telemetry adapter",
+    "-[SGQimeiProvider start]": "device identifier collection",
+    "-[SGRDeliveryManager setupWithProfiles:]": "remote configuration initialization",
+    "-[SGRDeliveryManager setupWithAppId:appKey:guid:profiles:]": "remote configuration initialization",
+    "-[SGRDeliveryManager updateConfigWithCompletion:]": "remote configuration refresh",
+    "-[SGRDeliveryManager updateConfigForKey:completion:]": "remote configuration refresh",
+    "-[SGWebSocketClient connectWithConfig:]": "websocket connection",
+    "-[SGWebSocketClient connectWithURL:]": "websocket connection",
+    "-[SGWebSocketClient internalConnect]": "websocket connection",
+    "-[SGWebSocketClient startHeartbeat]": "websocket heartbeat",
+    "-[SGWebSocketClient attemptReconnect]": "websocket retry",
+    "-[SGWebSocketClient reconnectTimerFired]": "websocket retry",
+    "-[SGCrossDeviceCopyManager startService]": "cross-device clipboard service",
+    "-[SGCrossDeviceCopyManager connectWithCurrentUser]": "cross-device connection",
+    "-[SGCrossDeviceCopyManager startPasteboardMonitoring]": "clipboard monitoring",
+    "-[SGCrossDeviceCopyManager scheduleReconnect]": "cross-device retry",
+    "-[SGCrossDeviceCopyManager connectWithURL:authToken:sgid:aesKeyHex:]": "cross-device connection",
+    "-[SGCrossDeviceCopyManager connectWithURL:authToken:sgid:aesKeyHex:cookies:]": "cross-device connection",
+    "+[SGCursorApplyManager loadCurrentCursor]": "mouse decorations",
+    "+[SGCursorApplyManager triggerCursorActionWithStr:filePath:]": "mouse decorations",
+    "+[SGCursorApplyManager startCursorDectionWitPath:]": "mouse decorations",
+    "-[SGCursorApplyManager startTimerAction]": "decoration timer",
+    "-[SGCursorApplyManager showNormalCursorWindowWithDict:]": "mouse decoration window",
+    "-[SGCursorApplyManager showParticleCursorWindowWithDict:]": "particle decoration window",
+    "-[SGSpeechAssistantManager launchSpeechAssistantWithAnchorView:sourceType:]": "speech assistant",
+    "-[SGSpeechAssistantManager checkUpdateInBackground]": "speech update",
+    "-[SGSpeechAssistantManager forceCheckUpdate]": "speech update",
+    "-[SGSpeechAssistantManager checkAndUpdateIfNeededWithAnchorView:]": "speech update",
+    "-[SGSpeechAssistantManager checkUpdateAndLaunch]": "speech launch",
+    "-[SGSpeechAssistantManager launchApp]": "speech launch",
+    "-[BLYSDKManager start]": "crash analytics SDK",
+    "-[BLYSDKManager startWithAppId:developmentDevice:config:]": "crash analytics SDK",
+    "-[BLYMainRunloopMonitorManager start]": "crash runloop monitoring",
+    "-[BLYMainRunloopMonitorManager startMonitorThread]": "crash runloop thread",
+    "-[BLYHttpRequest start]": "crash analytics transport",
+    "-[SGLogManager recordRunLog:]": "diagnostic logging",
+    "-[SGLogManager recordRunLogToConsole:]": "diagnostic logging",
+    "-[SGLogManager recordRunLogP4WithFunc:withLine:withLogContent:withLogType:]": "diagnostic logging",
+    "-[SGLogManager recordRunLogP5WithFunc:withLine:withLogKey:withLogVal:withLogType:]": "diagnostic logging",
+    "-[SGLogManager recordRunLogP6WithFunc:withLine:withLogContent:withLogType:]": "diagnostic logging",
+    "-[SGLogManager recordRunLogP7WithFunc:withLine:withLogKey:withLogVal:withLogType:]": "diagnostic logging",
+    "-[SGLogManager recordPerfRunLog:]": "performance logging",
+    "-[TDOSLogger initxlog:]": "diagnostic log storage initialization",
+    "-[TDLogSDK startWithConfig:]": "diagnostic SDK initialization",
+    "-[TDLogSDK requestLogConfigFromServer]": "diagnostic remote configuration",
+    "+[Bugly startWithAppId:]": "crash analytics initialization",
+    "+[Bugly startWithAppId:config:]": "crash analytics initialization",
+    "+[Bugly startWithAppId:developmentDevice:config:]": "crash analytics initialization",
+    "-[SGUserNotificationCenter startNotification]": "promotional notification scheduling",
+    "-[SGUserNotificationCenter deliverNotification:]": "promotional notifications",
+    "-[SGPyConversionEngine searchEmojiForCandidate:]": "emoji search",
+    "-[SGPyConversionEngine searchPhoneCandidate]": "contact candidate access",
+    "-[SGPyConversionEngine searchExpressionCandidate]": "online expression search",
+}
+DISABLE.update({name: "disable contacts access, authorization and contact candidates" for name in CONTACT_METHODS})
+
+DEFAULTS = [
+    "-[SGRDeliveryManager stringForKey:defaultValue:]",
+    "-[SGRDeliveryManager isSwitchOn:defaultValue:]",
+    "-[SGRDeliveryManager intForKey:defaultValue:]",
+    "-[SGRDeliveryManager mapForKey:defaultValue:]",
+    "-[SGRDeliveryManager arrayForKey:defaultValue:]",
+]
+
+
+def method_types():
+    name = ""
+    typ = ""
+    result = {}
+    for line in (ROOT / "objc_original.txt").read_text().splitlines():
+        match = re.match(r"\s+name\s+0x[0-9a-f]+(?:\s+\(0x[0-9a-f]+\))?\s+(.*)", line)
+        if match: name = match[1]
+        match = re.match(r"\s+types\s+0x[0-9a-f]+(?:\s+\(0x[0-9a-f]+\))?\s+(.*)", line)
+        if match: typ = match[1]
+        match = re.match(r"\s+imp\s+(0x[0-9a-f]+)(?:\s+\((0x[0-9a-f]+)\))?", line)
+        if match:
+            address = int(match[2] or match[1], 16)
+            if address: result[address] = {"selector": name, "type": typ}
+    return result
+
+
+def main():
+    if not json.loads((BACKUP / "verified.json").read_text())["program_verified"]:
+        raise SystemExit("Verified original backup is required.")
+    if DEST.exists(): shutil.rmtree(DEST)
+    DEST.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ditto", str(SOURCE), str(DEST)], check=True)
+    binary_path = SOURCE / "Contents/MacOS/SogouInput"
+    output = subprocess.check_output(["nm", "-arch", "arm64", "-n", str(binary_path)], text=True)
+    symbols = {}
+    for line in output.splitlines():
+        match = re.match(r"([0-9a-f]+) [tT] (.*)", line)
+        if match: symbols[match[2]] = int(match[1], 16)
+    fat = lief.MachO.parse(str(binary_path))
+    binary = next(b for b in fat if str(b.header.cpu_type).endswith("ARM64"))
+    original = binary_path.read_bytes()
+    magic, arch_count = struct.unpack_from(">II", original)
+    if magic != 0xCAFEBABE: raise SystemExit("Unexpected universal binary format.")
+    native = None
+    for i in range(arch_count):
+        cpu, subtype, offset, size, align = struct.unpack_from(">5I", original, 8+i*20)
+        if cpu == 0x100000C: native = bytearray(original[offset:offset+size])
+    if native is None: raise SystemExit("ARM64 slice not found.")
+    types = method_types()
+    changes = []
+
+    def patch(name, payload, reason):
+        address = symbols[name]
+        offset = binary.virtual_address_to_offset(address)
+        before = bytes(native[offset:offset+len(payload)])
+        native[offset:offset+len(payload)] = payload
+        changes.append({"symbol":name,"type":types.get(address,{}).get("type"),"address":hex(address),"offset":offset,"before":before.hex(),"after":payload.hex(),"purpose":reason})
+
+    for name, reason in DISABLE.items():
+        if name not in symbols: raise SystemExit("Required method not found: "+name)
+        typ = types.get(symbols[name],{}).get("type","")
+        if typ.startswith("v"): payload = RET
+        elif typ.startswith("B") or typ.startswith("c"): payload = FALSE
+        elif typ.startswith("@") and name in CONTACT_NIL_METHODS: payload = FALSE
+        elif typ.startswith("q") and name == "-[SGContactManager visibleRow:]": payload = FALSE
+        else: raise SystemExit("Unverified disabled-method return type: "+name+" "+typ)
+        patch(name,payload,reason)
+    for name in DEFAULTS:
+        patch(name,DEFAULT,"retain caller-specified offline configuration default")
+    for name in ["-[SGRDeliveryManager isInitialized]","+[SGBeaconReportTool shouldReportWithSampleRate:]","-[SGWebSocketClient isConnected]","-[SGSwitchConfig canStartFileUploadTimer]","-[SGSwitchConfig canBeginPerfMonitor]"]:
+        patch(name,FALSE,"feature disabled")
+
+    string_changes = []
+    section = binary.get_section("__cstring")
+    offset = section.offset
+    original_strings = bytes(section.content)
+    cursor = 0
+    for value in original_strings.split(b"\0"):
+        new = value
+        if b"/Sogou/" in new: new = new.replace(b"/Sogou/",b"/SGOff/")
+        if b"/SogouPY" in new: new = new.replace(b"/SogouPY",b"/SGOffPY")
+        if b"SogouInput.app" in new: new = new.replace(b"SogouInput.app",b"SGOffInput.app")
+        if b"com.sogou." in new: new = new.replace(b"com.sogou.",b"dev.sgoff.")
+        if b"gSogouNotify" in new: new = new.replace(b"gSogouNotify",b"gSGOffNotify")
+        if b"kSogouNotify" in new: new = new.replace(b"kSogouNotify",b"kSGOffNotify")
+        if value == b"Sogou_InputMethod_Connection": new = b"SGOff_InputMethod_Connection"
+        if value == b"Sogou": new = b"SGOff"
+        if value == b"SogouPY": new = b"SGOffPY"
+        if len(new) != len(value): raise SystemExit("Namespace patch changed string length.")
+        if new != value:
+            native[offset+cursor:offset+cursor+len(value)] = new
+            string_changes.append({"offset":offset+cursor,"before":value.decode("utf8","replace"),"after":new.decode("utf8","replace")})
+        cursor += len(value)+1
+
+    magic, cpu, subtype, kind, ncmds, sizeofcmds, flags, reserved = struct.unpack_from("<8I",native)
+    position = 32
+    libraries = []
+    for i in range(ncmds):
+        cmd, size = struct.unpack_from("<II",native,position)
+        if cmd in (0xC,0x80000018):
+            name_offset = struct.unpack_from("<I",native,position+8)[0]
+            old = bytes(native[position+name_offset:position+size]).split(b"\0")[0]
+            if any(x in old for x in [b"BeaconAPI_Base",b"SocketRocket",b"CrashReporter",b"libnetworkbase"]):
+                new = b"@rpath/SGOff.dylib\0"
+                room = size-name_offset
+                if len(new)>room: raise SystemExit("Dylib load command has insufficient space.")
+                native[position+name_offset:position+size] = new+b"\0"*(room-len(new))
+                libraries.append(old.decode())
+        position += size
+    if len(libraries)!=4: raise SystemExit("Unexpected third-party dependency count.")
+
+    core = DEST / "Contents/MacOS/SGOffInput"
+    core.write_bytes(native)
+    core.chmod(0o755)
+    (DEST / "Contents/MacOS/SogouInput").unlink()
+    frameworks = DEST / "Contents/Frameworks"
+    shutil.rmtree(frameworks)
+    frameworks.mkdir()
+    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min=13.0","-std=c++17","-fobjc-arc","-dynamiclib","-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/SGOff.dylib",str(ROOT/"offline_compatibility.mm"),"-o",str(frameworks/"SGOff.dylib")],check=True)
+    removed = []
+    for p in list((DEST / "Contents").iterdir()):
+        if p.suffix==".app" or p.name in ["SogouHelper","SogouInstallerSelector","SogouLauncher","SogouProcessInfo","SogouServices","SogouXdelta","CodeResources","_CodeSignature"]:
+            removed.append(p.name)
+            if p.is_dir(): shutil.rmtree(p)
+            else: p.unlink()
+    resources = DEST / "Contents/Resources"
+    for name in ["SGHandInputBundle.bundle","SGSpeechBundle.bundle","EmojiPanelBundle.bundle","contacts.Layout","contact.tiff"]:
+        p = resources/name
+        if p.exists():
+            if p.is_dir(): shutil.rmtree(p)
+            else: p.unlink()
+            removed.append("Resources/"+name)
+    skins = resources/"Skins"
+    for p in skins.iterdir():
+        if p.name not in ["_common","搜狗输入法默认皮肤"]:
+            if p.is_dir(): shutil.rmtree(p)
+            else: p.unlink()
+            removed.append("Resources/Skins/"+p.name)
+    info = DEST / "Contents/Info.plist"
+    data = plistlib.loads(info.read_bytes())
+    data["CFBundleIdentifier"] = IDENTIFIER
+    data["CFBundleExecutable"] = "SGOffInput"
+    data["CFBundleName"] = "SGOffInput"
+    data["CFBundleDisplayName"] = "搜狗离线精简"
+    data["InputMethodConnectionName"] = "SGOff_InputMethod_Connection"
+    modes = data["ComponentInputModeDict"]
+    old_mode = modes["tsInputModeListKey"].pop("com.sogou.inputmethod.pinyin")
+    old_mode["TISInputSourceID"] = IDENTIFIER+".pinyin"
+    modes["tsInputModeListKey"]["dev.sgoff.inputmethod.pinyin"] = old_mode
+    modes["tsVisibleInputModeOrderedArrayKey"] = ["dev.sgoff.inputmethod.pinyin"]
+    for k in ["CFBundleURLTypes","SUFeedURL","SUEnableAutomaticChecks","NSContactsUsageDescription"]: data.pop(k,None)
+    info.write_bytes(plistlib.dumps(data,sort_keys=False))
+    for p in resources.glob("*.lproj/InfoPlist.strings"):
+        strings = json.loads(subprocess.check_output(["plutil","-convert","json","-o","-",str(p)],text=True))
+        strings["CFBundleName"] = "搜狗离线精简"
+        strings["CFBundleDisplayName"] = "搜狗离线精简"
+        strings.pop("NSContactsUsageDescription",None)
+        for k in list(strings):
+            if k.endswith(".pinyin"): strings.pop(k)
+        strings["dev.sgoff.inputmethod.pinyin"] = "搜狗离线精简"
+        p.write_bytes(plistlib.dumps(strings,sort_keys=False))
+    import build_preferences
+    build_preferences.build(DEST/"Contents/SGOffPreference.app","SGOff")
+    if "SogouPreference.app" in removed: removed.remove("SogouPreference.app")
+    subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(frameworks/"SGOff.dylib")],check=True)
+    subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(DEST)],check=True)
+    subprocess.run(["codesign","--verify","--deep","--strict",str(DEST)],check=True)
+    hooks = [
+        {"method":"-[SGInputConfig objectForKey:]","purpose":"force noncore feature switches off"},
+        {"method":"-[SogouInputController menu]","purpose":"retain core input commands and local settings/statistics"},
+        {"method":"-[SogouInputController deactivateServer:]","purpose":"persist local word counts when switching input sources"},
+        {"method":"local statistics timer and request observer","purpose":"save native word counts and dictionary data when counts change"},
+        {"method":"-[SGInputSourceSwitch getCurrentInputSourceName]","purpose":"identify the isolated input source by ID while preserving the private checker's marker"}
+    ]
+    hooks.append({"method":"+[ABAddressBook sharedAddressBook] / +[ABAddressBook addressBook]","purpose":"return nil without invoking system contacts APIs"})
+    report = {"base_version":"6.25.1.11973","architecture":"arm64","identifier":IDENTIFIER,"method_patches":changes,"namespace_patches":string_changes,"runtime_hooks":hooks,"original_libraries_removed":libraries,"components_removed":removed,"original_sha256":hashlib.sha256(original).hexdigest(),"modified_core_sha256":hashlib.sha256(core.read_bytes()).hexdigest(),"status":"unvalidated prototype"}
+    report["local_settings_restored"]=True
+    report["local_statistics_restored"]=True
+    report["contacts_disabled"]=True
+    report["trial_version"]="v0.3"
+    (ROOT/"build/patch-manifest.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
+    print(json.dumps({"app":str(DEST),"method_patches":len(changes),"namespace_patches":len(string_changes),"removed_components":len(removed),"original_network_libraries_removed":len(libraries),"status":"unvalidated prototype"},ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
