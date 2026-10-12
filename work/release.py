@@ -45,7 +45,7 @@ def verify():
     results["project"] = project.CONFIG
     results["test_directory"] = str(test)
     results["build_hashes"] = build_hashes()
-    results["keyboard_frontend"] = "pending user-approved real keyboard acceptance"
+    results["keyboard_frontend"] = "deferred: new input source activation requires a later login; user requested skipping this step"
     results["status"] = "backend_verified"
     path = ROOT/"build/verification.json"
     path.write_text(json.dumps(results, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")

@@ -13,6 +13,9 @@ static const char StatisticsViewKey=1, StatisticsTimerKey=2;
 static const char CommonSizeKey=3;
 static const char NaturalContentSizeKey=4, SaveStatusObserverKey=5;
 static __weak id ActiveSettingsController;
+static NSInteger RequestedTab=1;
+static BOOL HasExplicitOpenRequest;
+static BOOL OpenRequestedTab(NSInteger index);
 
 @interface SGOfflinePreferencesRuntime : NSObject
 + (id)currentController;
@@ -267,18 +270,51 @@ static void InitPage(id self, SEL selector) {
     }];
     objc_setAssociatedObject(self,&StatisticsTimerKey,timer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PruneWindows();
-    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.openLocalStatistics" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-        NSToolbarItem *item=Object(weakController,"itemUser");
-        NSToolbar *bar=Object(weakController,"m_toolbar");
-        bar.selectedItemIdentifier=item.itemIdentifier;
-        if (weakController) ShowStatistics(weakController);
-    }];
     if ([[NSProcessInfo processInfo].environment[@"SGOFF_SETTINGS_TAB"] isEqualToString:@"0"]) {
         toolbar.selectedItemIdentifier=statistics.itemIdentifier;
         ShowStatistics(self);
     }
+    NSInteger initial=[[NSProcessInfo processInfo].environment[@"SGOFF_SETTINGS_TAB"] isEqualToString:@"0"]?0:1;
+    dispatch_async(dispatch_get_main_queue(),^{OpenRequestedTab(HasExplicitOpenRequest?RequestedTab:initial);});
+}
+static BOOL OpenRequestedTab(NSInteger index) {
+    RequestedTab=index==0?0:1;
+    id controller=ActiveSettingsController;
+    if (!controller) {
+        id delegate=NSApp.delegate;
+        NSMutableDictionary *info=Object(delegate,"userInfo");
+        if (![info isKindOfClass:NSMutableDictionary.class] || ![delegate respondsToSelector:sel_registerName("loadXib:args:")]) return NO;
+        [info removeObjectForKey:@"SGPreferences"];
+        ((void(*)(id,SEL,id,id))objc_msgSend)(delegate,sel_registerName("loadXib:args:"),@"SGPreferences",@{@"keyPreferenceTab":@(RequestedTab).stringValue});
+        controller=ActiveSettingsController;
+    }
+    if (!controller) return NO;
+    NSToolbar *toolbar=Object(controller,"m_toolbar");
+    if (toolbar.items.count>RequestedTab) toolbar.selectedItemIdentifier=toolbar.items[RequestedTab].itemIdentifier;
+    SwitchTab(controller,sel_registerName("toolbarWillSwitchToIndex:"),RequestedTab);
+    NSWindow *panel=Object(controller,"m_panel");
+    [NSApp activateIgnoringOtherApps:YES];
+    [panel makeKeyAndOrderFront:nil];
+    return panel.isVisible;
+}
+static BOOL ReopenPreferences(id self,SEL selector,NSApplication *application,BOOL visible) {
+    OpenRequestedTab(HasExplicitOpenRequest?RequestedTab:1);
+    return YES;
 }
 __attribute__((constructor)) static void CustomizePreferences(void) {
+    for (NSString *name in @[@"dev.haogou.openLocalPreferences",@"dev.sgoff.openLocalPreferences",@"dev.haogou.openLocalStatistics",@"dev.sgoff.openLocalStatistics"]) {
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            NSString *target=note.userInfo[@"target"];
+            if (target && ![target isEqual:NSBundle.mainBundle.bundleIdentifier]) return;
+            NSInteger index=[note.name hasSuffix:@"openLocalStatistics"]?0:[note.userInfo[@"tab"] integerValue];
+            HasExplicitOpenRequest=YES;
+            if (OpenRequestedTab(index) && note.userInfo[@"request"]) {
+                [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.preferencesOpened" object:NSBundle.mainBundle.bundleIdentifier userInfo:@{@"request":note.userInfo[@"request"]} deliverImmediately:YES];
+            }
+        }];
+    }
+    Class delegate=objc_getClass("SogouPreferenceAppDelegate");
+    class_replaceMethod(delegate,sel_registerName("applicationShouldHandleReopen:hasVisibleWindows:"),(IMP)ReopenPreferences,"B28@0:8@16B24");
     Class config=objc_getClass("SGInputConfig");
     OriginalPrefGetter=method_setImplementation(class_getInstanceMethod(config,sel_registerName("objectForKey:")),(IMP)PreferenceGetter);
     Class cls=objc_getClass("SGPreferenceController");

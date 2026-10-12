@@ -13,6 +13,9 @@
 static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
 static IMP OriginalDeactivateServer;
+static NSUInteger SettingsRequestGeneration;
+static NSString *SettingsRequestID;
+static BOOL SettingsRequestAcknowledged;
 
 static id OfflineAddressBook(id object, SEL selector) { return nil; }
 static void DisableSystemAddressBook(void) {
@@ -35,12 +38,21 @@ static void DisableSystemAddressBook(void) {
 
 #ifndef SG_OFF_PREFERENCES
 static void OpenLocalPreferences(BOOL statistics) {
+    NSUInteger generation=++SettingsRequestGeneration;
+    SettingsRequestID=NSUUID.UUID.UUIDString;
+    SettingsRequestAcknowledged=NO;
+    NSString *requestID=SettingsRequestID;
     NSString *path=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:[@"Contents/" stringByAppendingString:HAOGOU_SETTINGS_BUNDLE]];
     NSWorkspaceOpenConfiguration *configuration=[NSWorkspaceOpenConfiguration configuration];
     configuration.arguments=@[@"-SGPreferences",@"-1"];
     configuration.environment=@{@"SGOFF_SETTINGS_TAB":statistics?@"0":@"1"};
     [[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSURL fileURLWithPath:path] configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
-        if (app && statistics) [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.openLocalStatistics" object:nil];
+        if (app) dispatch_async(dispatch_get_main_queue(),^{
+            for (NSUInteger attempt=0;attempt<24;attempt++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,attempt*250*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                if (generation==SettingsRequestGeneration && !SettingsRequestAcknowledged) [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.openLocalPreferences" object:nil userInfo:@{@"tab":@(statistics?0:1),@"request":requestID,@"target":HAOGOU_SETTINGS_IDENTIFIER} deliverImmediately:YES];
+            });
+        });
+        else NSLog(@"HaoGou settings launch failed (%@:%ld)",error.domain,(long)error.code);
     }];
 }
 static void OpenSettingsAction(id self,SEL selector,id sender) { OpenLocalPreferences(NO); }
@@ -152,6 +164,9 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         if (!getter) _exit(71);
         OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
 #ifndef SG_OFF_PREFERENCES
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.preferencesOpened" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            if ([note.object isEqual:HAOGOU_SETTINGS_IDENTIFIER] && [note.userInfo[@"request"] isEqual:SettingsRequestID]) SettingsRequestAcknowledged=YES;
+        }];
         Class controller=objc_getClass("SogouInputController");
         Method menu=class_getInstanceMethod(controller,sel_registerName("menu"));
         if (!menu) _exit(72);
