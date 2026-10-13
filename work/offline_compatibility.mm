@@ -9,6 +9,9 @@
 #import <Carbon/Carbon.h>
 #import <objc/message.h>
 #import "statistics_storage.h"
+#ifdef HAOGOU_TEST_SANDBOX
+#import "test_isolation.h"
+#endif
 
 static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
@@ -153,11 +156,17 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
              " (subpath \"/Library/LaunchAgents/com.sogou.SogouTaskManager.plist\"))"
              "(deny process-exec (subpath \"/Library/Input Methods/SogouInput.app\"))",
              support, appData, contacts, prefs];
+#ifdef HAOGOU_TEST_SANDBOX
+        profile=HaoGouTestSandboxProfile(profile);
+#endif
         char *error = nullptr;
         if (sandbox_init(profile.UTF8String, 0, &error) != 0) {
             if (error) sandbox_free_error(error);
             _exit(70);
         }
+#ifdef HAOGOU_TEST_SANDBOX
+        HaoGouTestSandboxReady();
+#endif
         DisableSystemAddressBook();
         Class settings = objc_getClass("SGInputConfig");
         Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));

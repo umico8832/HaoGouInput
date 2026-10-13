@@ -1,56 +1,49 @@
+import argparse
 import json
 import plistlib
 import subprocess
 import time
 
-import deploy
 import project
+import deploy
+from test_session import TestSession
+import test_input_source
 
 
 def main():
-    installed=deploy.INSTALL
-    query='import Carbon; import Foundation; let f=[kTISPropertyBundleID as String:"dev.haogou.inputmethod"] as CFDictionary; let a=TISCreateInputSourceList(f,true)?.takeRetainedValue() as? [TISInputSource] ?? []; func id(_ s:TISInputSource)->String { guard let p=TISGetInputSourceProperty(s,kTISPropertyInputSourceID) else { return "" }; return Unmanaged<CFString>.fromOpaque(p).takeUnretainedValue() as String }; for name in ["dev.haogou.inputmethod","dev.haogou.inputmethod.pinyin"] { if let s=a.first(where:{id($0)==name}) { TISEnableInputSource(s) } }; let ready=a.contains { s in guard id(s)=="dev.haogou.inputmethod.pinyin",let p=TISGetInputSourceProperty(s,kTISPropertyInputSourceIsEnabled) else { return false }; return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(p).takeUnretainedValue()) }; print(ready ? "available" : "missing")'
-    if deploy.swift(query)!="available":
-        raise SystemExit("New input source is not available in this login session; log in again before keyboard acceptance")
-    selected=deploy.current_source()
-    was_legacy=selected.startswith("dev.sgoff.")
-    if was_legacy:
-        deploy.swift('import Carbon; guard let s=TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { exit(3) }; exit(TISSelectInputSource(s)==0 ? 0 : 4)')
-        time.sleep(1.5)
-    stop='import AppKit; for id in ["dev.sgoff.inputmethod.sogou","dev.sgoff.SGOffPreference"] { for app in NSRunningApplication.runningApplications(withBundleIdentifier:id) { app.terminate() } }'
-    deploy.swift(stop)
-    disable='import Carbon; import Foundation; let f=[kTISPropertyBundleID as String:"dev.sgoff.inputmethod.sogou"] as CFDictionary; let a=TISCreateInputSourceList(f,true)?.takeRetainedValue() as? [TISInputSource] ?? []; for s in a { TISDisableInputSource(s) }'
-    deploy.swift(disable)
-    legacy_executables={'/Library/Input Methods/SGOffInput.app/Contents/MacOS/SGOffInput','/Library/Input Methods/SGOffInput.app/Contents/SGOffPreference.app/Contents/MacOS/SGOffPreference'}
-    deadline=time.monotonic()+5
-    while time.monotonic()<deadline:
-        running=set(subprocess.check_output(['ps','-axo','comm='],text=True).splitlines())
-        if not running & legacy_executables: break
-        time.sleep(0.2)
-    else: raise SystemExit('Legacy offline processes did not stop; keyboard test not started')
-    if was_legacy: deploy.select_source(project.CONFIG['input_source_identifier'])
-    root=project.ROOT
-    executable=root/'build/ime_frontend_probe'
-    subprocess.run(['xcrun','clang','-arch','arm64','-fobjc-arc','-framework','AppKit','-framework','Carbon',str(root/'ime_frontend_probe.m'),'-o',str(executable)],check=True)
-    snapshot=project.PROFILE/'LocalInputStatistics.plist'
-    before=plistlib.loads(snapshot.read_bytes()) if snapshot.exists() else {}
-    path=root/'private'/('keyboard-v'+project.CONFIG['version']+'-'+str(time.time_ns())+'.json')
-    subprocess.run([str(executable),str(installed),str(path)],check=True,timeout=30)
-    result=json.loads(path.read_text())
-    time.sleep(2)
-    after=plistlib.loads(snapshot.read_bytes()) if snapshot.exists() else {}
-    if before and after:
-        total=after['total']-before['total']
-        today=after['today']-(before['today'] if before['day']==after['day'] else 0)
-        result['statistics_total_delta']=total
-        result['statistics_today_delta']=today
-        result['statistics_passed']=total==2 and today==2
-    else:
-        result['statistics_passed']=False
-    result['passed']=result.get('passed',False) and result['statistics_passed']
-    path.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
-    print(json.dumps({'keyboard_passed':result['passed'],'statistics_passed':result['statistics_passed'],'report':str(path)},ensure_ascii=False))
-    if not result['passed']: raise SystemExit(1)
+    parser = argparse.ArgumentParser(description="仅对隔离测试输入源执行真实键盘验收，不使用正式词库。")
+    parser.add_argument("--session", help="复用已准备的前台测试会话")
+    args = parser.parse_args()
+    session = TestSession.load(args.session) if args.session else TestSession(foreground=True).prepare()
+    if not session.foreground: raise SystemExit("Foreground acceptance requires a foreground test session")
+    isolation = session.check_isolation()
+    snapshot=session.profile/"LocalInputStatistics.plist"
+    before=plistlib.loads(snapshot.read_bytes()) if snapshot.exists() else {"total":0,"today":0}
+    executable = project.ROOT / "build/ime_frontend_probe"
+    subprocess.run(["xcrun", "clang", "-arch", "arm64", "-fobjc-arc", "-framework", "AppKit", "-framework", "Carbon", str(project.ROOT / "ime_frontend_probe.m"), "-o", str(executable)], check=True)
+    report = session.root / "keyboard.json"
+    original_source=deploy.current_source()
+    try:
+        subprocess.run([str(executable), str(session.app), str(report), session.bundle_id, session.source_id], check=True, timeout=30)
+        result = json.loads(report.read_text())
+        if result.get("passed"):
+            time.sleep(2)
+            path = session.profile / "LocalInputStatistics.plist"
+            data = plistlib.loads(path.read_bytes()) if path.exists() else {}
+            prior_today=before.get("today",0) if before.get("day",data.get("day"))==data.get("day") else 0
+            result["statistics_passed"] = data.get("total",0)-before.get("total",0) == 2 and data.get("today",0)-prior_today == 2
+            result["passed"] = result["statistics_passed"]
+    finally:
+        test_input_source.restore_source(session,original_source)
+        test_input_source.stop(session)
+    if result.get("status") == "isolated input source unavailable":
+        result.update(status="pending_system_registration", passed=None, isolation=isolation)
+    result["formal_profile_used"] = False
+    result["test_source"] = session.source_id
+    report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps({"status": result["status"], "keyboard_passed": result.get("passed"), "formal_profile_used": False, "session": str(session.root)}, ensure_ascii=False))
+    if result.get("passed") is False: raise SystemExit(1)
 
 
-if __name__=='__main__': main()
+if __name__ == "__main__":
+    main()

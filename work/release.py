@@ -25,6 +25,7 @@ def build_hashes():
 
 
 def verify():
+    import core_integrity
     import run_contacts_tests
     import run_layout_tests
     for path in ROOT.glob("*.py"):
@@ -36,6 +37,8 @@ def verify():
     subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min="+project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-framework", "Foundation", "-framework", "AppKit", str(ROOT/"local_regressions.mm"), str(ROOT/"statistics_storage.mm"), str(ROOT/"ui_helpers.mm"), "-o", str(executable)], check=True)
     subprocess.run([str(executable), str(test/"regressions")], check=True)
     results = {
+        "core_integrity": core_integrity.verify_product(),
+        "test_isolation": run_contacts_tests.SESSION.check_isolation(),
         "regressions": json.loads((test/"regressions/summary.json").read_text()),
         "training": run_contacts_tests.phase("training", train=True),
         "restart": run_contacts_tests.phase("restart"),

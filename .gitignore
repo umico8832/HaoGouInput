@@ -18,6 +18,7 @@
 !/work/preferences-objc.txt
 !/work/preferences-symbols.txt
 !/work/project.json
+!/work/base_program.json
 !/work/assets/
 /work/assets/*
 !/work/assets/*.svg

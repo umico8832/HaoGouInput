@@ -1,0 +1,200 @@
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import time
+
+import lief
+import project
+
+
+def sign(path):
+    subprocess.run(["codesign", "--force", "--sign", "-", "--options", "0", "--timestamp=none", str(path)], check=True, capture_output=True)
+
+
+class TestSession:
+    def __init__(self, foreground=False):
+        self.root = project.ROOT / ("private/verification-v" + project.CONFIG["version"] + "-" + str(time.time_ns()))
+        home = Path.home() / "Library/Application Support"
+        self.namespace = next("HT" + str(i).zfill(3) for i in range(1, 1000) if not (home / ("HT" + str(i).zfill(3))).exists())
+        self.prefix = "dev." + self.namespace.lower() + "t"
+        self.legacy_prefix = "dev." + self.namespace.lower()
+        self.bundle_id = self.prefix + ".inputmethod"
+        self.source_id = self.bundle_id + ".pinyin"
+        self.settings_id = self.prefix + ".preferences"
+        self.connection = self.namespace + "_IME_Connection"
+        self.profile = home / self.namespace / "InputMethod" / (self.namespace + "PY")
+        self.app = self.root / "HaoGouInput.app"
+        self.settings = self.app / "Contents/HaoGouSettings.app"
+        self.foreground = foreground
+
+    @classmethod
+    def load(cls, directory):
+        root = Path(directory).resolve()
+        if root.parent != (project.ROOT / "private").resolve():
+            raise ValueError("Test session must be inside the project private directory")
+        descriptor = json.loads((root / "session.json").read_text())
+        if not descriptor.get("ready"): raise ValueError("Test session preparation was not completed")
+        namespace = descriptor["namespace"]
+        if not re.fullmatch(r"HT\d{3}", namespace): raise ValueError("Invalid test namespace")
+        session = object.__new__(cls)
+        session.root, session.namespace = root, namespace
+        session.prefix, session.legacy_prefix = "dev." + namespace.lower() + "t", "dev." + namespace.lower()
+        session.bundle_id, session.settings_id = session.prefix + ".inputmethod", session.prefix + ".preferences"
+        session.source_id, session.connection = session.bundle_id + ".pinyin", namespace + "_IME_Connection"
+        session.profile = Path.home() / "Library/Application Support" / namespace / "InputMethod" / (namespace + "PY")
+        session.app, session.settings = root / "HaoGouInput.app", root / "HaoGouInput.app/Contents/HaoGouSettings.app"
+        session.foreground = bool(descriptor["foreground"])
+        if descriptor["app"] != str(session.app) or descriptor["profile"] != str(session.profile) or descriptor["source_id"] != session.source_id or descriptor["connection"] != session.connection:
+            raise ValueError("Test session identity differs from its declared paths")
+        if session.profile.resolve() != session.profile or session.app.resolve() != session.app:
+            raise ValueError("Test session paths must not redirect through compatibility links")
+        session.validate()
+        return session
+
+    def validate(self):
+        info=plistlib.loads((self.app/"Contents/Info.plist").read_bytes())
+        settings=plistlib.loads((self.settings/"Contents/Info.plist").read_bytes())
+        modes=info.get("ComponentInputModeDict",{}).get("tsInputModeListKey",{})
+        if info.get("CFBundleIdentifier")!=self.bundle_id or settings.get("CFBundleIdentifier")!=self.settings_id or info.get("InputMethodConnectionName")!=self.connection or set(modes)!={self.source_id}:
+            raise ValueError("Test bundle contains a non-isolated registration identity")
+        if self.profile.resolve()!=self.profile or self.app.resolve()!=self.app:
+            raise ValueError("Test bundle or profile redirects outside its declared paths")
+
+    def patch(self, path):
+        owner = lief.MachO.parse(str(path))
+        binary = next(b for b in owner if str(b.header.cpu_type).endswith("ARM64"))
+        section = binary.get_section("__cstring")
+        original_strings = bytes(section.content)
+        native = bytearray(path.read_bytes())
+        cursor = 0
+        for value in original_strings.split(b"\0"):
+            new = value.replace(b"dev.sgoff", self.legacy_prefix.encode()).replace(b"dev.haogou", self.prefix.encode())
+            new = new.replace(b"/SGOff/", b"/" + self.namespace.encode() + b"/").replace(b"/SGOffPY", b"/" + self.namespace.encode() + b"PY")
+            new = new.replace(b"gSGOffNotify", b"g" + self.namespace.encode() + b"Notify").replace(b"kSGOffNotify", b"k" + self.namespace.encode() + b"Notify")
+            if value == b"SGOff": new = self.namespace.encode()
+            if value == b"SGOffPY": new = self.namespace.encode() + b"PY"
+            if new != value:
+                project.rewrite_short_cstring(native, binary, section.offset + cursor, value, new)
+            cursor += len(value) + 1
+        path.write_bytes(native)
+
+    def compile_shim(self, destination, preferences=False):
+        sources = ["offline_compatibility.mm", "statistics_storage.mm", "test_isolation.mm"]
+        if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm"]
+        command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-DHAOGOU_TEST_SANDBOX=1", "-include", str(self.root / "runtime.h")]
+        if preferences: command.append("-DSG_OFF_PREFERENCES=1")
+        command += ["-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon", "-install_name", "@rpath/" + destination.name]
+        command += [str(project.ROOT / name) for name in sources] + ["-o", str(destination)]
+        result=subprocess.run(command,capture_output=True,text=True)
+        if result.returncode:
+            (self.root/"build-errors.txt").write_text(result.stderr)
+            raise RuntimeError("Test compatibility library compilation failed; diagnostic saved in its private session")
+        self.patch(destination)
+        sign(destination)
+
+    def prepare(self):
+        if self.root.exists() or self.profile.parent.parent.exists():
+            raise RuntimeError("Test session target already exists")
+        self.root.mkdir(parents=True, mode=0o700)
+        self.profile.parent.parent.mkdir(mode=0o700)
+        self.profile.mkdir(parents=True)
+        if self.profile.resolve() != self.profile:
+            raise RuntimeError("Test profile must not use a compatibility symlink")
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(project.APP)], check=True)
+        subprocess.run(["ditto", str(project.APP), str(self.app)], check=True)
+        fixture = self.root / "protected-fixture"
+        fixture.mkdir()
+        canary = fixture / "permission-canary"
+        canary.write_text("isolation fixture\n")
+        home = Path.home()
+        production_apps = [Path("/Library/Input Methods/SogouInput.app"), Path("/Library/Input Methods/SGOffInput.app"), home / "Library/Input Methods/HaoGouInput.app"]
+        production_data = [home / "Library/Application Support" / name for name in ["Sogou", "SGOff", "HaoGouInput", "com.sogou.inputmethod.sogou"]]
+        probes = [canary]
+        production_preferences = home / "Library/Application Support/HaoGouInput/InputMethod/HaoGouPY/UserPreferences.plist"
+        if production_preferences.is_file(): probes.append(production_preferences)
+        descriptor = {
+            "namespace": self.namespace, "bundle_identifiers": [self.bundle_id, self.settings_id],
+            "source_id": self.source_id, "connection": self.connection, "profile": str(self.profile),
+            "app": str(self.app), "foreground": self.foreground,"ready":False,
+            "protected_paths": list(map(str, production_apps + production_data + [fixture])),
+            "production_apps": list(map(str, production_apps)), "probe_paths": list(map(str, probes)),
+        }
+        (self.root / "session.json").write_text(json.dumps(descriptor, ensure_ascii=False, indent=2) + "\n")
+        fields = {
+            "HAOGOU_INPUT_SOURCE": self.source_id, "HAOGOU_SETTINGS_BUNDLE": "HaoGouSettings.app",
+            "HAOGOU_SETTINGS_IDENTIFIER": self.settings_id, "HAOGOU_DISPLAY_NAME": "好狗开发测试",
+        }
+        header = ["#define " + k + " @" + json.dumps(v, ensure_ascii=False) for k, v in fields.items()]
+        header += ["#define HAOGOU_TEST_ROOT " + json.dumps(str(self.root)), "#define HAOGOU_TEST_NAMESPACE " + json.dumps(self.namespace)]
+        (self.root / "runtime.h").write_text("\n".join(header) + "\n")
+        for bundle, identifier in [(self.app, self.bundle_id), (self.settings, self.settings_id)]:
+            info = bundle / "Contents/Info.plist"
+            data = plistlib.loads(info.read_bytes())
+            data["CFBundleIdentifier"] = identifier
+            data["CFBundleDisplayName"] = "好狗开发测试 " + self.namespace
+            data["CFBundleName"] = "好狗开发测试 " + self.namespace
+            if bundle == self.app:
+                mode = data["ComponentInputModeDict"]["tsInputModeListKey"].pop(project.CONFIG["mode_identifier"])
+                mode["TISInputSourceID"] = self.source_id
+                data["ComponentInputModeDict"]["tsInputModeListKey"] = {self.source_id: mode}
+                data["ComponentInputModeDict"]["tsVisibleInputModeOrderedArrayKey"] = [self.source_id]
+                data["InputMethodConnectionName"] = self.connection
+            info.write_bytes(plistlib.dumps(data, sort_keys=False))
+            for strings in (bundle/"Contents/Resources").glob("*.lproj/InfoPlist.strings"):
+                localized=json.loads(subprocess.check_output(["plutil","-convert","json","-o","-",str(strings)],text=True))
+                localized.update(CFBundleName=data["CFBundleName"],CFBundleDisplayName=data["CFBundleDisplayName"])
+                strings.write_bytes(plistlib.dumps(localized))
+        self.patch(self.app / "Contents/MacOS/HaoGouInput")
+        self.patch(self.settings / "Contents/MacOS/HaoGouSettings")
+        self.compile_shim(self.app / "Contents/Frameworks/HaoGou.dylib")
+        self.compile_shim(self.settings / "Contents/Frameworks/HaoGouPrefs.dylib", preferences=True)
+        sign(self.settings)
+        sign(self.app)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(self.app)], check=True)
+        values = {"keyEnableContactFunction": "1", "keyEnablePhoneCandidate": "1", "keyHasContactAuthorization": "1"}
+        (self.profile / "UserPreferences.plist").write_bytes(plistlib.dumps(values))
+        self.validate()
+        descriptor["ready"]=True
+        (self.root/"session.json").write_text(json.dumps(descriptor,ensure_ascii=False,indent=2)+"\n")
+        return self
+
+    def compile_probe(self, name, sources, preferences=False):
+        shim = (self.settings if preferences else self.app) / "Contents/Frameworks" / ("HaoGouPrefs.dylib" if preferences else "HaoGou.dylib")
+        output = self.root / name
+        subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-std=c++17", "-fobjc-arc", "-dynamiclib", "-framework", "Foundation", "-framework", "AppKit", "-framework", "AddressBook", "-Wl,-needed_library," + str(shim), "-Wl,-rpath," + str(shim.parent), *[str(project.ROOT / s) for s in sources], "-o", str(output)], check=True, capture_output=True)
+        sign(output)
+        return output
+
+    def launch(self, reports, probe=None, preferences=False, environment=None, ready=None):
+        executable = (self.settings if preferences else self.app) / "Contents/MacOS" / ("HaoGouSettings" if preferences else "HaoGouInput")
+        env = os.environ.copy()
+        if probe: env["DYLD_INSERT_LIBRARIES"] = str(probe)
+        env.update(environment or {})
+        args = [str(executable)] + (["-SGPreferences", "-1"] if preferences else [])
+        with (self.root / ("runtime-" + str(time.time_ns()) + ".log")).open("wb") as log:
+            process = subprocess.Popen(args, env=env, cwd=executable.parent, stdout=log, stderr=log, start_new_session=True)
+            try:
+                deadline = time.monotonic() + 25
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        raise RuntimeError("Test process exited before reports: " + str(process.returncode))
+                    if all(Path(p).exists() for p in reports):
+                        values = [json.loads(Path(p).read_text()) for p in reports]
+                        if ready is None or ready(values): return values
+                    time.sleep(0.2)
+                raise RuntimeError("Test process timed out")
+            finally:
+                if process.poll() is None: process.terminate()
+                try: process.wait(5)
+                except subprocess.TimeoutExpired: process.kill(); process.wait()
+
+    def check_isolation(self):
+        probe = self.compile_probe("guard-probe.dylib", ["test_guard_probe.mm"])
+        report = self.root / "isolation.json"
+        result = self.launch([report], probe=probe, environment={"HAOGOU_GUARD_REPORT": str(report)})[0]
+        if not result.get("passed"): raise RuntimeError("Test isolation checks failed")
+        return result

@@ -14,6 +14,7 @@ import time
 import lief
 import build_offline
 import project
+import core_integrity
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SOURCE = ROOT / "private/backup-6.25.1.11973/SogouInput.app/Contents/SogouPreference.app"
@@ -62,6 +63,7 @@ def method_types():
     return result
 
 def build(destination, namespace):
+    core_integrity.verify_baseline()
     for row in subprocess.check_output(["ps","-axo","pid=,comm="],text=True).splitlines():
         columns=row.strip().split(None,1)
         if len(columns)==2 and columns[1].startswith(str(destination/"Contents/MacOS")):

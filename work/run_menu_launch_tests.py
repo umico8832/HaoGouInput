@@ -7,22 +7,29 @@ import time
 import deploy
 import project
 import release
+from test_session import TestSession
+import test_input_source
 
 
 def main():
     parser = argparse.ArgumentParser(description="通过真实输入法菜单验收设置与统计入口，会打开和关闭设置窗口。")
-    parser.add_argument("--source", default="dev.sgoff.inputmethod.sogou.pinyin")
-    parser.add_argument("--settings", default="dev.sgoff.SGOffPreference")
+    parser.add_argument("--session", help="复用隔离前台测试会话")
     args = parser.parse_args()
-    if deploy.current_source() != args.source:
-        raise SystemExit("Selected input source differs from the test target")
+    session=TestSession.load(args.session) if args.session else TestSession(foreground=True).prepare()
+    if not session.foreground: raise SystemExit("Foreground menu acceptance requires a foreground test session")
+    session.check_isolation()
+    availability=test_input_source.register(session)
+    if not availability["available"]:
+        report={"status":"pending_system_registration","passed":None,"formal_profile_used":False,"session":str(session.root)}
+        (session.root/"menu.json").write_text(json.dumps(report,indent=2)+"\n")
+        print(json.dumps(report));return
     executable = project.ROOT / "build/menu-launch-smoke"
     subprocess.run(["xcrun", "swiftc", str(project.ROOT / "menu_launch_smoke.swift"), "-o", str(executable)], check=True)
     client_executable = project.ROOT / "build/menu-focus-client"
     subprocess.run(["xcrun", "swiftc", str(project.ROOT / "menu_focus_client.swift"), "-o", str(client_executable)], check=True)
 
     def call(action):
-        return subprocess.check_output([str(executable), action, args.settings], text=True).strip()
+        return subprocess.check_output([str(executable), action, session.settings_id], text=True).strip()
 
     def state():
         return json.loads(call("page"))
@@ -38,7 +45,8 @@ def main():
         raise RuntimeError("Settings window did not reach the requested state")
 
     results = []
-    client = subprocess.Popen([str(client_executable), args.source], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    original_source=deploy.current_source()
+    client = subprocess.Popen([str(client_executable), session.source_id,session.settings_id], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(client.stdout, selectors.EVENT_READ)
@@ -53,7 +61,7 @@ def main():
                 call("menu")
                 deadline = time.monotonic() + 3
                 while True:
-                    pressed = subprocess.run([str(executable), action, args.settings], stdout=subprocess.DEVNULL)
+                    pressed = subprocess.run([str(executable), action, session.settings_id], stdout=subprocess.DEVNULL)
                     if pressed.returncode == 0:
                         break
                     if pressed.returncode != 4 or time.monotonic() >= deadline:
@@ -64,22 +72,29 @@ def main():
                 results.append(result)
                 print(json.dumps(result), flush=True)
     finally:
-        if client.poll() is None:
-            client.stdin.write("quit\n")
-            client.stdin.flush()
-            try:
-                client.wait(3)
-            except subprocess.TimeoutExpired:
-                client.terminate()
-                client.wait(3)
+        try:
+            if client.poll() is None:
+                try:
+                    client.stdin.write("quit\n")
+                    client.stdin.flush()
+                except BrokenPipeError: pass
+                try: client.wait(3)
+                except subprocess.TimeoutExpired:
+                    client.terminate()
+                    try: client.wait(3)
+                    except subprocess.TimeoutExpired: client.kill();client.wait()
+        finally:
+            test_input_source.restore_source(session,original_source)
+            test_input_source.stop(session)
     report = {
-        "input_source": args.source,
-        "settings_identifier": args.settings,
+        "input_source": session.source_id,
+        "settings_identifier": session.settings_id,
+        "formal_profile_used":False,
         "live_menu_actions": results,
         "build_hashes": release.build_hashes(),
         "passed": True,
     }
-    (project.ROOT / "build/menu-launch-validation.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    (session.root / "menu.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
 
 if __name__ == "__main__":

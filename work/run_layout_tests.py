@@ -15,7 +15,7 @@ def run(test, profile):
     test = test / "layout"
     test.mkdir(mode=0o700)
     app = test / "HaoGouSettings.app"
-    source = project.SETTINGS
+    source = run_contacts_tests.SESSION.settings
     subprocess.run(["ditto", str(source), str(app)], check=True)
     shim = app / "Contents/Frameworks/HaoGouPrefs.dylib"
     exe = app / "Contents/MacOS/HaoGouSettings"
@@ -23,7 +23,7 @@ def run(test, profile):
         run_contacts_tests.patch_test_namespace(path)
     info = app / "Contents/Info.plist"
     data = plistlib.loads(info.read_bytes())
-    data["CFBundleIdentifier"] = "dev.hatest.preferences"
+    data["CFBundleIdentifier"] = run_contacts_tests.SESSION.settings_id
     info.write_bytes(plistlib.dumps(data, sort_keys=False))
     for path in [shim, app]:
         run_contacts_tests.sign(path)

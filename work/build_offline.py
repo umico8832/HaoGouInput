@@ -10,6 +10,7 @@ import subprocess
 
 import lief
 import project
+import core_integrity
 
 ROOT = pathlib.Path(__file__).resolve().parent
 BACKUP = ROOT / "private/backup-6.25.1.11973"
@@ -165,6 +166,7 @@ def method_types():
 
 
 def main():
+    core_integrity.verify_baseline()
     if not json.loads((BACKUP / "verified.json").read_text())["program_verified"]:
         raise SystemExit("Verified original backup is required.")
     header = project.write_runtime_header()

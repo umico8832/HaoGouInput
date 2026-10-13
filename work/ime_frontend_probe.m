@@ -1,10 +1,14 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import "developer_window.h"
 
 static TISInputSourceRef OriginalSource;
 static NSString *ReportPath;
 static NSString *AppPath;
 static NSRunningApplication *OriginalApplication;
+static AXUIElementRef OriginalWindow;
+static NSString *TargetSourceID;
+static NSString *TargetBundleID;
 
 static NSString *SourceID(TISInputSourceRef source) {
     if (!source) return @"";
@@ -22,17 +26,20 @@ static NSString *SourceID(TISInputSourceRef source) {
 
 @implementation ProbeDelegate
 - (void)finish {
-    OSStatus restore=TISSelectInputSource(OriginalSource);
     TISInputSourceRef current=TISCopyCurrentKeyboardInputSource();
+    OSStatus restore=noErr;
+    if ([SourceID(current) isEqualToString:TargetSourceID]) restore=TISSelectInputSource(OriginalSource);
+    if (current) CFRelease(current);
+    current=TISCopyCurrentKeyboardInputSource();
     self.report[@"restore_status"]=@(restore);
     self.report[@"original_source_restored"]=@([SourceID(current) isEqualToString:SourceID(OriginalSource)]);
     if (current) CFRelease(current);
-    self.report[@"text"]=self.text.string ?: @"";
+    self.report[@"text_matches_expected"]=@([self.text.string isEqualToString:@"中国"]);
     self.report[@"passed"]=@([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:@"中国"]);
     NSData *data=[NSJSONSerialization dataWithJSONObject:self.report options:NSJSONWritingPrettyPrinted error:nil];
     [data writeToFile:ReportPath atomically:YES];
+    HaoGouRestoreDeveloperFocus(OriginalApplication,OriginalWindow,[NSSet setWithObject:@(getpid())]);
     [self.window close];
-    if (OriginalApplication) [OriginalApplication activateWithOptions:NSApplicationActivateIgnoringOtherApps];
     [NSApp terminate:nil];
 }
 - (void)sendNext {
@@ -41,7 +48,7 @@ static NSString *SourceID(TISInputSourceRef source) {
         return;
     }
     TISInputSourceRef current=TISCopyCurrentKeyboardInputSource();
-    BOOL correct=[SourceID(current) isEqualToString:@"dev.haogou.inputmethod.pinyin"];
+    BOOL correct=[SourceID(current) isEqualToString:TargetSourceID];
     if (current) CFRelease(current);
     if (!correct) {
         self.report[@"status"]=@"input source changed; no further test input sent";
@@ -71,7 +78,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     self.report[@"original_source"]=SourceID(OriginalSource);
     OSStatus registration=TISRegisterInputSource((__bridge CFURLRef)[NSURL fileURLWithPath:AppPath]);
     self.report[@"registration_status"]=@(registration);
-    NSDictionary *bundleFilter=@{(__bridge NSString *)kTISPropertyBundleID:@"dev.haogou.inputmethod"};
+    NSDictionary *bundleFilter=@{(__bridge NSString *)kTISPropertyBundleID:TargetBundleID};
     CFArrayRef bundleSources=TISCreateInputSourceList((__bridge CFDictionaryRef)bundleFilter,true);
     if (bundleSources) {
         for (CFIndex i=0;i<CFArrayGetCount(bundleSources);i++) {
@@ -80,7 +87,7 @@ static NSString *SourceID(TISInputSourceRef source) {
         }
         CFRelease(bundleSources);
     }
-    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:@"dev.haogou.inputmethod.pinyin"};
+    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:TargetSourceID};
     CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true);
     if (!sources || CFArrayGetCount(sources)==0) {
         self.report[@"status"]=@"isolated input source unavailable";
@@ -91,10 +98,14 @@ static NSString *SourceID(TISInputSourceRef source) {
     TISInputSourceRef target=(TISInputSourceRef)CFArrayGetValueAtIndex(sources,0);
     self.report[@"enable_status"]=@(TISEnableInputSource(target));
     self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(80,80,580,250) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+    self.window.releasedWhenClosed=NO;
     self.window.title=@"好狗输入法验收";
     self.text=[[NSTextView alloc] initWithFrame:self.window.contentView.bounds];
     self.text.font=[NSFont systemFontOfSize:20];
     self.window.contentView=self.text;
+    if (!HaoGouPlaceDeveloperWindow(self.window)) {
+        self.report[@"status"]=@"built-in display unavailable";CFRelease(sources);[self finish];return;
+    }
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeFirstResponder:self.text];
@@ -103,7 +114,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     CFRelease(sources);
     if (selection!=noErr) { self.report[@"status"]=@"selection failed"; [self finish]; return; }
     self.report[@"context_source_before"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
-    self.text.inputContext.selectedKeyboardInputSource=@"dev.haogou.inputmethod.pinyin";
+    self.text.inputContext.selectedKeyboardInputSource=TargetSourceID;
     [self.text.inputContext activate];
     self.report[@"context_source_after"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
     self.report[@"status"]=@"completed";
@@ -120,17 +131,29 @@ static NSString *SourceID(TISInputSourceRef source) {
 
 int main(int argc,const char **argv) {
     @autoreleasepool {
-        if (argc!=3) return 64;
+        if (argc!=5) return 64;
         AppPath=[NSString stringWithUTF8String:argv[1]];
         ReportPath=[NSString stringWithUTF8String:argv[2]];
+        TargetBundleID=[NSString stringWithUTF8String:argv[3]];
+        TargetSourceID=[NSString stringWithUTF8String:argv[4]];
+        NSString *marker=[[AppPath stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"session.json"];
+        NSData *descriptor=[NSData dataWithContentsOfFile:marker];
+        if (!descriptor) return 65;
+        NSDictionary *session=[NSJSONSerialization JSONObjectWithData:descriptor options:0 error:nil];
+        if (![session[@"bundle_identifiers"] containsObject:TargetBundleID] ||
+            ![[NSBundle bundleWithPath:AppPath].bundleIdentifier isEqualToString:TargetBundleID] ||
+            ![session[@"source_id"] isEqualToString:TargetSourceID] ||
+            ![session[@"app"] isEqualToString:AppPath] || ![session[@"foreground"] boolValue] || ![TargetBundleID hasPrefix:@"dev.ht"]) return 65;
         OriginalSource=TISCopyCurrentKeyboardInputSource();
         OriginalApplication=[NSWorkspace sharedWorkspace].frontmostApplication;
+        OriginalWindow=HaoGouFocusedWindow(OriginalApplication);
         NSApplication *app=[NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
         ProbeDelegate *delegate=[ProbeDelegate new];
         app.delegate=delegate;
         [app run];
         if (OriginalSource) CFRelease(OriginalSource);
+        if (OriginalWindow) CFRelease(OriginalWindow);
     }
     return 0;
 }
