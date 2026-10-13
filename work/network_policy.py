@@ -38,6 +38,10 @@ REMOVED_RESOURCES = {
 }
 
 PROTECTED_METHODS = {
+    "-[SGPyConversionEngine addInput:]", "-[SGPyConversionEngine clearInput]",
+    "-[SGPyConversionEngine reset]", "-[SGPyConversionEngine updateComposingText]",
+    "-[SGPyConversionEngine candidates]", "-[SGPyConversionEngine committedText]",
+    "-[SGSkinDataSource loadCandPictures]",
     "-[SGPyConversionEngine convertWithHint:]", "-[SGPyConversionEngine selectCandidateAtIndex:]",
     "-[SGPyConversionEngine learnWord]", "-[SGPyConversionEngine learnWordDelaySubmit]",
     "-[SGPyConversionEngine saveUsrDict]", "-[SGPyConversionEngine syncSaveUsrDict]",

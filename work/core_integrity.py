@@ -5,6 +5,7 @@ from pathlib import Path
 import lief
 import project
 import network_policy
+import component_policy
 
 SOURCE = project.ROOT / "private/backup-6.25.1.11973/SogouInput.app"
 
@@ -70,6 +71,7 @@ def verify_product(app=project.APP):
     result["bundled_engine_resources_verified"] = len(expected)
     result["offline_entry_guards"] = len(network_policy.ENTRY_GUARDS)
     result["protected_methods_unpatched"] = len(network_policy.PROTECTED_METHODS)
+    result["components"] = component_policy.verify(app)
     if any((app / "Contents/Resources" / name).exists() for name in network_policy.REMOVED_RESOURCES):
         raise RuntimeError("Removed recommendation assets are still bundled")
     return result

@@ -17,9 +17,12 @@ def sign(path):
 
 class TestSession:
     def __init__(self, foreground=False):
-        self.root = project.ROOT / ("private/verification-v" + project.CONFIG["version"] + "-" + str(time.time_ns()))
         home = Path.home() / "Library/Application Support"
-        self.namespace = next("HT" + str(i).zfill(3) for i in range(1, 1000) if not (home / ("HT" + str(i).zfill(3))).exists())
+        self.namespace = next("HT" + str(i).zfill(3) for i in range(1, 1000)
+                              if not (home / ("HT" + str(i).zfill(3))).exists()
+                              and not (project.ROOT / "private" / ("HT" + str(i).zfill(3))).exists())
+        # The native engine returned no candidates from deeply nested test bundles.
+        self.root = project.ROOT / "private" / self.namespace
         self.prefix = "dev." + self.namespace.lower() + "t"
         self.legacy_prefix = "dev." + self.namespace.lower()
         self.bundle_id = self.prefix + ".inputmethod"
@@ -169,10 +172,11 @@ class TestSession:
         (self.root/"session.json").write_text(json.dumps(descriptor,ensure_ascii=False,indent=2)+"\n")
         return self
 
-    def compile_probe(self, name, sources, preferences=False):
+    def compile_probe(self, name, sources, preferences=False, libraries=()):
         shim = (self.settings if preferences else self.app) / "Contents/Frameworks" / ("HaoGouPrefs.dylib" if preferences else "HaoGou.dylib")
         output = self.root / name
-        subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-std=c++17", "-fobjc-arc", "-dynamiclib", "-framework", "Foundation", "-framework", "AppKit", "-framework", "AddressBook", "-Wl,-needed_library," + str(shim), "-Wl,-rpath," + str(shim.parent), *[str(project.ROOT / s) for s in sources], "-o", str(output)], check=True, capture_output=True)
+        extra = [flag for library in libraries for flag in ["-Wl,-needed_library," + str(library), "-Wl,-rpath," + str(Path(library).parent)]]
+        subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-std=c++17", "-fobjc-arc", "-dynamiclib", "-framework", "Foundation", "-framework", "AppKit", "-framework", "AddressBook", "-Wl,-needed_library," + str(shim), "-Wl,-rpath," + str(shim.parent), *extra, *[str(project.ROOT / s) for s in sources], "-o", str(output)], check=True, capture_output=True)
         sign(output)
         return output
 

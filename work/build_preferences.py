@@ -15,6 +15,7 @@ import lief
 import build_offline
 import project
 import core_integrity
+import component_policy
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SOURCE = ROOT / "private/backup-6.25.1.11973/SogouInput.app/Contents/SogouPreference.app"
@@ -158,7 +159,7 @@ def build(destination, namespace):
     for filename in ["alert_logo.png","alert_logo@2x.png"]:
         shutil.copy2(ROOT/"build/assets"/filename,resources/filename)
     for p in list(resources.iterdir()):
-        if p.name.startswith(("login_", "user_btn_")) or p.name in {"SGLogoutWindowController.nib", "SGSyncRuleWindowController.nib", "networkFail.html", "offline.html"}:
+        if component_policy.remove_settings_resource(p.name):
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
     for p in resources.glob("*.lproj/InfoPlist.strings"):

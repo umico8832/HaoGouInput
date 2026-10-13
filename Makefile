@@ -1,4 +1,4 @@
-.PHONY: build verify package release accept status verify-tools upgrade-plan menu-accept git-setup
+.PHONY: build verify package release accept status verify-tools upgrade-plan menu-accept git-setup components verify-adapter core-capsule
 
 build:
 	python3 work/build_offline.py
@@ -30,3 +30,12 @@ menu-accept:
 
 git-setup:
 	python3 work/check_commit_message.py --install
+
+components:
+	python3 work/component_policy.py
+
+verify-adapter:
+	python3 work/run_core_adapter_tests.py
+
+core-capsule:
+	python3 work/core_capsule.py create

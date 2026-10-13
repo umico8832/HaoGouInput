@@ -12,6 +12,7 @@ import lief
 import project
 import core_integrity
 import network_policy
+import component_policy
 
 ROOT = pathlib.Path(__file__).resolve().parent
 BACKUP = ROOT / "private/backup-6.25.1.11973"
@@ -269,7 +270,7 @@ def main():
     subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
     removed = []
     for p in list((DEST / "Contents").iterdir()):
-        if p.suffix==".app" or p.name in ["SogouHelper","SogouInstallerSelector","SogouLauncher","SogouProcessInfo","SogouServices","SogouXdelta","CodeResources","_CodeSignature"]:
+        if p.suffix==".app" or p.name in component_policy.REMOVED_ROOT_COMPONENTS | {"CodeResources", "_CodeSignature"}:
             removed.append(p.name)
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
@@ -279,7 +280,7 @@ def main():
         if resource.is_file():
             resource.unlink()
             removed.append("Resources/" + name)
-    for name in ["SGHandInputBundle.bundle","SGSpeechBundle.bundle","EmojiPanelBundle.bundle","contacts.Layout","contact.tiff"]:
+    for name in sorted(component_policy.REMOVED_MAIN_RESOURCES):
         p = resources/name
         if p.exists():
             if p.is_dir(): shutil.rmtree(p)
@@ -287,7 +288,7 @@ def main():
             removed.append("Resources/"+name)
     skins = resources/"Skins"
     for p in skins.iterdir():
-        if p.name not in ["_common","搜狗输入法默认皮肤"]:
+        if p.name not in component_policy.RETAINED_SKINS:
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
             removed.append("Resources/Skins/"+p.name)
@@ -326,6 +327,7 @@ def main():
     shutil.copy2(assets/"HaoGouMenu.pdf",resources/"menubarpinyin.pdf")
     import build_preferences
     build_preferences.build(project.SETTINGS,"SGOff")
+    component_policy.verify(DEST)
     if "SogouPreference.app" in removed: removed.remove("SogouPreference.app")
     subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(frameworks/"HaoGou.dylib")],check=True)
     subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(DEST)],check=True)

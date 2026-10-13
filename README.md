@@ -26,6 +26,8 @@ make upgrade-plan # 只显示好狗程序升级计划，不修改安装版
 
 `work/base_program.json` 锁定原始主程序及设置程序哈希，构建前重新校验，拒绝把补丁用于不同底包。`work/core_integrity.py` 检查原生指令除已记录精简补丁外保持一致，并检查内置引擎资源。详见 [开发隔离与升级](docs/development-and-upgrades.md)。
 
+`make components` 检查已删除组件不会进入构建，并列出保留、兼容和待确认资源。`make core-capsule` 将已验证程序及自编输入对接库归档到私有目录，固定主程序及资源边界，个人学习和统计留在包外。`make verify-adapter` 验证输入、选词及学习接口。原候选框保持不变，当前归档仍待真实键盘验收；详见 [核心归档与对接接口](docs/core-boundary.md)。
+
 后台测试会使用独立合成词库，关闭测试窗口激活。真实键盘验收是另一步骤，按用户授权在自己的测试窗口中执行，失去焦点立即停止。`make release` 不会安装程序或接管键盘。
 
 ## 安装与数据

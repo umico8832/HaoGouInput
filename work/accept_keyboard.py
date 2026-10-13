@@ -19,6 +19,16 @@ def main():
     isolation = session.check_isolation()
     snapshot=session.profile/"LocalInputStatistics.plist"
     before=plistlib.loads(snapshot.read_bytes()) if snapshot.exists() else {"total":0,"today":0}
+    registration = test_input_source.register(session)
+    if not registration["available"]:
+        result = {"status": "pending_system_registration", "passed": None, "isolation": isolation,
+                  "registration": registration, "formal_profile_used": False, "test_source": session.source_id,
+                  "window_opened": False, "key_events_posted": False}
+        (session.root / "keyboard.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+        test_input_source.stop(session)
+        print(json.dumps({"status": result["status"], "keyboard_passed": None, "formal_profile_used": False,
+                          "window_opened": False, "key_events_posted": False, "session": str(session.root)}, ensure_ascii=False))
+        return
     executable = project.ROOT / "build/ime_frontend_probe"
     subprocess.run(["xcrun", "clang", "-arch", "arm64", "-fobjc-arc", "-framework", "AppKit", "-framework", "Carbon", str(project.ROOT / "ime_frontend_probe.m"), "-o", str(executable)], check=True)
     report = session.root / "keyboard.json"
