@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 import tempfile
+import shutil
 
 from app_update import inventory, replace_program
+from legacy_update import replace_contents
 
 
 def main():
@@ -37,6 +39,26 @@ def main():
         try: replace_program(live, source, root / "busy-backup", lambda p: None, before_swap=refuse_busy)
         except RuntimeError: results["pre_swap_refusal_preserves_program"] = inventory(live) == original
         else: results["pre_swap_refusal_preserves_program"] = False
+        legacy, staged = root / "legacy.app", root / "legacy-stage.app"
+        for app in [legacy, staged]:
+            (app / "Contents").mkdir(parents=True)
+        (legacy / "Contents/program").write_text("old legacy program")
+        (staged / "Contents/program").write_text("new legacy program")
+        legacy_before, legacy_after = inventory(legacy), inventory(staged)
+        def fail_contents(path):
+            if path == legacy and (path / "Contents/program").read_text() == "new legacy program":
+                raise RuntimeError("Injected contents verification failure")
+        try: replace_contents(legacy, staged, root / "legacy-failed", fail_contents)
+        except RuntimeError: pass
+        else: raise AssertionError("Contents verification failure was not reported")
+        results["contents_failure_restores_program_and_learning"] = inventory(legacy) == legacy_before and inventory(profile) == newer_learning
+        (staged / "Contents").mkdir()
+        (staged / "Contents/program").write_text("new legacy program")
+        replace_contents(legacy, staged, root / "legacy-updated", lambda p: None)
+        results["contents_success_matches_validated_stage"] = inventory(legacy) == legacy_after and not (staged / "Contents").exists()
+        shutil.copytree(root / "legacy-updated/previous.app", root / "legacy-rollback-stage.app")
+        replace_contents(legacy, root / "legacy-rollback-stage.app", root / "legacy-rolled-back", lambda p: None)
+        results["contents_rollback_preserves_new_learning"] = inventory(legacy) == legacy_before and inventory(profile) == newer_learning
     assert all(results.values())
     print(json.dumps(results, ensure_ascii=False, indent=2))
 

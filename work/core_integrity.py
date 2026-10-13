@@ -4,6 +4,7 @@ from pathlib import Path
 
 import lief
 import project
+import network_policy
 
 SOURCE = project.ROOT / "private/backup-6.25.1.11973/SogouInput.app"
 
@@ -51,6 +52,11 @@ def verify_product(app=project.APP):
     baseline = verify_baseline()
     main = json.loads((project.ROOT / "build/patch-manifest.json").read_text())
     settings = json.loads((project.ROOT / "build/settings-patch-manifest.json").read_text())
+    changed = {patch["symbol"] for patch in main["method_patches"]}
+    if changed & network_policy.PROTECTED_METHODS:
+        raise RuntimeError("A protected input or state-cleanup method was patched")
+    if not set(network_policy.ENTRY_GUARDS) <= changed:
+        raise RuntimeError("An offline network entry guard is missing")
     result = {
         "baseline": baseline,
         "main": verify_text(SOURCE / "Contents/MacOS/SogouInput", app / "Contents/MacOS/HaoGouInput", main["method_patches"]),
@@ -62,6 +68,10 @@ def verify_product(app=project.APP):
     if not expected or expected != actual:
         raise RuntimeError("Bundled engine resources differ from the original program")
     result["bundled_engine_resources_verified"] = len(expected)
+    result["offline_entry_guards"] = len(network_policy.ENTRY_GUARDS)
+    result["protected_methods_unpatched"] = len(network_policy.PROTECTED_METHODS)
+    if any((app / "Contents/Resources" / name).exists() for name in network_policy.REMOVED_RESOURCES):
+        raise RuntimeError("Removed recommendation assets are still bundled")
     return result
 
 

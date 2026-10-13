@@ -28,6 +28,7 @@ def verify():
     import core_integrity
     import run_contacts_tests
     import run_layout_tests
+    import run_network_tests
     for path in ROOT.glob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(project.APP)], check=True)
@@ -44,6 +45,7 @@ def verify():
         "restart": run_contacts_tests.phase("restart"),
         "settings": run_contacts_tests.phase("settings", settings=True),
         "layout": run_layout_tests.run(test, run_contacts_tests.PROFILE),
+        "network": run_network_tests.run(run_contacts_tests.SESSION),
     }
     results["project"] = project.CONFIG
     results["test_directory"] = str(test)

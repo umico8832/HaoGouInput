@@ -83,7 +83,7 @@ class TestSession:
         path.write_bytes(native)
 
     def compile_shim(self, destination, preferences=False):
-        sources = ["offline_compatibility.mm", "statistics_storage.mm", "test_isolation.mm"]
+        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "test_isolation.mm"]
         if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm"]
         command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-DHAOGOU_TEST_SANDBOX=1", "-include", str(self.root / "runtime.h")]
         if preferences: command.append("-DSG_OFF_PREFERENCES=1")
@@ -96,7 +96,14 @@ class TestSession:
         self.patch(destination)
         sign(destination)
 
-    def prepare(self):
+    def prepare(self, source=None):
+        source = Path(source) if source is not None else project.APP
+        if source != project.APP:
+            if source.name != "HaoGouInput.app" or (project.ROOT / "private").resolve() not in source.resolve().parents:
+                raise ValueError("Comparison source must be a private HaoGou program snapshot")
+            info = plistlib.loads((source / "Contents/Info.plist").read_bytes())
+            if info.get("CFBundleIdentifier") != project.CONFIG["bundle_identifier"]:
+                raise ValueError("Comparison source has an unexpected application identity")
         if self.root.exists() or self.profile.parent.parent.exists():
             raise RuntimeError("Test session target already exists")
         self.root.mkdir(parents=True, mode=0o700)
@@ -104,8 +111,8 @@ class TestSession:
         self.profile.mkdir(parents=True)
         if self.profile.resolve() != self.profile:
             raise RuntimeError("Test profile must not use a compatibility symlink")
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(project.APP)], check=True)
-        subprocess.run(["ditto", str(project.APP), str(self.app)], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(source)], check=True)
+        subprocess.run(["ditto", str(source), str(self.app)], check=True)
         fixture = self.root / "protected-fixture"
         fixture.mkdir()
         canary = fixture / "permission-canary"

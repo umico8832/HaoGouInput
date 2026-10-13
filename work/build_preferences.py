@@ -143,7 +143,7 @@ def build(destination, namespace):
         elif p.exists(): p.unlink()
     frameworks = destination / "Contents/Frameworks"
     frameworks.mkdir(exist_ok=True)
-    subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min="+project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-include",str(project.write_runtime_header()), "-DSG_OFF_PREFERENCES=1", "-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon", "-install_name", "@rpath/HaoGouPrefs.dylib", str(ROOT/"offline_compatibility.mm"), str(ROOT/"statistics_storage.mm"), str(ROOT/"ui_helpers.mm"), str(ROOT/"preferences_customization.mm"), "-o", str(frameworks/"HaoGouPrefs.dylib")], check=True)
+    subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min="+project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-include",str(project.write_runtime_header()), "-DSG_OFF_PREFERENCES=1", "-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon", "-install_name", "@rpath/HaoGouPrefs.dylib", str(ROOT/"offline_compatibility.mm"), str(ROOT/"statistics_storage.mm"), str(ROOT/"offline_network.mm"), str(ROOT/"ui_helpers.mm"), str(ROOT/"preferences_customization.mm"), "-o", str(frameworks/"HaoGouPrefs.dylib")], check=True)
     info = destination / "Contents/Info.plist"
     d = plistlib.loads(info.read_bytes())
     identifier=project.CONFIG["settings_identifier"] if namespace=="SGOff" else "dev.sgtry.SogouPreference"

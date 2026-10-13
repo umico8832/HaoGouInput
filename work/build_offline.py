@@ -11,6 +11,7 @@ import subprocess
 import lief
 import project
 import core_integrity
+import network_policy
 
 ROOT = pathlib.Path(__file__).resolve().parent
 BACKUP = ROOT / "private/backup-6.25.1.11973"
@@ -139,6 +140,7 @@ DISABLE = {
     "-[SGPyConversionEngine searchExpressionCandidate]": "online expression search",
 }
 DISABLE.update({name: "disable contacts access, authorization and contact candidates" for name in CONTACT_METHODS})
+DISABLE.update(network_policy.ENTRY_GUARDS)
 
 DEFAULTS = [
     "-[SGRDeliveryManager stringForKey:defaultValue:]",
@@ -264,7 +266,7 @@ def main():
     frameworks = DEST / "Contents/Frameworks"
     shutil.rmtree(frameworks)
     frameworks.mkdir()
-    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
+    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
     removed = []
     for p in list((DEST / "Contents").iterdir()):
         if p.suffix==".app" or p.name in ["SogouHelper","SogouInstallerSelector","SogouLauncher","SogouProcessInfo","SogouServices","SogouXdelta","CodeResources","_CodeSignature"]:
@@ -272,6 +274,11 @@ def main():
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
     resources = DEST / "Contents/Resources"
+    for name in sorted(network_policy.REMOVED_RESOURCES):
+        resource = resources / name
+        if resource.is_file():
+            resource.unlink()
+            removed.append("Resources/" + name)
     for name in ["SGHandInputBundle.bundle","SGSpeechBundle.bundle","EmojiPanelBundle.bundle","contacts.Layout","contact.tiff"]:
         p = resources/name
         if p.exists():
@@ -331,6 +338,7 @@ def main():
         {"method":"-[SGInputSourceSwitch getCurrentInputSourceName]","purpose":"identify the isolated input source by ID while preserving the private checker's marker"}
     ]
     hooks.append({"method":"+[ABAddressBook sharedAddressBook] / +[ABAddressBook addressBook]","purpose":"return nil without invoking system contacts APIs"})
+    hooks.append({"method":"SogouNetworking (12 methods), SGCloudInputManager and SGSkinCheckManager","purpose":"complete disabled requests with typed offline errors without creating network tasks"})
     report = {"base_version":"6.25.1.11973","architecture":"arm64","identifier":IDENTIFIER,"method_patches":changes,"namespace_patches":string_changes,"runtime_hooks":hooks,"original_libraries_removed":libraries,"components_removed":removed,"original_sha256":hashlib.sha256(original).hexdigest(),"modified_core_sha256":hashlib.sha256(core.read_bytes()).hexdigest(),"status":"unvalidated prototype"}
     report["local_settings_restored"]=True
     report["local_statistics_restored"]=True

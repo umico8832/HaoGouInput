@@ -9,6 +9,7 @@
 #import <Carbon/Carbon.h>
 #import <objc/message.h>
 #import "statistics_storage.h"
+#import "offline_network.h"
 #ifdef HAOGOU_TEST_SANDBOX
 #import "test_isolation.h"
 #endif
@@ -146,8 +147,12 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         NSString *appData = [home stringByAppendingPathComponent:@"Library/Application Support/com.sogou.inputmethod.sogou"];
         NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences/com.sogou"];
         NSString *contacts = [home stringByAppendingPathComponent:@"Library/Application Support/AddressBook"];
+        NSString *program=NSBundle.mainBundle.bundlePath;
+        NSString *outer=program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+        if ([outer.pathExtension isEqualToString:@"app"]) program=outer;
         NSString *profile = [NSString stringWithFormat:
             @"(version 1)(allow default)(deny network*)"
+             "(deny file-write* (subpath \"%@\"))"
              "(deny file-read* file-write* (subpath \"%@\") (subpath \"%@\"))"
              "(deny file-read* file-write* (subpath \"%@\"))"
              "(deny file-write* (subpath \"/Library/Input Methods/SogouInput.app\")"
@@ -155,7 +160,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
              " (subpath \"/Library/LaunchAgents/com.sogou.SogouServices.plist\")"
              " (subpath \"/Library/LaunchAgents/com.sogou.SogouTaskManager.plist\"))"
              "(deny process-exec (subpath \"/Library/Input Methods/SogouInput.app\"))",
-             support, appData, contacts, prefs];
+             program, support, appData, contacts, prefs];
 #ifdef HAOGOU_TEST_SANDBOX
         profile=HaoGouTestSandboxProfile(profile);
 #endif
@@ -172,6 +177,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));
         if (!getter) _exit(71);
         OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
+        HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
         [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.preferencesOpened" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             if ([note.object isEqual:HAOGOU_SETTINGS_IDENTIFIER] && [note.userInfo[@"request"] isEqual:SettingsRequestID]) SettingsRequestAcknowledged=YES;
