@@ -1,0 +1,6 @@
+# type(scope): 简短说明实际改动
+# 类型：feat fix refactor perf docs test build ci style chore revert
+# 范围：input network ui stats assets build test deploy repo 等
+# 类型和范围用英文小写，摘要默认中文；标题不超过 72 个字符。
+# 正文与标题空一行，需要时说明原因、影响和实际验证结果。
+# 不兼容变更使用 type(scope)!: 摘要，并说明迁移要求。

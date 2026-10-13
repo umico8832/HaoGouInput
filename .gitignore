@@ -3,6 +3,10 @@
 !/AGENTS.md
 !/README.md
 !/Makefile
+!/.gitmessage.txt
+!/.githooks/
+/.githooks/*
+!/.githooks/commit-msg
 !/docs/
 /docs/*
 !/docs/*.md

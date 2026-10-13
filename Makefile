@@ -1,4 +1,4 @@
-.PHONY: build verify package release accept status verify-tools upgrade-plan menu-accept
+.PHONY: build verify package release accept status verify-tools upgrade-plan menu-accept git-setup
 
 build:
 	python3 work/build_offline.py
@@ -27,3 +27,6 @@ upgrade-plan:
 
 menu-accept:
 	python3 work/run_menu_launch_tests.py
+
+git-setup:
+	python3 work/check_commit_message.py --install
