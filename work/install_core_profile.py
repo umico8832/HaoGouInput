@@ -9,7 +9,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SOURCE = ROOT / "private/core-migration-staging/SGOffPY"
-PROFILE = pathlib.Path("/Users/umico/Library/Application Support/SGOff/InputMethod/SGOffPY")
+PROFILE = pathlib.Path.home() / "Library/Application Support/SGOff/InputMethod/SGOffPY"
 CORE = "/Library/Input Methods/SGOffInput.app/Contents/MacOS/SGOffInput"
 current = subprocess.check_output(["xcrun", "swift", "-e", 'import Carbon; if let s=TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(), let p=TISGetInputSourceProperty(s,kTISPropertyInputSourceID) { print(Unmanaged<CFString>.fromOpaque(p).takeUnretainedValue()) }'], text=True).strip()
 if current.startswith("dev.sgoff."): raise SystemExit("Offline source is active; profile not changed.")

@@ -41,7 +41,7 @@ def main():
     if source_signature.returncode != copy_signature.returncode:
         raise SystemExit("Backup signature status differs from the original.")
     (BACKUP / "program-manifest.json").write_text(json.dumps(original_manifest, ensure_ascii=False, indent=2))
-    data = pathlib.Path("/Users/umico/Library/Application Support/Sogou/InputMethod")
+    data = pathlib.Path.home() / "Library/Application Support/Sogou/InputMethod"
     exclusions = {"TDOSLog", "Logs", "logs", "Log", "log", "Beacon", "Bugly", "CrashReporter", "Caches", "cache"}
     target = BACKUP / "user-data"
     stable = False
@@ -57,7 +57,7 @@ def main():
         time.sleep(0.2)
     prefs = BACKUP / "preferences"
     prefs.mkdir(exist_ok=True)
-    for p in pathlib.Path("/Users/umico/Library/Preferences").glob("*sogou*.plist"):
+    for p in (pathlib.Path.home() / "Library/Preferences").glob("*sogou*.plist"):
         shutil.copy2(p, prefs / p.name)
     agents = BACKUP / "launch-agents"
     agents.mkdir(exist_ok=True)

@@ -1,4 +1,4 @@
-/Users/umico/Documents/Codex/2026-10-11/sa/work/private/backup-6.25.1.11973/SogouInput.app/Contents/SogouPreference.app/Contents/MacOS/SogouPreference:
+SogouPreference (ARM64 Objective-C metadata):
 Contents of (__DATA_CONST,__objc_classlist) section
 00000001024f5388 0x102530128 _OBJC_CLASS_$_SogouNetworking
     isa        0x102530150 _OBJC_METACLASS_$_SogouNetworking

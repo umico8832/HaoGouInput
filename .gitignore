@@ -3,6 +3,9 @@
 !/AGENTS.md
 !/README.md
 !/Makefile
+!/docs/
+/docs/*
+!/docs/*.md
 !/work/
 /work/*
 !/work/*.py
