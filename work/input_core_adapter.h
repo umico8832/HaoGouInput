@@ -20,6 +20,7 @@ typedef NS_ENUM(NSInteger, HaoGouCoreError) {
 - (instancetype)init NS_UNAVAILABLE;
 - (BOOL)resetWithError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)appendInput:(NSString *)input error:(NSError * _Nullable * _Nullable)error;
+- (BOOL)deleteBackwardWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<NSString *> *)candidatesWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSString *)selectCandidateAtIndex:(NSUInteger)index error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)learnSelectionWithError:(NSError * _Nullable * _Nullable)error;
@@ -27,6 +28,7 @@ typedef NS_ENUM(NSInteger, HaoGouCoreError) {
 // persistence is verified separately by restarting an isolated test process.
 - (BOOL)saveLearningWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSDictionary<NSString *, NSString *> *)inputConfigurationWithError:(NSError * _Nullable * _Nullable)error;
+- (BOOL)applyLocalSettings:(NSDictionary<NSString *,NSString *> *)changes error:(NSError * _Nullable * _Nullable)error;
 @end
 
 NS_ASSUME_NONNULL_END

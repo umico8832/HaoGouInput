@@ -90,13 +90,17 @@ def stage(baseline):
     for preferences in [False, True]:
         bundle = destination / "Contents/SGOffPreference.app" if preferences else destination
         library = bundle / "Contents/Frameworks" / ("SGOffPrefs.dylib" if preferences else "SGOff.dylib")
-        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm"]
+        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "local_settings.mm"]
         if preferences:
             sources += ["ui_helpers.mm", "preferences_customization.mm"]
         command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"],
                    "-std=c++17", "-fobjc-arc", "-dynamiclib", "-include", str(header)]
         if preferences:
             command.append("-DSG_OFF_PREFERENCES=1")
+        else:
+            bridge=bundle/"Contents/Frameworks/HaoGouCoreBridge.dylib"
+            shutil.copy2(project.APP/"Contents/Frameworks/HaoGouCoreBridge.dylib",bridge)
+            command += ["-Wl,-needed_library,"+str(bridge),"-Wl,-rpath,@loader_path"]
         command += ["-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon",
                     "-install_name", "@rpath/" + library.name, *[str(project.ROOT / name) for name in sources], "-o", str(library)]
         subprocess.run(command, check=True, capture_output=True)
@@ -105,6 +109,10 @@ def stage(baseline):
         info.update(HaoGouProjectVersion=project.CONFIG["version"], HaoGouProjectBuild=project.CONFIG["build_number"])
         info_path.write_bytes(plistlib.dumps(info, sort_keys=False))
         subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(library)], check=True, capture_output=True)
+    for bundle,new_bundle in [(destination,project.APP),(destination/"Contents/SGOffPreference.app",project.SETTINGS)]:
+        for name in ["sogou.icns","menubarpinyin.pdf","statusIconSogouApp.png","statusIconSogouApp@2x.png","alert_logo.png","alert_logo@2x.png"]:
+            asset=new_bundle/"Contents/Resources"/name
+            if asset.exists() and (bundle/"Contents/Resources"/name).exists():shutil.copy2(asset,bundle/"Contents/Resources"/name)
     import network_policy
     for name in network_policy.REMOVED_RESOURCES:
         (destination / "Contents/Resources" / name).unlink(missing_ok=True)

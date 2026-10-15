@@ -7,6 +7,7 @@ import time
 
 import project
 import run_contacts_tests
+from test_session import stop_process
 
 ROOT = project.ROOT
 
@@ -70,13 +71,7 @@ def run(test, profile):
             print(json.dumps(summary, ensure_ascii=False), flush=True)
             return summary
         finally:
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            stop_process(process)
             preferences.write_bytes(before)
 
 

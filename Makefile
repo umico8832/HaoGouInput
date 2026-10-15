@@ -39,3 +39,13 @@ verify-adapter:
 
 core-capsule:
 	python3 work/core_capsule.py create
+
+.PHONY: verify-settings dev-audit dev-clean
+verify-settings:
+	python3 work/run_settings_tests.py
+
+dev-audit:
+	python3 work/development_hygiene.py audit
+
+dev-clean:
+	python3 work/development_hygiene.py clean

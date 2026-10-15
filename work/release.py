@@ -30,6 +30,13 @@ def verify():
     import run_layout_tests
     import run_network_tests
     import run_core_adapter_tests
+    import run_settings_tests
+    import development_hygiene
+    import test_process_lifecycle
+    sources=project.source_hashes()
+    manifest=json.loads((ROOT/"build/patch-manifest.json").read_text())
+    if manifest.get("build_sources")!=sources:
+        raise RuntimeError("Production sources changed after the build; run make build before verification")
     for path in ROOT.glob("*.py"):
         ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(project.APP)], check=True)
@@ -48,13 +55,20 @@ def verify():
         "layout": run_layout_tests.run(test, run_contacts_tests.PROFILE),
         "network": run_network_tests.run(run_contacts_tests.SESSION),
         "core_adapter": run_core_adapter_tests.run(),
+        "local_settings": run_settings_tests.run(),
+        "test_process_lifecycle":test_process_lifecycle.run(),
     }
+    if project.source_hashes()!=sources:raise RuntimeError("Production sources changed during verification")
+    results["build_sources"]=sources
     results["project"] = project.CONFIG
     results["test_directory"] = str(test)
     results["build_hashes"] = build_hashes()
     results["keyboard_frontend"] = "deferred: new input source activation requires a later login; user requested skipping this step"
     results["status"] = "backend_verified"
     path = ROOT/"build/verification.json"
+    path.write_text(json.dumps(results, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+    hygiene=development_hygiene.clean(keep=2,older_than_hours=0)
+    results["development_hygiene"]=hygiene
     path.write_text(json.dumps(results, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
     print(json.dumps({"backend_verified": True, "report": str(path)}, ensure_ascii=False))
 

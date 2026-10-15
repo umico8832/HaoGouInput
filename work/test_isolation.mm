@@ -1,6 +1,7 @@
 #import "test_isolation.h"
 #import "developer_window.h"
 #import <objc/runtime.h>
+#import <Carbon/Carbon.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
@@ -8,6 +9,23 @@
 static NSDictionary *Session;
 static BOOL SandboxReady;
 static IMP OriginalShowWindow;
+static dispatch_source_t OwnerWatcher;
+static void RestoreTestInputSource(void) {
+    if (![Session[@"foreground"] boolValue]) return;
+    TISInputSourceRef active=TISCopyCurrentKeyboardInputSource();
+    CFStringRef raw=active?(CFStringRef)TISGetInputSourceProperty(active,kTISPropertyInputSourceID):nil;
+    BOOL own=raw && [(__bridge NSString *)raw isEqual:Session[@"source_id"]];
+    if (active) CFRelease(active);
+    NSString *previous=Session[@"restore_source_id"];
+    if (!own || !previous.length || [previous isEqual:Session[@"source_id"]]) return;
+    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:previous};
+    CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true);
+    if (sources && CFArrayGetCount(sources)) TISSelectInputSource((TISInputSourceRef)CFArrayGetValueAtIndex(sources,0));
+    if (sources) CFRelease(sources);
+}
+static void NoApplicationActivation(id object,SEL selector,BOOL flag) {}
+static void NoWindowOrdering(id object,SEL selector,id sender) {}
+static void NoRelativeOrdering(id object,SEL selector,NSWindowOrderingMode mode,NSInteger relative) {}
 
 static NSString *Literal(NSString *value) {
     NSData *data=[NSJSONSerialization dataWithJSONObject:@[value] options:NSJSONWritingWithoutEscapingSlashes error:nil];
@@ -48,10 +66,27 @@ NSString *HaoGouTestSandboxProfile(NSString *base) {
         Method method=class_getInstanceMethod(NSWindow.class,@selector(makeKeyAndOrderFront:));
         OriginalShowWindow=method_setImplementation(method,(IMP)ShowDeveloperWindow);
     }
+    if (![Session[@"foreground"] boolValue]) {
+        Method activate=class_getInstanceMethod(NSApplication.class,@selector(activateIgnoringOtherApps:));
+        method_setImplementation(activate,(IMP)NoApplicationActivation);
+        for (NSString *name in @[@"makeKeyAndOrderFront:",@"orderFront:",@"orderFrontRegardless"]) {
+            Method method=class_getInstanceMethod(NSWindow.class,NSSelectorFromString(name));
+            method_setImplementation(method,(IMP)NoWindowOrdering);
+        }
+        method_setImplementation(class_getInstanceMethod(NSWindow.class,@selector(orderWindow:relativeTo:)),(IMP)NoRelativeOrdering);
+    }
     return profile;
 }
 
-void HaoGouTestSandboxReady(void) { SandboxReady=YES; }
+void HaoGouTestSandboxReady(void) {
+    SandboxReady=YES;
+    pid_t owner=[Session[@"owner_pid"] intValue];
+    if (owner<=1) _exit(80);
+    OwnerWatcher=dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,owner,DISPATCH_PROC_EXIT,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
+    if (!OwnerWatcher) _exit(80);
+    dispatch_source_set_event_handler(OwnerWatcher,^{RestoreTestInputSource();_exit(80);});
+    dispatch_resume(OwnerWatcher);
+}
 
 @implementation HaoGouTestIsolation
 + (NSDictionary *)status {

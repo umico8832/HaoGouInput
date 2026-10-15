@@ -131,8 +131,10 @@ def create():
     subprocess.run(["ditto", str(project.APP), str(app)], check=True)
     if release.build_hashes() != report["build_hashes"] or inventory(app) != report["build_hashes"]:
         raise RuntimeError("The verified build changed during core archiving")
-    bridge = build_bridge(root / "bridge/HaoGouCoreBridge.dylib")
-    for name in ["input_core_adapter.h", "input_core_adapter.mm"]:
+    bridge = root / "bridge/HaoGouCoreBridge.dylib"
+    bridge.parent.mkdir()
+    shutil.copy2(app/"Contents/Frameworks/HaoGouCoreBridge.dylib",bridge)
+    for name in ["input_core_adapter.h", "input_core_adapter.mm","local_settings.h","local_settings.mm"]:
         shutil.copy2(project.ROOT / name, root / "bridge" / name)
     tests = run_adapter_tests(source=app, bridge=bridge)
     (root / "adapter-verification.json").write_text(json.dumps(tests, ensure_ascii=False, indent=2) + "\n")

@@ -82,6 +82,6 @@ if __name__ == "__main__":
     parser.add_argument("--capsule", type=Path, required=True)
     args = parser.parse_args()
     result = run(args.capsule)
-    report = project.ROOT.parent / "outputs/核心边界校验-0.5.3.json"
+    report = project.ROOT.parent / ("outputs/核心边界校验-"+project.CONFIG["version"]+".json")
     report.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))

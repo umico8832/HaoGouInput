@@ -1,5 +1,6 @@
 import argparse
 import json
+import plistlib
 from pathlib import Path
 
 import lief
@@ -60,7 +61,10 @@ def verify(app=project.APP):
         raise RuntimeError("An account or sync resource is bundled again")
     for bundle, executable, library in [(app, project.CONFIG["name"], "HaoGou.dylib"),
                                       (settings, project.CONFIG["settings_name"], "HaoGouPrefs.dylib")]:
-        if {p.name for p in (bundle / "Contents/Frameworks").iterdir()} != {library}:
+        required={library}
+        version=plistlib.loads((app/"Contents/Info.plist").read_bytes())["HaoGouProjectVersion"]
+        if bundle==app and tuple(map(int,version.split('.'))) >= (0,5,4): required.add("HaoGouCoreBridge.dylib")
+        if {p.name for p in (bundle / "Contents/Frameworks").iterdir()} != required:
             raise RuntimeError("Unexpected framework in the offline bundle")
         owner = lief.MachO.parse(str(bundle / "Contents/MacOS" / executable))
         native = next(b for b in owner if str(b.header.cpu_type).endswith("ARM64"))

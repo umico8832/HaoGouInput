@@ -10,8 +10,13 @@ from test_session import TestSession
 
 
 def pids(identifiers):
-    code='import AppKit; import Foundation; let ids=Array(CommandLine.arguments.dropFirst()); let values=ids.flatMap{NSRunningApplication.runningApplications(withBundleIdentifier:$0)}.map{$0.processIdentifier}; print(String(data:try! JSONSerialization.data(withJSONObject:values),encoding:.utf8)!)'
-    return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, *identifiers], text=True))
+    paths={"dev.haogou.inputmethod":Path.home()/"Library/Input Methods/HaoGouInput.app/Contents/MacOS/HaoGouInput",
+           "dev.haogou.preferences":Path.home()/"Library/Input Methods/HaoGouInput.app/Contents/HaoGouSettings.app/Contents/MacOS/HaoGouSettings",
+           "dev.sgoff.inputmethod.sogou":Path("/Library/Input Methods/SGOffInput.app/Contents/MacOS/SGOffInput"),
+           "dev.sgoff.SGOffPreference":Path("/Library/Input Methods/SGOffInput.app/Contents/SGOffPreference.app/Contents/MacOS/SGOffPreference")}
+    targets={str(paths[i]) for i in identifiers}
+    rows=subprocess.check_output(["ps","-axo","pid=,comm="],text=True).splitlines()
+    return [int(value[0]) for row in rows if len(value:=row.strip().split(None,1))==2 and value[1] in targets]
 
 
 def snapshot(process_ids):
@@ -32,12 +37,17 @@ def main():
     if not 1<=args.duration<=86400 or not 1<=args.interval<=60: raise SystemExit("Observation bounds are invalid")
     if args.session:
         session=TestSession.load(args.session);identifiers=[session.bundle_id,session.settings_id]
+        def target_pids():
+            paths={str(session.app/"Contents/MacOS/HaoGouInput"),str(session.settings/"Contents/MacOS/HaoGouSettings")}
+            rows=subprocess.check_output(["ps","-axo","pid=,comm="],text=True).splitlines()
+            return [int(v[0]) for row in rows if len(v:=row.strip().split(None,1))==2 and v[1] in paths]
     else:
         identifiers=["dev.haogou.inputmethod","dev.haogou.preferences","dev.sgoff.inputmethod.sogou","dev.sgoff.SGOffPreference"]
+        def target_pids():return pids(identifiers)
     path=project.ROOT/"private"/("network-observation-"+str(time.time_ns())+".json")
     rows=[];deadline=time.monotonic()+args.duration
     while True:
-        row=snapshot(pids(identifiers));row["time_utc"]=datetime.datetime.now(datetime.timezone.utc).isoformat();rows.append(row)
+        row=snapshot(target_pids());row["time_utc"]=datetime.datetime.now(datetime.timezone.utc).isoformat();rows.append(row)
         remaining=deadline-time.monotonic()
         if remaining<=0: break
         time.sleep(min(args.interval,remaining))

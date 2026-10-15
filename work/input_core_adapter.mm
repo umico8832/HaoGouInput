@@ -1,6 +1,7 @@
 #import "input_core_adapter.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "local_settings.h"
 
 NSString *const HaoGouCoreErrorDomain=@"dev.haogou.core";
 
@@ -59,6 +60,7 @@ static void Action(id receiver,const char *selector) {
         {"candidates","@16@0:8"},{"selectCandidateAtIndex:","B24@0:8Q16"},
         {"committedText","@16@0:8"},{"learnWord","v16@0:8"},
         {"learnWordDelaySubmit","v16@0:8"},{"syncSaveUsrDict","v16@0:8"},
+        {"deleteBackward","v16@0:8"},
     };
     for (auto method:methods) if (!CheckABI(py,NO,method.selector,method.encoding,error)) return nil;
     id engine=Object(Object((id)conversion,"sharedConversionEngine"),"pyEngine");
@@ -116,6 +118,17 @@ static void Action(id receiver,const char *selector) {
         [snapshot addObject:[value copy]];
     }
     return [snapshot copy];
+}
+- (BOOL)deleteBackwardWithError:(NSError **)error {
+    if (!MainThread(error)) return NO;
+    self.selectionAvailable=NO;
+    Action(self.nativeEngine,"deleteBackward");
+    ((void(*)(id,SEL,NSUInteger))objc_msgSend)(self.nativeEngine,sel_registerName("convertWithHint:"),0);
+    Action(self.nativeEngine,"updateComposingText");
+    return YES;
+}
+- (BOOL)applyLocalSettings:(NSDictionary<NSString *,NSString *> *)changes error:(NSError **)error {
+    return HaoGouApplyLocalSettings(changes,error);
 }
 - (NSString *)selectCandidateAtIndex:(NSUInteger)index error:(NSError **)error {
     NSArray *candidates=[self candidatesWithError:error];

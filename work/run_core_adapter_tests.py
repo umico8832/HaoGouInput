@@ -10,16 +10,16 @@ def build_bridge(output):
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"],
-                    "-std=c++17", "-fobjc-arc", "-dynamiclib", "-framework", "Foundation",
-                    "-install_name", "@rpath/HaoGouCoreBridge.dylib", str(project.ROOT / "input_core_adapter.mm"),
+                    "-std=c++17", "-fobjc-arc", "-dynamiclib", "-framework", "Foundation", "-framework", "AppKit",
+                    "-install_name", "@rpath/HaoGouCoreBridge.dylib", str(project.ROOT / "input_core_adapter.mm"), str(project.ROOT / "local_settings.mm"),
                     "-o", str(output)], check=True, capture_output=True)
     sign(output)
     return output
 
 
 def run(source=None, bridge=None):
-    session = TestSession().prepare(source=source)
-    bridge = Path(bridge) if bridge is not None else build_bridge(session.root / "HaoGouCoreBridge.dylib")
+    session = TestSession().prepare(source=source, bridge=bridge)
+    bridge = session.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"
     subprocess.run(["codesign", "--verify", "--strict", str(bridge)], check=True, capture_output=True)
     host = session.root / "unsupported-host-probe"
     subprocess.run(["xcrun", "clang", "-arch", "arm64", "-fobjc-arc", "-framework", "Foundation",

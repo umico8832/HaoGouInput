@@ -8,6 +8,18 @@ SETTINGS = APP / "Contents" / (CONFIG["settings_name"] + ".app")
 PROFILE = Path.home() / "Library/Application Support/HaoGouInput/InputMethod/HaoGouPY"
 
 
+def source_hashes():
+    import hashlib
+    names=["project.json","base_program.json","project.py","build_offline.py","build_preferences.py",
+           "component_policy.py","network_policy.py","run_core_adapter_tests.py",
+           "offline_compatibility.mm","offline_network.mm","offline_network.h",
+           "statistics_storage.mm","statistics_storage.h","local_settings.mm","local_settings.h",
+           "input_core_adapter.mm","input_core_adapter.h","preferences_customization.mm",
+           "ui_helpers.mm","ui_helpers.h","build_assets.swift","assets/haogou-letter-h.svg",
+           "objc_original.txt","preferences-symbols.txt","preferences-objc.txt"]
+    return {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
+
+
 def rewrite_short_cstring(native, binary, offset, old, new):
     if len(new) > len(old):
         raise ValueError("Replacement exceeds the existing string storage")

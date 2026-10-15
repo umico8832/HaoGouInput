@@ -11,13 +11,21 @@ def register(session):
     if not session.foreground:
         raise ValueError("Input-source registration is restricted to foreground test sessions")
     session.validate()
+    session.lease()
     code = '''import Carbon; import Foundation
 let path=CommandLine.arguments[1], id=CommandLine.arguments[2]
 let status=TISRegisterInputSource(URL(fileURLWithPath:path) as CFURL)
+let current=TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+let raw=current.flatMap{TISGetInputSourceProperty($0,kTISPropertyInputSourceID)}
+let original=raw.map{Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String} ?? ""
 let filter=[kTISPropertyInputSourceID as String:id] as CFDictionary
 let sources=TISCreateInputSourceList(filter,true)?.takeRetainedValue() as? [TISInputSource] ?? []
-print(String(data:try! JSONSerialization.data(withJSONObject:["registration_status":status,"available":!sources.isEmpty]),encoding:.utf8)!)'''
-    return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, str(session.app), session.source_id], text=True))
+print(String(data:try! JSONSerialization.data(withJSONObject:["registration_status":status,"available":!sources.isEmpty,"current_source":original]),encoding:.utf8)!)'''
+    result=json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, str(session.app), session.source_id], text=True))
+    if result["current_source"]!=session.source_id:
+        path=session.root/"session.json";data=json.loads(path.read_text());data["restore_source_id"]=result["current_source"]
+        path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
+    return result
 
 
 def stop(session):

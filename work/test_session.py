@@ -4,6 +4,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import subprocess
 import time
 
@@ -13,6 +14,17 @@ import project
 
 def sign(path):
     subprocess.run(["codesign", "--force", "--sign", "-", "--options", "0", "--timestamp=none", str(path)], check=True, capture_output=True)
+
+
+def stop_process(process):
+    if process.poll() is None:
+        try:os.killpg(process.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+    try:process.wait(5)
+    except subprocess.TimeoutExpired:
+        try:os.killpg(process.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
+        process.wait()
 
 
 class TestSession:
@@ -36,10 +48,13 @@ class TestSession:
 
     @classmethod
     def load(cls, directory):
+        if Path(directory).is_symlink():raise ValueError("Test session root must not redirect through a link")
         root = Path(directory).resolve()
         if root.parent != (project.ROOT / "private").resolve():
             raise ValueError("Test session must be inside the project private directory")
+        if (root/"session.json").is_symlink():raise ValueError("Test descriptor must not redirect through a link")
         descriptor = json.loads((root / "session.json").read_text())
+        if descriptor.get("archived"):raise ValueError("Test payload was archived; prepare a new session. Verification reports remain available.")
         if not descriptor.get("ready"): raise ValueError("Test session preparation was not completed")
         namespace = descriptor["namespace"]
         if not re.fullmatch(r"HT\d{3}", namespace): raise ValueError("Invalid test namespace")
@@ -67,6 +82,13 @@ class TestSession:
         if self.profile.resolve()!=self.profile or self.app.resolve()!=self.app:
             raise ValueError("Test bundle or profile redirects outside its declared paths")
 
+    def lease(self):
+        path=self.root/"session.json"
+        if path.is_symlink():raise ValueError("Test descriptor must not redirect through a link")
+        data=json.loads(path.read_text())
+        data["owner_pid"]=os.getpid()
+        path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
+
     def patch(self, path):
         owner = lief.MachO.parse(str(path))
         binary = next(b for b in owner if str(b.header.cpu_type).endswith("ARM64"))
@@ -86,10 +108,12 @@ class TestSession:
         path.write_bytes(native)
 
     def compile_shim(self, destination, preferences=False):
-        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "test_isolation.mm"]
+        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "local_settings.mm", "test_isolation.mm"]
         if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm"]
         command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-DHAOGOU_TEST_SANDBOX=1", "-include", str(self.root / "runtime.h")]
         if preferences: command.append("-DSG_OFF_PREFERENCES=1")
+        if not preferences:
+            command += ["-Wl,-needed_library," + str(self.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"), "-Wl,-rpath,@loader_path"]
         command += ["-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon", "-install_name", "@rpath/" + destination.name]
         command += [str(project.ROOT / name) for name in sources] + ["-o", str(destination)]
         result=subprocess.run(command,capture_output=True,text=True)
@@ -99,7 +123,7 @@ class TestSession:
         self.patch(destination)
         sign(destination)
 
-    def prepare(self, source=None):
+    def prepare(self, source=None, bridge=None):
         source = Path(source) if source is not None else project.APP
         if source != project.APP:
             if source.name != "HaoGouInput.app" or (project.ROOT / "private").resolve() not in source.resolve().parents:
@@ -130,6 +154,7 @@ class TestSession:
             "namespace": self.namespace, "bundle_identifiers": [self.bundle_id, self.settings_id],
             "source_id": self.source_id, "connection": self.connection, "profile": str(self.profile),
             "app": str(self.app), "foreground": self.foreground,"ready":False,
+            "owner_pid":os.getpid(),
             "protected_paths": list(map(str, production_apps + production_data + [fixture])),
             "production_apps": list(map(str, production_apps)), "probe_paths": list(map(str, probes)),
         }
@@ -160,6 +185,13 @@ class TestSession:
                 strings.write_bytes(plistlib.dumps(localized))
         self.patch(self.app / "Contents/MacOS/HaoGouInput")
         self.patch(self.settings / "Contents/MacOS/HaoGouSettings")
+        from run_core_adapter_tests import build_bridge
+        target_bridge=self.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"
+        if bridge is None:
+            build_bridge(target_bridge)
+        else:
+            shutil.copy2(bridge,target_bridge)
+            sign(target_bridge)
         self.compile_shim(self.app / "Contents/Frameworks/HaoGou.dylib")
         self.compile_shim(self.settings / "Contents/Frameworks/HaoGouPrefs.dylib", preferences=True)
         sign(self.settings)
@@ -181,6 +213,7 @@ class TestSession:
         return output
 
     def launch(self, reports, probe=None, preferences=False, environment=None, ready=None):
+        self.lease()
         executable = (self.settings if preferences else self.app) / "Contents/MacOS" / ("HaoGouSettings" if preferences else "HaoGouInput")
         env = os.environ.copy()
         if probe: env["DYLD_INSERT_LIBRARIES"] = str(probe)
@@ -199,9 +232,7 @@ class TestSession:
                     time.sleep(0.2)
                 raise RuntimeError("Test process timed out")
             finally:
-                if process.poll() is None: process.terminate()
-                try: process.wait(5)
-                except subprocess.TimeoutExpired: process.kill(); process.wait()
+                stop_process(process)
 
     def check_isolation(self):
         probe = self.compile_probe("guard-probe.dylib", ["test_guard_probe.mm"])

@@ -20,8 +20,18 @@ static IMP OriginalDeactivateServer;
 static NSUInteger SettingsRequestGeneration;
 static NSString *SettingsRequestID;
 static BOOL SettingsRequestAcknowledged;
+static IMP OriginalDictionaryFileReader;
+static NSDictionary *HostProgramInfo;
+
+static id LocalProgramInfo(id object,SEL selector,NSString *path) {
+    if ([path isKindOfClass:NSString.class] &&
+        ([path isEqualToString:@"/Library/Input Methods/SGOffInput.app/Contents/Info.plist"] ||
+         [path isEqualToString:@"/Library/Input Methods/SogouInput.app/Contents/Info.plist"])) return HostProgramInfo;
+    return ((id(*)(id,SEL,id))OriginalDictionaryFileReader)(object,selector,path);
+}
 
 static id OfflineAddressBook(id object, SEL selector) { return nil; }
+static void NoAuxiliaryTaskRegistration(id object,SEL selector) {}
 static void DisableSystemAddressBook(void) {
     Class addressBook=objc_getClass("ABAddressBook");
 #ifndef SG_OFF_PREFERENCES
@@ -119,6 +129,13 @@ static NSMenu *OfflineInputMenu(id object, SEL selector) {
 }
 
 static id OfflineSettingGetter(id object, SEL selector, NSString *key) {
+    if ([key isEqual:@"keySkinEncryptMD5"]) return @"";
+    if ([key isEqual:@"keySkinPath"]) {
+        NSString *program=NSBundle.mainBundle.bundlePath;
+        NSString *outer=program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+        if ([outer.pathExtension isEqual:@"app"]) program=outer;
+        return [program stringByAppendingPathComponent:@"Contents/Resources/Skins/搜狗输入法默认皮肤"];
+    }
     static NSSet<NSString *> *disabled;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -147,12 +164,20 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         NSString *appData = [home stringByAppendingPathComponent:@"Library/Application Support/com.sogou.inputmethod.sogou"];
         NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences/com.sogou"];
         NSString *contacts = [home stringByAppendingPathComponent:@"Library/Application Support/AddressBook"];
+        NSString *launchAgents=[home stringByAppendingPathComponent:@"Library/LaunchAgents"];
         NSString *program=NSBundle.mainBundle.bundlePath;
         NSString *outer=program.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
         if ([outer.pathExtension isEqualToString:@"app"]) program=outer;
+        HostProgramInfo=[[NSBundle bundleWithPath:program].infoDictionary copy];
+        Method fileReader=class_getClassMethod(NSDictionary.class,@selector(dictionaryWithContentsOfFile:));
+        if (!HostProgramInfo || !fileReader || strcmp(method_getTypeEncoding(fileReader),"@24@0:8@16")!=0) _exit(77);
+        OriginalDictionaryFileReader=method_getImplementation(fileReader);
+        class_replaceMethod(object_getClass(NSDictionary.class),@selector(dictionaryWithContentsOfFile:),(IMP)LocalProgramInfo,method_getTypeEncoding(fileReader));
         NSString *profile = [NSString stringWithFormat:
             @"(version 1)(allow default)(deny network*)"
              "(deny file-write* (subpath \"%@\"))"
+             "(deny file-write* (subpath \"%@\") (subpath \"/Library/LaunchAgents\"))"
+             "(deny process-exec (literal \"/bin/launchctl\"))"
              "(deny file-read* file-write* (subpath \"%@\") (subpath \"%@\"))"
              "(deny file-read* file-write* (subpath \"%@\"))"
              "(deny file-write* (subpath \"/Library/Input Methods/SogouInput.app\")"
@@ -160,7 +185,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
              " (subpath \"/Library/LaunchAgents/com.sogou.SogouServices.plist\")"
              " (subpath \"/Library/LaunchAgents/com.sogou.SogouTaskManager.plist\"))"
              "(deny process-exec (subpath \"/Library/Input Methods/SogouInput.app\"))",
-             program, support, appData, contacts, prefs];
+             program, launchAgents, support, appData, contacts, prefs];
 #ifdef HAOGOU_TEST_SANDBOX
         profile=HaoGouTestSandboxProfile(profile);
 #endif
@@ -179,6 +204,9 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
+        Method taskRegistration=class_getInstanceMethod(objc_getClass("SGNotificationListenerManager"),sel_registerName("checkSogouTaskManagerPlist"));
+        if (!taskRegistration || strcmp(method_getTypeEncoding(taskRegistration),"v16@0:8")!=0) _exit(76);
+        method_setImplementation(taskRegistration,(IMP)NoAuxiliaryTaskRegistration);
         [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.preferencesOpened" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             if ([note.object isEqual:HAOGOU_SETTINGS_IDENTIFIER] && [note.userInfo[@"request"] isEqual:SettingsRequestID]) SettingsRequestAcknowledged=YES;
         }];

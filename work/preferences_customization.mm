@@ -5,6 +5,7 @@
 #include <initializer_list>
 #include <unistd.h>
 #import "ui_helpers.h"
+#import "local_settings.h"
 
 static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
 static IMP OriginalAnimationRect;
@@ -12,6 +13,7 @@ static const CGFloat SettingsContentWidth=540;
 static const char StatisticsViewKey=1, StatisticsTimerKey=2;
 static const char CommonSizeKey=3;
 static const char NaturalContentSizeKey=4, SaveStatusObserverKey=5;
+static const char ThemeAccessoryKey=6;
 static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
@@ -113,6 +115,48 @@ static void PruneAppearance(id controller) {
     NSTableView *table=Object(facade,"m_skinTableView");
     if ([table isKindOfClass:[NSTableView class]]) table.enclosingScrollView.hidden=YES;
 }
+
+@interface HaoGouThemeAccessory : NSTitlebarAccessoryViewController
+@property(strong) NSPopUpButton *choices;
+@property(strong) NSTextField *status;
+- (void)changeTheme:(id)sender;
+@end
+@implementation HaoGouThemeAccessory
+- (instancetype)init {
+    self=[super init];
+    if (self) {
+        self.layoutAttribute=NSLayoutAttributeBottom;
+        self.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,34)];
+        self.view.autoresizingMask=NSViewWidthSizable;
+        NSTextField *label=[NSTextField labelWithString:@"候选框主题"];
+        label.frame=NSMakeRect(312,8,90,18); label.font=[NSFont systemFontOfSize:12];
+        label.autoresizingMask=NSViewMinXMargin;
+        [self.view addSubview:label];
+        self.choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(402,4,118,26) pullsDown:NO];
+        [self.choices addItemsWithTitles:@[@"深色",@"浅色"]];
+        self.choices.identifier=@"haogouCandidateTheme";
+        self.choices.autoresizingMask=NSViewMinXMargin;
+        self.choices.target=self; self.choices.action=@selector(changeTheme:);
+        NSDictionary *values=HaoGouReadLocalSettings(nil);
+        [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
+        [self.view addSubview:self.choices];
+        self.status=[NSTextField labelWithString:@""];
+        self.status.frame=NSMakeRect(20,8,280,18); self.status.font=label.font;
+        self.status.textColor=NSColor.systemRedColor;
+        [self.view addSubview:self.status];
+    }
+    return self;
+}
+- (void)changeTheme:(id)sender {
+    NSError *error=nil;
+    BOOL saved=HaoGouApplyLocalSettings(@{@"theme":self.choices.indexOfSelectedItem==0?@"2":@"1"},&error);
+    self.status.stringValue=saved?@"":@"主题未保存，请检查磁盘空间和权限。";
+    if (!saved) {
+        NSDictionary *values=HaoGouReadLocalSettings(nil);
+        [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
+    }
+}
+@end
 
 @interface SGOfflineStatisticsView : NSView
 @property(strong) NSTextField *today;
@@ -258,6 +302,11 @@ static void InitPage(id self, SEL selector) {
     }
     toolbar.allowsUserCustomization=NO;
     NSWindow *panel=Object(self,"m_panel");
+    if (!objc_getAssociatedObject(self,&ThemeAccessoryKey)) {
+        HaoGouThemeAccessory *themes=[HaoGouThemeAccessory new];
+        [panel addTitlebarAccessoryViewController:themes];
+        objc_setAssociatedObject(self,&ThemeAccessoryKey,themes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     panel.contentMinSize=NSMakeSize(SettingsContentWidth,0);
     panel.contentMaxSize=NSMakeSize(SettingsContentWidth,CGFLOAT_MAX);
     __weak id weakController=self;

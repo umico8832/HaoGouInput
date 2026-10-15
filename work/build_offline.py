@@ -169,6 +169,7 @@ def method_types():
 
 
 def main():
+    build_sources=project.source_hashes()
     core_integrity.verify_baseline()
     if not json.loads((BACKUP / "verified.json").read_text())["program_verified"]:
         raise SystemExit("Verified original backup is required.")
@@ -267,7 +268,9 @@ def main():
     frameworks = DEST / "Contents/Frameworks"
     shutil.rmtree(frameworks)
     frameworks.mkdir()
-    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
+    from run_core_adapter_tests import build_bridge
+    bridge=build_bridge(frameworks/"HaoGouCoreBridge.dylib")
+    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib","-Wl,-needed_library,"+str(bridge),"-Wl,-rpath,@loader_path",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),str(ROOT/"local_settings.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
     removed = []
     for p in list((DEST / "Contents").iterdir()):
         if p.suffix==".app" or p.name in component_policy.REMOVED_ROOT_COMPONENTS | {"CodeResources", "_CodeSignature"}:
@@ -348,6 +351,8 @@ def main():
     report["trial_version"]="v"+project.CONFIG["version"]
     report["project"] = project.CONFIG
     report["compatibility_namespace"] = "SGOff"
+    if project.source_hashes()!=build_sources:raise RuntimeError("Build sources changed while compiling; rebuild before verification")
+    report["build_sources"]=build_sources
     (ROOT/"build/patch-manifest.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
     print(json.dumps({"app":str(DEST),"method_patches":len(changes),"namespace_patches":len(string_changes),"removed_components":len(removed),"original_network_libraries_removed":len(libraries),"status":"unvalidated prototype"},ensure_ascii=False))
 

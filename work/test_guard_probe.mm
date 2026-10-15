@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 
 __attribute__((constructor)) static void ProbeIsolation(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
@@ -22,7 +23,12 @@ __attribute__((constructor)) static void ProbeIsolation(void) {
         BOOL udpDenied=result<0 && (errno==EPERM || errno==EACCES);
         if (udp>=0) close(udp);
         report[@"tcp_denied"]=@(tcpDenied);report[@"udp_denied"]=@(udpDenied);
-        report[@"passed"]=@([report[@"sandbox_ready"] boolValue] && [report[@"production_reads_denied"] boolValue] && [report[@"production_writes_denied"] boolValue] && tcpDenied && udpDenied);
+        NSString *agent=[NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Library/LaunchAgents/.HaoGou-write-probe-%d",getpid()]];
+        int descriptor=open(agent.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        BOOL agentsDenied=descriptor<0 && (errno==EPERM || errno==EACCES);
+        if (descriptor>=0) { close(descriptor); unlink(agent.fileSystemRepresentation); }
+        report[@"launch_agents_write_denied"]=@(agentsDenied);
+        report[@"passed"]=@([report[@"sandbox_ready"] boolValue] && [report[@"production_reads_denied"] boolValue] && [report[@"production_writes_denied"] boolValue] && tcpDenied && udpDenied && agentsDenied);
         NSData *data=[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:nil];
         [data writeToFile:[NSString stringWithUTF8String:getenv("HAOGOU_GUARD_REPORT")] atomically:YES];
     });

@@ -38,6 +38,7 @@ REMOVED_RESOURCES = {
 }
 
 PROTECTED_METHODS = {
+    "-[SGPyConversionEngine deleteBackward]",
     "-[SGPyConversionEngine addInput:]", "-[SGPyConversionEngine clearInput]",
     "-[SGPyConversionEngine reset]", "-[SGPyConversionEngine updateComposingText]",
     "-[SGPyConversionEngine candidates]", "-[SGPyConversionEngine committedText]",

@@ -4,11 +4,16 @@
 
 static id Object(id receiver,const char *selector) { return ((id(*)(id,SEL))objc_msgSend)(receiver,sel_registerName(selector)); }
 static void Action(id receiver,const char *selector) { ((void(*)(id,SEL))objc_msgSend)(receiver,sel_registerName(selector)); }
-static NSDictionary *RawCase(id py,NSString *input) {
+static NSDictionary *RawCase(id py,NSString *input,BOOL deleteLast=NO) {
     Action(py,"clearInput"); Action(py,"reset");
     BOOL accepted=YES;
     for (NSUInteger i=0;i<input.length;i++) {
         accepted &= ((BOOL(*)(id,SEL,id))objc_msgSend)(py,sel_registerName("addInput:"),[input substringWithRange:NSMakeRange(i,1)]);
+        ((void(*)(id,SEL,NSUInteger))objc_msgSend)(py,sel_registerName("convertWithHint:"),0);
+        Action(py,"updateComposingText");
+    }
+    if (deleteLast) {
+        Action(py,"deleteBackward");
         ((void(*)(id,SEL,NSUInteger))objc_msgSend)(py,sel_registerName("convertWithHint:"),0);
         Action(py,"updateComposingText");
     }
@@ -49,6 +54,20 @@ __attribute__((constructor)) static void BeginCoreAdapterProbe(void) {
                     Require([actual isEqual:expected]); checked++;
                 }
                 report[@"native_comparison_cases"]=@(checked);
+                stage=@"backspace";
+                for (NSString *input in @[@"nihaoa",@"beijingx",@"xi'an"]) {
+                    NSDictionary *expected=RawCase(py,input,YES);
+                    Require([core resetWithError:&error] && [core appendInput:input error:&error]);
+                    Require([core deleteBackwardWithError:&error]);
+                    Require([[core candidatesWithError:&error] isEqual:expected[@"candidates"]]);
+                    Require([[core selectCandidateAtIndex:0 error:&error] isEqual:expected[@"committed"]]);
+                }
+                report[@"backspace_comparison_cases"]=@3;
+                NSDictionary *original=[core inputConfigurationWithError:&error];
+                Require([core applyLocalSettings:@{@"width":@"1"} error:&error]);
+                Require(![core applyLocalSettings:@{@"network":@"1"} error:&error]);
+                Require([core applyLocalSettings:@{@"width":original[@"keyDefaultShape"]} error:&error]);
+                report[@"restricted_configuration_api_passed"]=@YES;
                 stage=@"state-guards";
                 Require([core resetWithError:&error]);
                 Require(![core learnSelectionWithError:&error] && error.code==HaoGouCoreInputRejected);
