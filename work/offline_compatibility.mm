@@ -17,6 +17,7 @@
 static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
 static IMP OriginalDeactivateServer;
+static IMP OriginalStatisticsPopoverLoad;
 static NSUInteger SettingsRequestGeneration;
 static NSString *SettingsRequestID;
 static BOOL SettingsRequestAcknowledged;
@@ -71,6 +72,77 @@ static void OpenLocalPreferences(BOOL statistics) {
 }
 static void OpenSettingsAction(id self,SEL selector,id sender) { OpenLocalPreferences(NO); }
 static void OpenStatisticsAction(id self,SEL selector,id sender) { OpenLocalPreferences(YES); }
+static void OpenPopoverStatistics(id object,SEL selector,id sender) {
+    [((NSViewController *)object).view.window close];
+    OpenLocalPreferences(YES);
+}
+static void OpenPopoverStatisticsPage(id object,SEL selector) { OpenPopoverStatistics(object,selector,nil); }
+static id PopoverObject(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
+static void CompactStatisticsPopover(id object,SEL selector) {
+    ((void(*)(id,SEL))OriginalStatisticsPopoverLoad)(object,selector);
+    NSViewController *controller=object;
+    NSView *view=controller.view;
+    [NSLayoutConstraint deactivateConstraints:view.constraints];
+    for (const char *name : {"headImage","headRank","userNameTxt","settingBtn"}) {
+        NSView *unused=PopoverObject(object,name);
+        unused.hidden=YES;
+        if ([unused isKindOfClass:NSControl.class]) {[(NSControl *)unused setTarget:nil];[(NSControl *)unused setAction:NULL];}
+        [unused removeFromSuperview];
+    }
+    view.autoresizesSubviews=NO;
+    view.frame=NSMakeRect(0,0,308,128);
+    controller.preferredContentSize=view.frame.size;
+    NSUInteger column=0;
+    for (const char *name : {"allInputTxt","todayInputTxt","speedInputTxt"}) {
+        NSView *number=PopoverObject(object,name);
+        number.translatesAutoresizingMaskIntoConstraints=YES;
+        number.autoresizingMask=NSViewNotSizable;
+        number.frame=NSMakeRect(2+102*column++,78,100,28);
+        NSMutableDictionary *units=[PopoverObject(number,"otherAttributeDict") mutableCopy];
+        units[NSForegroundColorAttributeName]=NSColor.labelColor;
+        ((void(*)(id,SEL,id))objc_msgSend)(number,sel_registerName("setOtherAttributeDict:"),units);
+    }
+    NSArray *titles=@[@"累计输入",@"今日输入",@"输入速度"];
+    for (NSView *child in view.subviews) {
+        if (![child isKindOfClass:NSTextField.class]) continue;
+        NSUInteger index=[titles indexOfObject:[(NSTextField *)child stringValue]];
+        if (index==NSNotFound) continue;
+        child.translatesAutoresizingMaskIntoConstraints=YES;
+        child.autoresizingMask=NSViewNotSizable;
+        child.frame=NSMakeRect(2+102*index,55,100,20);
+        [(NSTextField *)child setAlignment:NSTextAlignmentCenter];
+        [(NSTextField *)child setTextColor:NSColor.secondaryLabelColor];
+    }
+    NSControl *button=PopoverObject(object,"inputPanelBtn");
+    button.translatesAutoresizingMaskIntoConstraints=YES;
+    button.autoresizingMask=NSViewNotSizable;
+    button.frame=NSMakeRect(75,14,158,30);
+    button.target=object;
+    button.action=sel_registerName("openInputStatPanel:");
+    button.accessibilityLabel=@"打开输入统计";
+    button.accessibilityHelp=@"在设置中查看本地字数统计";
+}
+static void InstallStatisticsPopover(void) {
+    Class controller=objc_getClass("SGInputStatPopViewController");
+    Class number=objc_getClass("SGCustomTextField");
+    Method units=class_getInstanceMethod(number,sel_registerName("otherAttributeDict"));
+    Method setUnits=class_getInstanceMethod(number,sel_registerName("setOtherAttributeDict:"));
+    if (!units || strcmp(method_getTypeEncoding(units),"@16@0:8")!=0 || !setUnits || strcmp(method_getTypeEncoding(setUnits),"v24@0:8@16")!=0) _exit(78);
+    struct Replacement {const char *name;const char *type;IMP implementation;};
+    const Replacement hooks[]={
+        {"viewDidLoad","v16@0:8",(IMP)CompactStatisticsPopover},
+        {"openInputStatPre","v16@0:8",(IMP)OpenPopoverStatisticsPage},
+        {"openInputStatPanel:","v24@0:8@16",(IMP)OpenPopoverStatistics},
+    };
+    for (const auto &hook:hooks) {
+        Method method=class_getInstanceMethod(controller,sel_registerName(hook.name));
+        if (!method || strcmp(method_getTypeEncoding(method),hook.type)!=0) _exit(78);
+    }
+    for (const auto &hook:hooks) {
+        IMP original=method_setImplementation(class_getInstanceMethod(controller,sel_registerName(hook.name)),hook.implementation);
+        if (strcmp(hook.name,"viewDidLoad")==0) OriginalStatisticsPopoverLoad=original;
+    }
+}
 static void WriteLocalStatistics(void) {
     Class stats=objc_getClass("SGEngineStats");
     if (!stats) return;
@@ -204,6 +276,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
+        InstallStatisticsPopover();
         Method taskRegistration=class_getInstanceMethod(objc_getClass("SGNotificationListenerManager"),sel_registerName("checkSogouTaskManagerPlist"));
         if (!taskRegistration || strcmp(method_getTypeEncoding(taskRegistration),"v16@0:8")!=0) _exit(76);
         method_setImplementation(taskRegistration,(IMP)NoAuxiliaryTaskRegistration);

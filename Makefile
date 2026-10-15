@@ -40,7 +40,10 @@ verify-adapter:
 core-capsule:
 	python3 work/core_capsule.py create
 
-.PHONY: verify-settings dev-audit dev-clean
+.PHONY: verify-settings verify-popover dev-audit dev-clean
+verify-popover:
+	python3 work/run_statistics_popover_tests.py
+
 verify-settings:
 	python3 work/run_settings_tests.py
 
