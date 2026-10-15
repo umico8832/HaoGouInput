@@ -9,15 +9,18 @@
 
 static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
 static IMP OriginalAnimationRect;
+static IMP OriginalAnimatedFrame,OriginalZoom,OriginalWindowLevel;
 static const CGFloat SettingsContentWidth=540;
 static const char StatisticsViewKey=1, StatisticsTimerKey=2;
-static const char CommonSizeKey=3;
-static const char NaturalContentSizeKey=4, SaveStatusObserverKey=5;
+static const char SaveStatusObserverKey=5;
 static const char ThemeAccessoryKey=6;
+static const char ViewportKey=7, UserWindowSizeKey=8, WindowObserversKey=9, CurrentPageKey=10, OriginalFramesKey=11;
+static BOOL ArrangingWindow;
 static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
 static BOOL OpenRequestedTab(NSInteger index);
+static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow);
 
 @interface SGOfflinePreferencesRuntime : NSObject
 + (id)currentController;
@@ -51,13 +54,25 @@ static void RegisterLocalProviders(id self, SEL selector) {
 static NSRect FixedAnimationRect(id self,SEL selector,NSRect content) {
     NSRect frame=((NSRect(*)(id,SEL,NSRect))OriginalAnimationRect)(self,selector,content);
     NSWindow *panel=Object(self,"m_panel");
-    if (panel) objc_setAssociatedObject(panel,&NaturalContentSizeKey,[NSValue valueWithSize:content.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    frame.size.width=SettingsContentWidth;
-    if (panel) {
-        frame.origin.x=panel.frame.origin.x;
-        frame.origin.y=NSMaxY(panel.frame)-frame.size.height;
+    return panel?panel.frame:frame;
+}
+static void SetSettingsFrame(id object,SEL selector,NSRect frame,BOOL display,BOOL animate) {
+    BOOL settings=object==Object(ActiveSettingsController,"m_panel");
+    ((void(*)(id,SEL,NSRect,BOOL,BOOL))OriginalAnimatedFrame)(object,selector,frame,display,settings?NO:animate);
+}
+static void ZoomSettingsWindow(id object,SEL selector,id sender) {
+    ((void(*)(id,SEL,id))OriginalZoom)(object,selector,sender);
+    if (object==Object(ActiveSettingsController,"m_panel")) {
+        NSWindow *window=object;
+        objc_setAssociatedObject(window,&UserWindowSizeKey,[NSValue valueWithSize:window.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    return frame;
+}
+static void SetSettingsLevel(id object,SEL selector,NSWindowLevel level) {
+    if (object==Object(ActiveSettingsController,"m_panel")) {
+        id accessory=objc_getAssociatedObject(ActiveSettingsController,&ThemeAccessoryKey);
+        if (accessory) level=((BOOL(*)(id,SEL))objc_msgSend)(accessory,sel_registerName("pinned"))?NSFloatingWindowLevel:NSNormalWindowLevel;
+    }
+    ((void(*)(id,SEL,NSWindowLevel))OriginalWindowLevel)(object,selector,level);
 }
 
 static BOOL NoncoreText(NSString *text) {
@@ -118,30 +133,58 @@ static void PruneAppearance(id controller) {
 
 @interface HaoGouThemeAccessory : NSTitlebarAccessoryViewController
 @property(strong) NSPopUpButton *choices;
+@property(strong) NSPopUpButton *windowChoices;
+@property BOOL pinned;
 @property(strong) NSTextField *status;
 - (void)changeTheme:(id)sender;
+- (void)changeWindowMode:(id)sender;
 @end
+static NSDictionary *WindowPreferences(void) {
+    return [NSDictionary dictionaryWithContentsOfFile:[ProfileRoot() stringByAppendingPathComponent:@"LocalWindowPreferences.plist"]] ?: @{};
+}
+static void ApplyWindowMode(NSWindow *panel,BOOL pinned) {
+    panel.styleMask |= NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable;
+    panel.hidesOnDeactivate=NO;
+    if ([panel isKindOfClass:NSPanel.class]) [(NSPanel *)panel setFloatingPanel:NO];
+    panel.level=pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
+    panel.contentMinSize=NSMakeSize(SettingsContentWidth,220);
+    panel.contentMaxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
+}
+static void ApplySettingsAppearance(void) {
+    BOOL dark=[HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"];
+    NSApp.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
+    for (NSWindow *window in NSApp.windows) { window.appearance=NSApp.appearance;window.contentView.needsDisplay=YES; }
+}
 @implementation HaoGouThemeAccessory
 - (instancetype)init {
     self=[super init];
     if (self) {
         self.layoutAttribute=NSLayoutAttributeBottom;
-        self.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,34)];
+        self.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,38)];
         self.view.autoresizingMask=NSViewWidthSizable;
-        NSTextField *label=[NSTextField labelWithString:@"候选框主题"];
-        label.frame=NSMakeRect(312,8,90,18); label.font=[NSFont systemFontOfSize:12];
-        label.autoresizingMask=NSViewMinXMargin;
+        NSTextField *label=[NSTextField labelWithString:@"主题"];
+        label.frame=NSMakeRect(24,10,34,18); label.font=[NSFont systemFontOfSize:12];
         [self.view addSubview:label];
-        self.choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(402,4,118,26) pullsDown:NO];
+        self.choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(60,6,104,26) pullsDown:NO];
         [self.choices addItemsWithTitles:@[@"深色",@"浅色"]];
         self.choices.identifier=@"haogouCandidateTheme";
-        self.choices.autoresizingMask=NSViewMinXMargin;
+        self.choices.toolTip=@"切换设置窗口和候选框的深浅外观";
         self.choices.target=self; self.choices.action=@selector(changeTheme:);
         NSDictionary *values=HaoGouReadLocalSettings(nil);
         [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
         [self.view addSubview:self.choices];
+        NSTextField *windowLabel=[NSTextField labelWithString:@"窗口"];
+        windowLabel.frame=NSMakeRect(190,10,34,18);windowLabel.font=label.font;
+        [self.view addSubview:windowLabel];
+        self.windowChoices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(226,6,130,26) pullsDown:NO];
+        [self.windowChoices addItemsWithTitles:@[@"普通窗口",@"置顶"]];
+        self.windowChoices.identifier=@"haogouWindowMode";
+        self.pinned=[WindowPreferences()[@"pinned"] boolValue];
+        [self.windowChoices selectItemAtIndex:self.pinned?1:0];
+        self.windowChoices.target=self;self.windowChoices.action=@selector(changeWindowMode:);
+        [self.view addSubview:self.windowChoices];
         self.status=[NSTextField labelWithString:@""];
-        self.status.frame=NSMakeRect(20,8,280,18); self.status.font=label.font;
+        self.status.frame=NSMakeRect(370,10,150,18); self.status.font=label.font;
         self.status.textColor=NSColor.systemRedColor;
         [self.view addSubview:self.status];
     }
@@ -150,11 +193,21 @@ static void PruneAppearance(id controller) {
 - (void)changeTheme:(id)sender {
     NSError *error=nil;
     BOOL saved=HaoGouApplyLocalSettings(@{@"theme":self.choices.indexOfSelectedItem==0?@"2":@"1"},&error);
-    self.status.stringValue=saved?@"":@"主题未保存，请检查磁盘空间和权限。";
+    self.status.stringValue=saved?@"":@"主题未保存";
+    if (saved) ApplySettingsAppearance();
     if (!saved) {
         NSDictionary *values=HaoGouReadLocalSettings(nil);
         [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
     }
+}
+- (void)changeWindowMode:(id)sender {
+    BOOL pinned=self.windowChoices.indexOfSelectedItem==1;
+    NSString *path=[ProfileRoot() stringByAppendingPathComponent:@"LocalWindowPreferences.plist"];
+    NSError *error=nil;
+    BOOL saved=[@{@"pinned":@(pinned)} writeToURL:[NSURL fileURLWithPath:path] error:&error];
+    self.status.stringValue=saved?@"":@"窗口模式未保存";
+    if (saved) {self.pinned=pinned;ApplyWindowMode(Object(ActiveSettingsController,"m_panel"),pinned);}
+    else [self.windowChoices selectItemAtIndex:self.pinned?1:0];
 }
 @end
 
@@ -163,6 +216,10 @@ static void PruneAppearance(id controller) {
 @property(strong) NSTextField *total;
 @property(strong) NSTextField *status;
 @property BOOL saveFailed;
+@property(strong) NSTextField *heading;
+@property(strong) NSTextField *todayLabel;
+@property(strong) NSTextField *totalLabel;
+@property(strong) NSTextField *footnote;
 - (void)refresh;
 @end
 @implementation SGOfflineStatisticsView
@@ -175,36 +232,48 @@ static void PruneAppearance(id controller) {
 - (instancetype)initWithFrame:(NSRect)frame {
     self=[super initWithFrame:frame];
     if (self) {
-        CGFloat top=frame.size.height-70;
-        CGFloat right=frame.size.width/2+20;
-        CGFloat column=frame.size.width/2-56;
-        [self label:@"本地字数统计" frame:NSMakeRect(36,top,frame.size.width-72,32) size:24];
-        [self label:@"今日输入" frame:NSMakeRect(40,top-74,column,25) size:15];
-        [self label:@"累计输入" frame:NSMakeRect(right,top-74,column,25) size:15];
-        self.today=[self label:@"—" frame:NSMakeRect(38,top-132,column,52) size:40];
-        self.total=[self label:@"—" frame:NSMakeRect(right-2,top-132,column,52) size:40];
+        self.heading=[self label:@"本地字数统计" frame:NSZeroRect size:22];
+        self.todayLabel=[self label:@"今日输入" frame:NSZeroRect size:13];
+        self.totalLabel=[self label:@"累计输入" frame:NSZeroRect size:13];
+        self.today=[self label:@"—" frame:NSZeroRect size:40];
+        self.total=[self label:@"—" frame:NSZeroRect size:40];
         self.today.font=[NSFont monospacedDigitSystemFontOfSize:40 weight:NSFontWeightMedium];
         self.total.font=self.today.font;
-        [self label:@"沿用输入法的计字规则，记录保存在本机。" frame:NSMakeRect(40,top-192,frame.size.width-80,24) size:13];
-        self.status=[self label:@"切换到好狗输入法后更新。" frame:NSMakeRect(40,top-230,frame.size.width-80,24) size:12];
+        self.footnote=[self label:@"沿用输入法的计字规则，记录保存在本机。" frame:NSZeroRect size:12];
+        self.status=[self label:@"切换到好狗输入法后更新。" frame:NSZeroRect size:12];
         self.status.textColor=NSColor.secondaryLabelColor;
         __weak SGOfflineStatisticsView *weakSelf=self;
-        id observer=[[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.statisticsSaveStatus" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+        id observer=[[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             weakSelf.saveFailed=![note.userInfo[@"saved"] boolValue];
             if (weakSelf.saveFailed) weakSelf.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
             else [weakSelf refresh];
         }];
         objc_setAssociatedObject(self,&SaveStatusObserverKey,observer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [self refresh];
+        self.needsLayout=YES;
     }
     return self;
+}
+- (void)layout {
+    [super layout];
+    CGFloat width=self.bounds.size.width,height=self.bounds.size.height;
+    CGFloat margin=28,column=(width-2*margin-28)/2,right=margin+column+28;
+    self.heading.frame=NSMakeRect(margin,height-50,width-2*margin,30);
+    self.todayLabel.frame=NSMakeRect(margin,height-100,column,22);
+    self.totalLabel.frame=NSMakeRect(right,height-100,column,22);
+    self.today.frame=NSMakeRect(margin,height-151,column,48);
+    self.total.frame=NSMakeRect(right,height-151,column,48);
+    self.footnote.frame=NSMakeRect(margin,height-201,width-2*margin,20);
+    self.status.frame=NSMakeRect(margin,height-225,width-2*margin,20);
+    HaoGouFitNumber(self.today,self.today.stringValue);
+    HaoGouFitNumber(self.total,self.total.stringValue);
 }
 - (void)dealloc {
     id observer=objc_getAssociatedObject(self,&SaveStatusObserverKey);
     if (observer) [[NSDistributedNotificationCenter defaultCenter] removeObserver:observer];
 }
 - (void)refresh {
-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.requestLocalStatistics" object:nil];
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil];
     NSString *path=[ProfileRoot() stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
     NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
     NSNumber *total=snapshot[@"total"], *today=snapshot[@"today"];
@@ -224,66 +293,215 @@ static void PruneAppearance(id controller) {
 }
 @end
 
-static void ShowStatistics(id controller) {
-    NSWindow *previousPanel=Object(controller,"m_panel");
-    HaoGouUnwrapPanel(previousPanel);
-    NSRect previousFrame=previousPanel.frame;
-    NSValue *commonSize=objc_getAssociatedObject(controller,&CommonSizeKey);
-    SGOfflineStatisticsView *previousStatistics=objc_getAssociatedObject(controller,&StatisticsViewKey);
-    if (commonSize && previousPanel.contentView==previousStatistics) [previousPanel setContentSize:commonSize.sizeValue];
-    ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
+static NSString *Text(NSView *view) {
+    NSString *text=[view isKindOfClass:NSButton.class]?[(NSButton *)view title]:[view isKindOfClass:NSTextField.class]?[(NSTextField *)view stringValue]:@"";
+    return [[[text stringByReplacingOccurrencesOfString:@"：" withString:@""] stringByReplacingOccurrencesOfString:@":" withString:@""] stringByReplacingOccurrencesOfString:@" " withString:@""];
+}
+static NSView *Label(NSView *root,NSString *title) {
+    for (NSView *view in root.subviews) if (!view.hidden && [Text(view) isEqual:title]) return view;
+    return nil;
+}
+static NSView *Action(NSView *root,const char *name) {
+    for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSControl.class] && [(NSControl *)view action]==sel_registerName(name)) return view;
+    return nil;
+}
+static NSRect OriginalFrame(NSView *root,NSView *view) {
+    if (!view) return NSZeroRect;
+    NSMapTable *frames=objc_getAssociatedObject(root,&OriginalFramesKey);
+    return [[frames objectForKey:view] rectValue];
+}
+static NSView *Popup(NSView *root,NSString *title) {
+    if ([title isEqual:@"输入态提示"]) {
+        for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSPopUpButton.class] && [[(NSPopUpButton *)view itemTitles] containsObject:@"横幅式"]) return view;
+    }
+    NSView *label=Label(root,title),*best=nil;
+    if (!label) return nil;
+    NSRect origin=OriginalFrame(root,label);
+    CGFloat distance=CGFLOAT_MAX;
+    for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSPopUpButton.class]) {
+        NSRect frame=OriginalFrame(root,view);
+        CGFloat delta=fabs(NSMidY(frame)-NSMidY(origin));
+        if (NSMinX(frame)>NSMinX(origin)+20 && delta<10 && delta<distance) {best=view;distance=delta;}
+    }
+    return best;
+}
+static void Row(NSMutableArray *rows,NSView *heading,std::initializer_list<NSView *> cells,BOOL section=NO) {
+    NSMutableArray *views=[NSMutableArray array];
+    for (NSView *view:cells) if (view) [views addObject:view];
+    if (views.count) [rows addObject:@{@"heading":heading ?: NSNull.null,@"cells":views,@"section":@(section)}];
+}
+static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFloat minimumHeight) {
+    if (!objc_getAssociatedObject(root,&OriginalFramesKey)) {
+        NSMapTable *frames=[NSMapTable strongToStrongObjectsMapTable];
+        for (NSView *view in root.subviews) [frames setObject:[NSValue valueWithRect:view.frame] forKey:view];
+        objc_setAssociatedObject(root,&OriginalFramesKey,frames,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSMutableArray *rows=[NSMutableArray array];
+    if (index==1) {
+        Row(rows,Label(root,@"默认状态"),{Label(root,@"中英文"),Popup(root,@"中英文")});
+        Row(rows,nil,{Label(root,@"简繁体"),Popup(root,@"简繁体")});
+        Row(rows,nil,{Label(root,@"全半角"),Popup(root,@"全半角")});
+        Row(rows,Label(root,@"状态栏提示"),{Action(root,"setStatusItemState:")},YES);
+        Row(rows,nil,{Label(root,@"输入统计"),Label(root,@"累计输入"),Label(root,@"今日输入"),Label(root,@"输入速度")});
+        NSView *preview=nil;
+        for (NSView *view in root.subviews) if (!view.hidden && ![view isKindOfClass:NSControl.class] && OriginalFrame(root,view).size.width>300 && OriginalFrame(root,view).size.height<50) preview=view;
+        Row(rows,nil,{preview});
+        Row(rows,Label(root,@"桌面状态栏"),{Action(root,"setStatusBarState:"),Label(root,@"状态栏不透明度"),Action(root,"stausBarAlpahChangeAction:")});
+        Row(rows,Label(root,@"输入态提示"),{Popup(root,@"输入态提示")});
+        Row(rows,Label(root,@"输入习惯"),{Action(root,"setRadio_PinYinMode:"),Action(root,"shuangPinSet:")},YES);
+        Row(rows,nil,{Action(root,"setSuperJianPin:"),Action(root,"setShuangPin_Use_QuanPin:")});
+        Row(rows,nil,{Action(root,"setCnUseCnSymbol:"),Action(root,"setCnUseEnSymbalApps:")});
+        Row(rows,nil,{Action(root,"setAutoSpaces:")});
+        Row(rows,nil,{Action(root,"setAddressInBrower:")});
+        Row(rows,nil,{Action(root,"setAllowedHideInline:"),Action(root,"setHideInlineApps:")});
+        Row(rows,Label(root,@"符号设置"),{Action(root,"setPunctuationMatch:")},YES);
+        Row(rows,nil,{Action(root,"setUserSymbolSubsitute:"),Action(root,"manageSymbolSubsitute:")});
+        Row(rows,nil,{Action(root,"smartChangePunctation:"),Action(root,"checkSmartPunctDetail:")});
+    } else if (index==2) {
+        Row(rows,Label(root,@"状态切换"),{Label(root,@"中英文"),Popup(root,@"中英文")});
+        for (NSString *title in @[@"简繁体",@"全半角",@"中英文标点"]) Row(rows,nil,{Label(root,title),Popup(root,title)});
+        Row(rows,Label(root,@"候选翻页"),{Label(root,@"逗号句号")},YES);
+        for (NSString *title in @[@"减号等号",@"中括号",@"tab/⇧tab"]) Row(rows,nil,{Label(root,title)});
+        Row(rows,nil,{Label(root,@"上下方向键"),Label(root,@"(卷轴模式下默认开启)")});
+        Row(rows,Label(root,@"快捷功能"),{Label(root,@"英文输入法"),Popup(root,@"英文输入法")},YES);
+        Row(rows,nil,{Label(root,@"二三候选"),Popup(root,@"二三候选")});
+        Row(rows,Label(root,@"键盘布局"),{Popup(root,@"键盘布局")},YES);
+    } else {
+        Row(rows,Label(root,@"智能输入"),{Action(root,"setContextAware:")});
+        for (const char *name:{"setSplitInptState:","setEnableVMode:","setLearnFrequency:","setLearnNewWord:","setCompositeWord:","setTableFilter:"}) Row(rows,nil,{Action(root,name)});
+        Row(rows,nil,{Action(root,"setUseMoHuPY:"),Action(root,"manageMoHuPY:")});
+        Row(rows,nil,{Action(root,"set_AutoEngMode:"),Action(root,"showAutoEngSetPanel:")});
+        Row(rows,Label(root,@"输入扩展"),{Action(root,"setUseAbbr:"),Action(root,"manageAbbrs:")},YES);
+        Row(rows,nil,{Action(root,"setSystemAbbr:")});
+        Row(rows,nil,{Action(root,"setShowTouchBar:"),Action(root,"customizeTouchBar:")});
+        Row(rows,Label(root,@"英文输入法"),{Action(root,"setInsertWordSpaceInEIM:")},YES);
+    }
+    NSMutableSet *used=[NSMutableSet set];
+    NSView *footer=Label(root,@"恢复默认设置");
+    for (NSDictionary *row in rows) {
+        [used addObjectsFromArray:row[@"cells"]];
+        if (row[@"heading"]!=NSNull.null) [used addObject:row[@"heading"]];
+    }
+    for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSControl.class] && view!=footer && ![used containsObject:view]) Row(rows,nil,{view},YES);
+    CGFloat naturalHeight=36;
+    for (NSDictionary *row in rows) {
+        CGFloat height=24;
+        for (NSView *view in row[@"cells"]) height=MAX(height,OriginalFrame(root,view).size.height);
+        naturalHeight+=height+2+([row[@"section"] boolValue]?10:0);
+    }
+    if (footer) naturalHeight+=44;
+    CGFloat height=MAX(naturalHeight,minimumHeight),top=height-20,left=MAX(24,MIN(80,(width-492)/2)),content=left+116;
+    [NSLayoutConstraint deactivateConstraints:root.constraints];
+    root.autoresizesSubviews=NO;root.frame=NSMakeRect(0,0,width,height);
+    for (NSDictionary *row in rows) {
+        CGFloat rowHeight=24;
+        for (NSView *view in row[@"cells"]) rowHeight=MAX(rowHeight,OriginalFrame(root,view).size.height);
+        if ([row[@"section"] boolValue]) top-=10;
+        NSView *heading=row[@"heading"]==NSNull.null?nil:row[@"heading"];
+        heading.frame=NSMakeRect(left,top-(rowHeight+18)/2,104,18);
+        if ([heading isKindOfClass:NSTextField.class]) [(NSTextField *)heading setAlignment:NSTextAlignmentLeft];
+        CGFloat x=content;
+        BOOL form=[row[@"cells"] count]==2 && [row[@"cells"][0] isKindOfClass:NSTextField.class] && [row[@"cells"][1] isKindOfClass:NSPopUpButton.class];
+        for (NSView *view in row[@"cells"]) {
+            NSSize size=OriginalFrame(root,view).size;
+            if (form && view==row[@"cells"][0]) size.width=92;
+            view.translatesAutoresizingMaskIntoConstraints=YES;view.autoresizingMask=NSViewNotSizable;
+            view.frame=NSMakeRect(x,top-(rowHeight+size.height)/2,size.width,size.height);
+            x+=size.width+8;
+        }
+        top-=rowHeight+2;
+    }
+    if (footer) footer.frame=NSMakeRect(width-24-OriginalFrame(root,footer).size.width,16,OriginalFrame(root,footer).size.width,32);
+    for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSTextField.class]) [(NSTextField *)view setTextColor:[(NSTextField *)view font].pointSize<=11?NSColor.secondaryLabelColor:NSColor.labelColor];
+    return naturalHeight;
+}
+static NSView *NativePage(id controller,NSInteger index) {
+    if (index==2) return Object(controller,"m_viewkeyPress");
+    if (index==3) return Object(controller,"m_viewadvance");
+    return Object(Object(controller,"commonViewViewController"),"view");
+}
+static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
     NSWindow *panel=Object(controller,"m_panel");
     if (!panel) return;
-    if (!objc_getAssociatedObject(controller,&CommonSizeKey)) objc_setAssociatedObject(controller,&CommonSizeKey,[NSValue valueWithSize:panel.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    SGOfflineStatisticsView *view=objc_getAssociatedObject(controller,&StatisticsViewKey);
-    if (!view) {
-        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,370)];
-        objc_setAssociatedObject(controller,&StatisticsViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL previous=ArrangingWindow;ArrangingWindow=YES;
+    CGFloat chrome=panel.frame.size.height-panel.contentView.bounds.size.height;
+    NSView *document=index==0?objc_getAssociatedObject(controller,&StatisticsViewKey):NativePage(controller,index);
+    if (!document) {ArrangingWindow=previous;return;}
+    NSScrollView *scroll=objc_getAssociatedObject(panel,&ViewportKey);
+    if (!scroll) {
+        scroll=[[NSScrollView alloc] initWithFrame:panel.contentView.bounds];
+        scroll.hasVerticalScroller=YES;scroll.autohidesScrollers=YES;scroll.scrollerStyle=NSScrollerStyleOverlay;
+        scroll.drawsBackground=NO;scroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+        objc_setAssociatedObject(panel,&ViewportKey,scroll,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    panel.contentView=view;
-    [panel setContentSize:NSMakeSize(SettingsContentWidth,370)];
-    NSRect frame=panel.frame;
-    if (previousPanel) {
-        frame.origin.x=previousFrame.origin.x;
-        frame.origin.y=NSMaxY(previousFrame)-frame.size.height;
+    CGFloat width=MAX(SettingsContentWidth,panel.contentView.bounds.size.width);
+    CGFloat natural=index==0?240:CompactNativePage(document,index,width,0);
+    NSValue *userSize=objc_getAssociatedObject(panel,&UserWindowSizeKey);
+    if (resizeWindow) {
+        NSSize size=userSize?userSize.sizeValue:NSMakeSize(width,natural);
+        NSRect frame=panel.frame;frame.origin.y=NSMaxY(frame)-(size.height+chrome);frame.size=NSMakeSize(size.width,size.height+chrome);
+        frame=HaoGouConstrainedFrame(frame,(panel.screen ?: NSScreen.mainScreen).visibleFrame);
         [panel setFrame:frame display:YES];
     }
-    [view refresh];
-    PruneWindows();
-    objc_setAssociatedObject(panel,&NaturalContentSizeKey,[NSValue valueWithSize:NSMakeSize(SettingsContentWidth,370)],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    HaoGouFitPanel(panel,NSMakeSize(SettingsContentWidth,370),(panel.screen ?: NSScreen.mainScreen).visibleFrame);
+    if (panel.contentView!=scroll) {scroll.documentView=nil;panel.contentView=scroll;}
+    width=MAX(1,scroll.contentSize.width);
+    if (index==0) document.frame=NSMakeRect(0,0,width,MAX(240,scroll.contentSize.height));
+    else CompactNativePage(document,index,width,scroll.contentSize.height);
+    scroll.documentView=document;document.hidden=NO;document.needsLayout=YES;
+    [scroll tile];
+    CGFloat tiledWidth=scroll.contentSize.width;
+    if (tiledWidth>0 && fabs(document.frame.size.width-tiledWidth)>.5) {
+        if (index==0) document.frame=NSMakeRect(0,0,tiledWidth,MAX(240,scroll.contentSize.height));
+        else CompactNativePage(document,index,tiledWidth,scroll.contentSize.height);
+    }
+    objc_setAssociatedObject(panel,&CurrentPageKey,@(index),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (resizeWindow) {
+        [scroll.contentView scrollToPoint:NSMakePoint(0,MAX(0,document.frame.size.height-scroll.contentSize.height))];
+        [scroll reflectScrolledClipView:scroll.contentView];
+    }
+    [document layoutSubtreeIfNeeded];
+    HaoGouThemeAccessory *accessory=objc_getAssociatedObject(controller,&ThemeAccessoryKey);
+    if (accessory) {
+        BOOL pinned=accessory.pinned;
+        if ([panel isKindOfClass:NSPanel.class]) [(NSPanel *)panel setFloatingPanel:NO];
+        panel.level=pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
+        panel.hidesOnDeactivate=NO;
+    }
+    ArrangingWindow=previous;
+}
+static void ShowStatistics(id controller) {
+    BOOL before=ArrangingWindow;ArrangingWindow=YES;
+    ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
+    ArrangingWindow=before;
+    SGOfflineStatisticsView *view=objc_getAssociatedObject(controller,&StatisticsViewKey);
+    if (!view) {
+        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,240)];
+        objc_setAssociatedObject(controller,&StatisticsViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [view refresh];PruneWindows();ArrangePage(controller,0,YES);
 }
 static void SwitchTab(id self, SEL selector, NSInteger index) {
     if (index<0 || index>3) return;
     if (index==0) { ShowStatistics(self); return; }
-    NSWindow *panel=Object(self,"m_panel");
-    HaoGouUnwrapPanel(panel);
-    SGOfflineStatisticsView *statistics=objc_getAssociatedObject(self,&StatisticsViewKey);
-    if (panel.contentView==statistics) {
-        NSView *common=Object(Object(self,"commonViewViewController"),"view");
-        if (common) {
-            NSValue *size=objc_getAssociatedObject(self,&CommonSizeKey);
-            if (size) {
-                [panel setContentSize:size.sizeValue];
-                objc_setAssociatedObject(panel,&NaturalContentSizeKey,size,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-            panel.contentView=common; common.hidden=NO;
-        }
-    }
+    BOOL before=ArrangingWindow;ArrangingWindow=YES;
     ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(self,selector,index);
+    ArrangingWindow=before;
     PruneAppearance(self);
     PruneWindows();
-    NSValue *natural=objc_getAssociatedObject(panel,&NaturalContentSizeKey);
-    HaoGouFitPanel(panel,natural?natural.sizeValue:panel.contentView.bounds.size,(panel.screen ?: NSScreen.mainScreen).visibleFrame);
+    ArrangePage(self,index,YES);
 }
 static void RefreshTab(id self, SEL selector, int index) {
     if (index==4 || index==5) return;
     NSToolbar *toolbar=Object(self,"m_toolbar");
     NSToolbarItem *item=Object(self,"itemUser");
     if ([toolbar.selectedItemIdentifier isEqualToString:item.itemIdentifier]) { ShowStatistics(self); return; }
+    BOOL before=ArrangingWindow;ArrangingWindow=YES;
     ((void(*)(id,SEL,int))OriginalRefreshTab)(self,selector,index);
+    ArrangingWindow=before;
     PruneAppearance(self);
     PruneWindows();
+    NSInteger selected=[toolbar.items indexOfObjectPassingTest:^BOOL(NSToolbarItem *candidate,NSUInteger position,BOOL *stop){return [candidate.itemIdentifier isEqual:toolbar.selectedItemIdentifier];}];
+    if (selected>=0 && selected<4) ArrangePage(self,selected,YES);
 }
 static void InitPage(id self, SEL selector) {
     ActiveSettingsController=self;
@@ -292,7 +510,10 @@ static void InitPage(id self, SEL selector) {
     NSToolbarItem *statistics=Object(self,"itemUser");
     if ([statistics isKindOfClass:[NSToolbarItem class]]) {
         statistics.label=@"字数统计"; statistics.paletteLabel=@"字数统计"; statistics.toolTip=@"查看本地每日和累计字数";
-        statistics.image=[NSImage imageNamed:@"all_input_icon"];
+        NSImage *icon=[NSImage imageWithSystemSymbolName:@"chart.bar" accessibilityDescription:@"字数统计"];
+        icon=[icon imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightRegular]];
+        [icon setTemplate:YES];
+        statistics.image=icon;
     }
     NSToolbarItem *cross=Object(self,"itemCrossDevice");
     NSToolbarItem *appearance=Object(self,"itemFacade");
@@ -307,9 +528,25 @@ static void InitPage(id self, SEL selector) {
         [panel addTitlebarAccessoryViewController:themes];
         objc_setAssociatedObject(self,&ThemeAccessoryKey,themes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    panel.contentMinSize=NSMakeSize(SettingsContentWidth,0);
-    panel.contentMaxSize=NSMakeSize(SettingsContentWidth,CGFLOAT_MAX);
+    ApplyWindowMode(panel,[WindowPreferences()[@"pinned"] boolValue]);
+    ApplySettingsAppearance();
     __weak id weakController=self;
+    if (!objc_getAssociatedObject(panel,&WindowObserversKey)) {
+        id observer=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            id controller=weakController;
+            if (!controller || ArrangingWindow) return;
+            NSWindow *window=Object(controller,"m_panel");
+            NSNumber *page=objc_getAssociatedObject(window,&CurrentPageKey);
+            if (!page) return;
+            if (window.inLiveResize) objc_setAssociatedObject(window,&UserWindowSizeKey,[NSValue valueWithSize:window.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ArrangePage(controller,page.integerValue,NO);
+        }];
+        id ended=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidEndLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            NSWindow *window=note.object;
+            if (!ArrangingWindow) objc_setAssociatedObject(window,&UserWindowSizeKey,[NSValue valueWithSize:window.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }];
+        objc_setAssociatedObject(panel,&WindowObserversKey,@[observer,ended],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
         id controller=weakController;
         if (!controller) { [timer invalidate]; return; }
@@ -367,6 +604,17 @@ __attribute__((constructor)) static void CustomizePreferences(void) {
     Class config=objc_getClass("SGInputConfig");
     OriginalPrefGetter=method_setImplementation(class_getInstanceMethod(config,sel_registerName("objectForKey:")),(IMP)PreferenceGetter);
     Class cls=objc_getClass("SGPreferenceController");
+    Class panelClass=objc_getClass("SGDragPanel");
+    Method animated=class_getInstanceMethod(panelClass,@selector(setFrame:display:animate:));
+    Method zoom=class_getInstanceMethod(panelClass,@selector(zoom:));
+    Method level=class_getInstanceMethod(panelClass,@selector(setLevel:));
+    if (!animated || !zoom || !level) _exit(75);
+    OriginalAnimatedFrame=method_getImplementation(animated);
+    OriginalZoom=method_getImplementation(zoom);
+    OriginalWindowLevel=method_getImplementation(level);
+    class_replaceMethod(panelClass,@selector(setFrame:display:animate:),(IMP)SetSettingsFrame,method_getTypeEncoding(animated));
+    class_replaceMethod(panelClass,@selector(zoom:),(IMP)ZoomSettingsWindow,method_getTypeEncoding(zoom));
+    class_replaceMethod(panelClass,@selector(setLevel:),(IMP)SetSettingsLevel,method_getTypeEncoding(level));
     Method animation=class_getInstanceMethod(cls,sel_registerName("getAnimationRc:"));
     if (!animation || strcmp(method_getTypeEncoding(animation),"{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")!=0) _exit(75);
     OriginalAnimationRect=method_setImplementation(animation,(IMP)FixedAnimationRect);

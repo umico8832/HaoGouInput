@@ -14,6 +14,16 @@ static BOOL BackgroundPolicy(id object,SEL selector,NSApplicationActivationPolic
 static NSMutableArray *Results;
 static NSUInteger LayoutStep;
 static id Object(id receiver,const char *selector) { return ((id(*)(id,SEL))objc_msgSend)(receiver,sel_registerName(selector)); }
+static void Describe(NSView *view,NSView *root,NSMutableArray *rows,NSInteger depth,BOOL parentHidden) {
+    BOOL hidden=parentHidden || view.hidden;
+    NSMutableDictionary *row=[@{@"class":NSStringFromClass(view.class),@"frame":NSStringFromRect([view convertRect:view.bounds toView:root]),@"depth":@(depth),@"hidden":@(hidden)} mutableCopy];
+    if ([view isKindOfClass:NSControl.class]) row[@"action"]=NSStringFromSelector([(NSControl *)view action]) ?: @"";
+    if ([view isKindOfClass:NSButton.class]) row[@"text"]=[(NSButton *)view title] ?: @"";
+    if ([view isKindOfClass:NSTextField.class]) row[@"text"]=[(NSTextField *)view stringValue] ?: @"";
+    [rows addObject:row];
+    if ([view isKindOfClass:NSControl.class]) return;
+    for (NSView *child in view.subviews) Describe(child,root,rows,depth+1,hidden);
+}
 static void Labels(NSView *view,NSMutableArray *labels) {
     if (view.hidden) return;
     if ([view isKindOfClass:[NSButton class]]) [labels addObject:[(NSButton *)view title] ?: @""];
@@ -31,6 +41,7 @@ static void InspectPage(NSInteger index) {
     NSWindow *panel=Object(controller,"m_panel");
     [panel.contentView layoutSubtreeIfNeeded];
     [panel.contentView displayIfNeeded];
+    NSView *document=[panel.contentView isKindOfClass:NSScrollView.class]?[(NSScrollView *)panel.contentView documentView]:panel.contentView;
     NSMutableArray *labels=[NSMutableArray array]; Labels(panel.contentView,labels);
     NSMutableArray *remote=[NSMutableArray array];
     for (NSString *label in labels) for (NSString *token in @[@"登录",@"账号",@"跨设备",@"云候选",@"自动更新",@"皮肤商城",@"语音",@"斗图",@"手写",@"截图",@"OCR",@"通讯录",@"联系人",@"访问权限"])
@@ -40,11 +51,30 @@ static void InspectPage(NSInteger index) {
     for (NSToolbarItem *item in toolbar.items) [toolbarLabels addObject:item.label ?: @""];
     NSMutableDictionary *result=[@{@"index":@(index),@"toolbar_label":toolbar.items[index].label ?: @"",@"visible_label_count":@(labels.count),@"unexpected_remote_labels":remote,
         @"toolbar_labels":toolbarLabels,@"window_width":@(panel.frame.size.width),@"window_height":@(panel.frame.size.height),@"window_left":@(panel.frame.origin.x),@"window_top":@(NSMaxY(panel.frame)),
-        @"content_width":@(panel.contentView.bounds.size.width),@"min_content_width":@(panel.contentMinSize.width),@"max_content_width":@(panel.contentMaxSize.width)} mutableCopy];
+        @"content_width":@(panel.contentView.bounds.size.width),@"min_content_width":@(panel.contentMinSize.width),@"max_content_width":@(panel.contentMaxSize.width),
+        @"document_height":@(document.bounds.size.height),@"resizable":@((panel.styleMask&NSWindowStyleMaskResizable)!=0),@"minimizable":@((panel.styleMask&NSWindowStyleMaskMiniaturizable)!=0)} mutableCopy];
+    result[@"min_content_height"]=@(panel.contentMinSize.height);
+    result[@"max_content_height"]=@(panel.contentMaxSize.height);
+    result[@"window_class"]=NSStringFromClass(panel.class);
+    BOOL allWithin=YES;
+    NSMutableArray *intervals=[NSMutableArray array];
+    for (NSView *child in document.subviews) if (!child.hidden && child.frame.size.width>0 && child.frame.size.height>0) {
+        allWithin &= NSContainsRect(document.bounds,child.frame);
+        [intervals addObject:[NSValue valueWithRect:child.frame]];
+    }
+    [intervals sortUsingComparator:^NSComparisonResult(NSValue *a,NSValue *b){return NSMinY(a.rectValue)<NSMinY(b.rectValue)?NSOrderedAscending:NSMinY(a.rectValue)>NSMinY(b.rectValue)?NSOrderedDescending:NSOrderedSame;}];
+    CGFloat end=0,gap=0;
+    for (NSValue *value in intervals) {NSRect frame=value.rectValue;if(end>0)gap=MAX(gap,NSMinY(frame)-end);end=MAX(end,NSMaxY(frame));}
+    result[@"all_controls_within_document"]=@(allWithin);
+    result[@"largest_internal_vertical_gap"]=@(gap);
     if (index==0) {
         BOOL withinBounds=YES;
-        for (NSView *child in panel.contentView.subviews) withinBounds &= NSMinX(child.frame)>=0 && NSMaxX(child.frame)<=panel.contentView.bounds.size.width && NSMinY(child.frame)>=0 && NSMaxY(child.frame)<=panel.contentView.bounds.size.height;
+        for (NSView *child in document.subviews) withinBounds &= NSContainsRect(document.bounds,child.frame);
         result[@"statistics_controls_within_bounds"]=@(withinBounds);
+    }
+    if (getenv("HAOGOU_LAYOUT_DUMP")) {
+        NSMutableArray *rows=[NSMutableArray array];Describe(document,document,rows,0,NO);
+        result[@"layout_tree"]=rows;
     }
     [Results addObject:result];
     NSString *directory=[[NSString stringWithUTF8String:raw] stringByDeletingLastPathComponent];

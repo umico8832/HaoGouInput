@@ -161,7 +161,7 @@ static void WriteLocalStatistics(void) {
     if (persistence) ((void(*)(id,SEL))objc_msgSend)((id)persistence,sel_registerName("saveUsrDict"));
     NSError *error=nil;
     BOOL saved=HaoGouSaveStatistics(@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date},path,&error);
-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:@"dev.haogou.statisticsSaveStatus" object:nil
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil
         userInfo:@{@"saved":@(saved)} deliverImmediately:YES];
 }
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
@@ -293,7 +293,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         OriginalDeactivateServer=method_setImplementation(class_getInstanceMethod(controller,sel_registerName("deactivateServer:")),(IMP)DeactivateAndSaveStatistics);
         class_addMethod(controller,sel_registerName("SGOffOpenSettings:"),(IMP)OpenSettingsAction,"v@:@");
         class_addMethod(controller,sel_registerName("SGOffOpenStatistics:"),(IMP)OpenStatisticsAction,"v@:@");
-        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"dev.haogou.requestLocalStatistics" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){WriteLocalStatistics();}];
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){WriteLocalStatistics();}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             WriteLocalStatistics();
             [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){

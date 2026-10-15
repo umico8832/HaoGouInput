@@ -17,6 +17,14 @@ static BOOL ObserveSkinLoad(id object,SEL selector,id path,BOOL dark,NSError **e
     return result;
 }
 static void Require(BOOL ok,NSString *stage) { if (!ok) @throw [NSException exceptionWithName:@"SettingsVerificationFailed" reason:stage userInfo:nil]; }
+static void Preview(NSWindow *panel,NSString *name) {
+    NSView *frame=panel.contentView.superview;
+    [frame layoutSubtreeIfNeeded];
+    NSBitmapImageRep *bitmap=[frame bitmapImageRepForCachingDisplayInRect:frame.bounds];
+    [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
+    NSString *directory=[[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_REPORT")] stringByDeletingLastPathComponent];
+    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[directory stringByAppendingPathComponent:name] atomically:YES];
+}
 static NSNumber *Brightness(void) {
     id source=Object(Object((id)objc_getClass("SGSkinLoader"),"defaultLoader"),"candiView");
     id frames=Object(source,"rowSLBgAnimationFrames");
@@ -62,6 +70,9 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                 if ([phase isEqual:@"preferences"]) {
                     id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
                     NSWindow *panel=Object(controller,"m_panel");
+                    NSToolbar *toolbar=Object(controller,"m_toolbar");
+                    toolbar.selectedItemIdentifier=[toolbar.items[1] itemIdentifier];
+                    ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
                     NSPopUpButton *choices=nil;
                     for (NSTitlebarAccessoryViewController *accessory in panel.titlebarAccessoryViewControllers)
                         for (NSView *child in accessory.view.subviews)
@@ -69,8 +80,12 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                     Require(choices && [choices.itemTitles isEqual:@[@"深色",@"浅色"]],@"two local theme choices");
                     [choices selectItemAtIndex:1]; [choices sendAction:choices.action to:choices.target];
                     Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"1"],@"light UI action");
+                    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameAqua],@"light settings appearance");
+                    Preview(panel,@"settings-light.png");
                     [choices selectItemAtIndex:0]; [choices sendAction:choices.action to:choices.target];
                     Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"],@"dark UI action");
+                    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"dark settings appearance");
+                    Preview(panel,@"settings-dark.png");
                     report[@"two_theme_ui_actions_passed"]=@YES;
                     id common=Object(controller,"commonViewViewController");
                     NSMutableDictionary *tags=[NSMutableDictionary dictionary];

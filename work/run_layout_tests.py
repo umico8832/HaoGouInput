@@ -59,14 +59,17 @@ def run(test, profile):
             assert contact["passed"] and contact["address_book_calls_after_legacy_paths"]==0
             assert all(p["toolbar_labels"]==["字数统计", "常用", "按键", "高级"] for p in pages)
             assert all(p["window_width"]==540 and p["content_width"]==540 for p in pages)
-            assert all(p["min_content_width"]==540 and p["max_content_width"]==540 for p in pages)
+            assert all(p["min_content_width"]==540 and p["max_content_width"]>540 for p in pages)
+            assert all(p["resizable"] and p["minimizable"] for p in pages)
+            assert all(p["all_controls_within_document"] for p in pages)
+            assert all(p["largest_internal_vertical_gap"]<=40 for p in pages)
             assert all(abs(p["window_left"]-pages[0]["window_left"])<0.5 and abs(p["window_top"]-pages[0]["window_top"])<0.5 for p in pages)
             assert all(not p["unexpected_remote_labels"] for p in pages)
             assert all(p.get("statistics_controls_within_bounds", True) for p in pages)
             assert len({p["window_height"] for p in pages})>1
             heights={p["toolbar_label"]:p["window_height"] for p in pages}
             assert heights["常用"]>heights["字数统计"]
-            summary = {"passed":True, "pages":["字数统计", "常用", "按键", "高级"], "switches_checked":10, "window_width_points":540, "page_heights_points":{p["toolbar_label"]:p["window_height"] for p in pages}, "left_and_top_edges_stable":True, "appearance_tab_removed":True, "statistics_controls_within_bounds":True, "contacts_calls":0}
+            summary = {"passed":True, "pages":["字数统计", "常用", "按键", "高级"], "switches_checked":10, "initial_width_points":540,"resizable":True,"all_controls_within_document":True,"largest_internal_vertical_gap":max(p["largest_internal_vertical_gap"] for p in pages), "page_heights_points":{p["toolbar_label"]:p["window_height"] for p in pages}, "left_and_top_edges_stable":True, "appearance_tab_removed":True, "statistics_controls_within_bounds":True, "contacts_calls":0}
             (test/"summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
             print(json.dumps(summary, ensure_ascii=False), flush=True)
             return summary
