@@ -11,9 +11,9 @@ static void Post(id object,SEL selector,NSString *name,id sender) {
     ((void(*)(id,SEL,id,id))OriginalPost)(object,selector,name,sender);
 }
 static void Require(BOOL ok,NSString *reason) { if (!ok) @throw [NSException exceptionWithName:@"WindowVerificationFailed" reason:reason userInfo:nil]; }
-static NSPopUpButton *Choice(NSWindow *window,NSString *identifier) {
-    for (NSTitlebarAccessoryViewController *accessory in window.titlebarAccessoryViewControllers)
-        for (NSView *view in accessory.view.subviews) if ([view.identifier isEqual:identifier]) return (NSPopUpButton *)view;
+static NSPopUpButton *Choice(NSView *root,NSString *identifier) {
+    if ([root isKindOfClass:NSPopUpButton.class] && [root.identifier isEqual:identifier]) return (NSPopUpButton *)root;
+    for (NSView *view in root.subviews) {NSPopUpButton *choice=Choice(view,identifier);if (choice) return choice;}
     return nil;
 }
 static void Change(NSPopUpButton *button,NSInteger index) { [button selectItemAtIndex:index];[button sendAction:button.action to:button.target]; }
@@ -27,8 +27,11 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
             id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
             NSWindow *panel=Object(controller,"m_panel");
             Require(panel!=nil,@"settings window exists");
-            NSPopUpButton *mode=Choice(panel,@"haogouWindowMode"),*theme=Choice(panel,@"haogouCandidateTheme");
+            NSPopUpButton *mode=Choice(panel.contentView,@"haogouWindowMode"),*theme=Choice(panel.contentView,@"haogouCandidateTheme");
             Require(mode && [mode.itemTitles isEqual:@[@"普通窗口",@"置顶"]],@"two window modes");
+            Require(panel.titlebarAccessoryViewControllers.count==0,@"no persistent settings row under toolbar");
+            Require(theme.superview==mode.superview && fabs(NSMidY(theme.frame)-NSMidY(mode.frame))>=34,@"theme and window mode occupy separate spaced rows");
+            report[@"controls_in_common_page"]=@YES;
             Require((panel.styleMask&NSWindowStyleMaskResizable) && (panel.styleMask&NSWindowStyleMaskMiniaturizable),@"ordinary window controls enabled");
             Require([panel standardWindowButton:NSWindowMiniaturizeButton].enabled && [panel standardWindowButton:NSWindowZoomButton].enabled,@"minimize and zoom buttons enabled");
             Require(!panel.hidesOnDeactivate,@"window remains visible when inactive");
@@ -70,6 +73,7 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
                     for (NSInteger index=0;index<4;index++) {
                         toolbar.selectedItemIdentifier=[toolbar.items[index] itemIdentifier];
                         ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),index);
+                        Require((Choice(panel.contentView,@"haogouWindowMode")!=nil)==(index==1) && (Choice(panel.contentView,@"haogouCandidateTheme")!=nil)==(index==1),@"interface controls exist only on common page");
                         Require(panel.level==NSNormalWindowLevel,@"normal window mode retained across pages");
                         [panel.contentView layoutSubtreeIfNeeded];
                         Require(fabs(panel.contentView.bounds.size.width-size.sizeValue.width)<1 && fabs(panel.contentView.bounds.size.height-size.sizeValue.height)<1,@"manual size retained across pages");
@@ -86,6 +90,7 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
                     }
                 }
                 report[@"resized_pages"]=sizes;
+                report[@"other_pages_have_no_interface_controls"]=@YES;
                 Change(mode,1);
             }
             BOOL hidden=YES;

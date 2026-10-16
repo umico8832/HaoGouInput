@@ -30,6 +30,11 @@ static void Labels(NSView *view,NSMutableArray *labels) {
     if ([view isKindOfClass:[NSTextField class]] && ![(NSTextField *)view isEditable]) [labels addObject:[(NSTextField *)view stringValue] ?: @""];
     for (NSView *child in view.subviews) Labels(child,labels);
 }
+static NSUInteger InterfaceControls(NSView *view) {
+    NSUInteger count=([view.identifier isEqual:@"haogouCandidateTheme"] || [view.identifier isEqual:@"haogouWindowMode"])?1:0;
+    for (NSView *child in view.subviews) count+=InterfaceControls(child);
+    return count;
+}
 static void InspectPage(NSInteger index) {
     const char *raw=getenv("SGOFF_UI_TEST_REPORT"); if (!raw) return;
     id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
@@ -57,6 +62,8 @@ static void InspectPage(NSInteger index) {
     result[@"max_content_height"]=@(panel.contentMaxSize.height);
     result[@"window_class"]=NSStringFromClass(panel.class);
     result[@"speed_setting_removed"]=@(![labels containsObject:@"输入速度"]);
+    result[@"interface_controls"]=@(InterfaceControls(panel.contentView));
+    result[@"titlebar_accessories"]=@(panel.titlebarAccessoryViewControllers.count);
     BOOL allWithin=YES;
     NSMutableArray *intervals=[NSMutableArray array];
     for (NSView *child in document.subviews) if (!child.hidden && child.frame.size.width>0 && child.frame.size.height>0) {

@@ -17,6 +17,11 @@ static BOOL ObserveSkinLoad(id object,SEL selector,id path,BOOL dark,NSError **e
     return result;
 }
 static void Require(BOOL ok,NSString *stage) { if (!ok) @throw [NSException exceptionWithName:@"SettingsVerificationFailed" reason:stage userInfo:nil]; }
+static NSPopUpButton *ThemeChoice(NSView *root) {
+    if ([root.identifier isEqual:@"haogouCandidateTheme"]) return (NSPopUpButton *)root;
+    for (NSView *child in root.subviews) {NSPopUpButton *choice=ThemeChoice(child);if (choice) return choice;}
+    return nil;
+}
 static void Preview(NSWindow *panel,NSString *name) {
     NSView *frame=panel.contentView.superview;
     [frame layoutSubtreeIfNeeded];
@@ -73,10 +78,7 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                     NSToolbar *toolbar=Object(controller,"m_toolbar");
                     toolbar.selectedItemIdentifier=[toolbar.items[1] itemIdentifier];
                     ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
-                    NSPopUpButton *choices=nil;
-                    for (NSTitlebarAccessoryViewController *accessory in panel.titlebarAccessoryViewControllers)
-                        for (NSView *child in accessory.view.subviews)
-                            if ([child.identifier isEqual:@"haogouCandidateTheme"]) choices=(NSPopUpButton *)child;
+                    NSPopUpButton *choices=ThemeChoice(panel.contentView);
                     Require(choices && [choices.itemTitles isEqual:@[@"深色",@"浅色"]],@"two local theme choices");
                     [choices selectItemAtIndex:1]; [choices sendAction:choices.action to:choices.target];
                     Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"1"],@"light UI action");

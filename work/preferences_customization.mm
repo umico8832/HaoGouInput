@@ -13,7 +13,7 @@ static IMP OriginalAnimatedFrame,OriginalZoom,OriginalWindowLevel;
 static const CGFloat SettingsContentWidth=540;
 static const char StatisticsViewKey=1, StatisticsTimerKey=2;
 static const char SaveStatusObserverKey=5;
-static const char ThemeAccessoryKey=6;
+static const char InterfaceSettingsKey=6;
 static const char ViewportKey=7, UserWindowSizeKey=8, WindowObserversKey=9, CurrentPageKey=10, OriginalFramesKey=11;
 static BOOL ArrangingWindow;
 static __weak id ActiveSettingsController;
@@ -69,8 +69,8 @@ static void ZoomSettingsWindow(id object,SEL selector,id sender) {
 }
 static void SetSettingsLevel(id object,SEL selector,NSWindowLevel level) {
     if (object==Object(ActiveSettingsController,"m_panel")) {
-        id accessory=objc_getAssociatedObject(ActiveSettingsController,&ThemeAccessoryKey);
-        if (accessory) level=((BOOL(*)(id,SEL))objc_msgSend)(accessory,sel_registerName("pinned"))?NSFloatingWindowLevel:NSNormalWindowLevel;
+        id settings=objc_getAssociatedObject(ActiveSettingsController,&InterfaceSettingsKey);
+        if (settings) level=((BOOL(*)(id,SEL))objc_msgSend)(settings,sel_registerName("pinned"))?NSFloatingWindowLevel:NSNormalWindowLevel;
     }
     ((void(*)(id,SEL,NSWindowLevel))OriginalWindowLevel)(object,selector,level);
 }
@@ -131,9 +131,12 @@ static void PruneAppearance(id controller) {
     if ([table isKindOfClass:[NSTableView class]]) table.enclosingScrollView.hidden=YES;
 }
 
-@interface HaoGouThemeAccessory : NSTitlebarAccessoryViewController
+@interface HaoGouInterfaceSettings : NSObject
 @property(strong) NSPopUpButton *choices;
 @property(strong) NSPopUpButton *windowChoices;
+@property(strong) NSTextField *heading;
+@property(strong) NSTextField *themeLabel;
+@property(strong) NSTextField *windowLabel;
 @property BOOL pinned;
 @property(strong) NSTextField *status;
 - (void)changeTheme:(id)sender;
@@ -155,38 +158,33 @@ static void ApplySettingsAppearance(void) {
     NSApp.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     for (NSWindow *window in NSApp.windows) { window.appearance=NSApp.appearance;window.contentView.needsDisplay=YES; }
 }
-@implementation HaoGouThemeAccessory
+@implementation HaoGouInterfaceSettings
 - (instancetype)init {
     self=[super init];
     if (self) {
-        self.layoutAttribute=NSLayoutAttributeBottom;
-        self.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,38)];
-        self.view.autoresizingMask=NSViewWidthSizable;
-        NSTextField *label=[NSTextField labelWithString:@"主题"];
-        label.frame=NSMakeRect(24,10,34,18); label.font=[NSFont systemFontOfSize:12];
-        [self.view addSubview:label];
-        self.choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(60,6,104,26) pullsDown:NO];
+        self.heading=[NSTextField labelWithString:@"界面与窗口"];
+        self.heading.frame=NSMakeRect(0,0,104,18);self.heading.font=[NSFont boldSystemFontOfSize:12];
+        self.themeLabel=[NSTextField labelWithString:@"界面主题"];
+        self.themeLabel.frame=NSMakeRect(0,0,92,18);self.themeLabel.font=[NSFont systemFontOfSize:12];
+        self.windowLabel=[NSTextField labelWithString:@"设置窗口"];
+        self.windowLabel.frame=self.themeLabel.frame;self.windowLabel.font=self.themeLabel.font;
+        self.choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,156,26) pullsDown:NO];
         [self.choices addItemsWithTitles:@[@"深色",@"浅色"]];
         self.choices.identifier=@"haogouCandidateTheme";
         self.choices.toolTip=@"切换设置窗口和候选框的深浅外观";
         self.choices.target=self; self.choices.action=@selector(changeTheme:);
         NSDictionary *values=HaoGouReadLocalSettings(nil);
         [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
-        [self.view addSubview:self.choices];
-        NSTextField *windowLabel=[NSTextField labelWithString:@"窗口"];
-        windowLabel.frame=NSMakeRect(190,10,34,18);windowLabel.font=label.font;
-        [self.view addSubview:windowLabel];
-        self.windowChoices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(226,6,130,26) pullsDown:NO];
+        self.windowChoices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,156,26) pullsDown:NO];
         [self.windowChoices addItemsWithTitles:@[@"普通窗口",@"置顶"]];
         self.windowChoices.identifier=@"haogouWindowMode";
         self.pinned=[WindowPreferences()[@"pinned"] boolValue];
         [self.windowChoices selectItemAtIndex:self.pinned?1:0];
         self.windowChoices.target=self;self.windowChoices.action=@selector(changeWindowMode:);
-        [self.view addSubview:self.windowChoices];
         self.status=[NSTextField labelWithString:@""];
-        self.status.frame=NSMakeRect(370,10,150,18); self.status.font=label.font;
+        self.status.frame=NSMakeRect(0,0,300,18); self.status.font=self.themeLabel.font;
+        self.status.identifier=@"haogouInterfaceSaveStatus";self.status.hidden=YES;
         self.status.textColor=NSColor.systemRedColor;
-        [self.view addSubview:self.status];
     }
     return self;
 }
@@ -194,11 +192,14 @@ static void ApplySettingsAppearance(void) {
     NSError *error=nil;
     BOOL saved=HaoGouApplyLocalSettings(@{@"theme":self.choices.indexOfSelectedItem==0?@"2":@"1"},&error);
     self.status.stringValue=saved?@"":@"主题未保存";
+    self.status.hidden=saved;
     if (saved) ApplySettingsAppearance();
     if (!saved) {
         NSDictionary *values=HaoGouReadLocalSettings(nil);
         [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
     }
+    NSNumber *page=objc_getAssociatedObject(Object(ActiveSettingsController,"m_panel"),&CurrentPageKey);
+    if (page.integerValue==1) ArrangePage(ActiveSettingsController,1,NO);
 }
 - (void)changeWindowMode:(id)sender {
     BOOL pinned=self.windowChoices.indexOfSelectedItem==1;
@@ -206,8 +207,11 @@ static void ApplySettingsAppearance(void) {
     NSError *error=nil;
     BOOL saved=[@{@"pinned":@(pinned)} writeToURL:[NSURL fileURLWithPath:path] error:&error];
     self.status.stringValue=saved?@"":@"窗口模式未保存";
+    self.status.hidden=saved;
     if (saved) {self.pinned=pinned;ApplyWindowMode(Object(ActiveSettingsController,"m_panel"),pinned);}
     else [self.windowChoices selectItemAtIndex:self.pinned?1:0];
+    NSNumber *page=objc_getAssociatedObject(Object(ActiveSettingsController,"m_panel"),&CurrentPageKey);
+    if (page.integerValue==1) ArrangePage(ActiveSettingsController,1,NO);
 }
 @end
 
@@ -325,20 +329,27 @@ static NSView *Popup(NSView *root,NSString *title) {
     }
     return best;
 }
-static void Row(NSMutableArray *rows,NSView *heading,std::initializer_list<NSView *> cells,BOOL section=NO) {
+static void Row(NSMutableArray *rows,NSView *heading,std::initializer_list<NSView *> cells,BOOL section=NO,CGFloat minimumHeight=24) {
     NSMutableArray *views=[NSMutableArray array];
     for (NSView *view:cells) if (view) [views addObject:view];
-    if (views.count) [rows addObject:@{@"heading":heading ?: NSNull.null,@"cells":views,@"section":@(section)}];
+    if (views.count) [rows addObject:@{@"heading":heading ?: NSNull.null,@"cells":views,@"section":@(section),@"minimum_height":@(minimumHeight)}];
 }
 static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFloat minimumHeight) {
-    if (!objc_getAssociatedObject(root,&OriginalFramesKey)) {
-        NSMapTable *frames=[NSMapTable strongToStrongObjectsMapTable];
-        for (NSView *view in root.subviews) [frames setObject:[NSValue valueWithRect:view.frame] forKey:view];
+    NSMapTable *frames=objc_getAssociatedObject(root,&OriginalFramesKey);
+    if (!frames) {
+        frames=[NSMapTable strongToStrongObjectsMapTable];
         objc_setAssociatedObject(root,&OriginalFramesKey,frames,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    for (NSView *view in root.subviews) if (![frames objectForKey:view]) [frames setObject:[NSValue valueWithRect:view.frame] forKey:view];
     NSMutableArray *rows=[NSMutableArray array];
     if (index==1) {
-        Row(rows,Label(root,@"默认状态"),{Label(root,@"中英文"),Popup(root,@"中英文")});
+        HaoGouInterfaceSettings *settings=objc_getAssociatedObject(ActiveSettingsController,&InterfaceSettingsKey);
+        if (settings) {
+            Row(rows,settings.heading,{settings.themeLabel,settings.choices},NO,34);
+            Row(rows,nil,{settings.windowLabel,settings.windowChoices},NO,34);
+            if (!settings.status.hidden) Row(rows,nil,{settings.status});
+        }
+        Row(rows,Label(root,@"默认状态"),{Label(root,@"中英文"),Popup(root,@"中英文")},settings!=nil);
         Row(rows,nil,{Label(root,@"简繁体"),Popup(root,@"简繁体")});
         Row(rows,nil,{Label(root,@"全半角"),Popup(root,@"全半角")});
         Row(rows,Label(root,@"状态栏提示"),{Action(root,"setStatusItemState:")},YES);
@@ -385,7 +396,7 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
     for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSControl.class] && view!=footer && ![used containsObject:view]) Row(rows,nil,{view},YES);
     CGFloat naturalHeight=36;
     for (NSDictionary *row in rows) {
-        CGFloat height=24;
+        CGFloat height=[row[@"minimum_height"] doubleValue];
         for (NSView *view in row[@"cells"]) height=MAX(height,OriginalFrame(root,view).size.height);
         naturalHeight+=height+2+([row[@"section"] boolValue]?10:0);
     }
@@ -394,7 +405,7 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
     [NSLayoutConstraint deactivateConstraints:root.constraints];
     root.autoresizesSubviews=NO;root.frame=NSMakeRect(0,0,width,height);
     for (NSDictionary *row in rows) {
-        CGFloat rowHeight=24;
+        CGFloat rowHeight=[row[@"minimum_height"] doubleValue];
         for (NSView *view in row[@"cells"]) rowHeight=MAX(rowHeight,OriginalFrame(root,view).size.height);
         if ([row[@"section"] boolValue]) top-=10;
         NSView *heading=row[@"heading"]==NSNull.null?nil:row[@"heading"];
@@ -412,7 +423,7 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
         top-=rowHeight+2;
     }
     if (footer) footer.frame=NSMakeRect(width-24-OriginalFrame(root,footer).size.width,16,OriginalFrame(root,footer).size.width,32);
-    for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSTextField.class]) [(NSTextField *)view setTextColor:[(NSTextField *)view font].pointSize<=11?NSColor.secondaryLabelColor:NSColor.labelColor];
+    for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSTextField.class] && ![view.identifier isEqual:@"haogouInterfaceSaveStatus"]) [(NSTextField *)view setTextColor:[(NSTextField *)view font].pointSize<=11?NSColor.secondaryLabelColor:NSColor.labelColor];
     return naturalHeight;
 }
 static NSView *NativePage(id controller,NSInteger index) {
@@ -460,9 +471,9 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
         [scroll reflectScrolledClipView:scroll.contentView];
     }
     [document layoutSubtreeIfNeeded];
-    HaoGouThemeAccessory *accessory=objc_getAssociatedObject(controller,&ThemeAccessoryKey);
-    if (accessory) {
-        BOOL pinned=accessory.pinned;
+    HaoGouInterfaceSettings *settings=objc_getAssociatedObject(controller,&InterfaceSettingsKey);
+    if (settings) {
+        BOOL pinned=settings.pinned;
         if ([panel isKindOfClass:NSPanel.class]) [(NSPanel *)panel setFloatingPanel:NO];
         panel.level=pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
         panel.hidesOnDeactivate=NO;
@@ -523,10 +534,11 @@ static void InitPage(id self, SEL selector) {
     }
     toolbar.allowsUserCustomization=NO;
     NSWindow *panel=Object(self,"m_panel");
-    if (!objc_getAssociatedObject(self,&ThemeAccessoryKey)) {
-        HaoGouThemeAccessory *themes=[HaoGouThemeAccessory new];
-        [panel addTitlebarAccessoryViewController:themes];
-        objc_setAssociatedObject(self,&ThemeAccessoryKey,themes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!objc_getAssociatedObject(self,&InterfaceSettingsKey)) {
+        HaoGouInterfaceSettings *settings=[HaoGouInterfaceSettings new];
+        NSView *common=NativePage(self,1);
+        for (NSView *view in @[settings.heading,settings.themeLabel,settings.choices,settings.windowLabel,settings.windowChoices,settings.status]) [common addSubview:view];
+        objc_setAssociatedObject(self,&InterfaceSettingsKey,settings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     ApplyWindowMode(panel,[WindowPreferences()[@"pinned"] boolValue]);
     ApplySettingsAppearance();
