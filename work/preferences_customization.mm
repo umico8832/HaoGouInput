@@ -19,6 +19,11 @@ static BOOL ArrangingWindow;
 static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
+static IMP OriginalPhraseLoad,OriginalPhraseSave,OriginalSynUserPath,OriginalSettingsEngineInit,OriginalPhraseWrite;
+static thread_local NSUInteger PhrasePathScope;
+static thread_local NSUInteger PhraseSaveScope;
+static thread_local BOOL PhraseWriteSucceeded;
+static const char PhraseSaveResultKey=20;
 static BOOL OpenRequestedTab(NSInteger index);
 static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow);
 
@@ -41,6 +46,79 @@ static NSString *ProfileRoot(void) {
     id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
     NSString *path=Object(config,"preferencefilePath");
     return [path stringByDeletingLastPathComponent];
+}
+static id LocalPhrasePath(id object,SEL selector) {
+    return PhrasePathScope?ProfileRoot():((id(*)(id,SEL))OriginalSynUserPath)(object,selector);
+}
+static BOOL SettingsEngineInit(id object,SEL selector,id version,id compile,id platform,id system,id user,void *diagnostics) {
+    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    NSString *resources=[host stringByAppendingPathComponent:@"Contents/Resources/SogouImeKernelResources.bundle/SogouInput"];
+    if (![host.pathExtension isEqual:@"app"] || ![NSFileManager.defaultManager fileExistsAtPath:resources]) return NO;
+    return ((BOOL(*)(id,SEL,id,id,id,id,id,void *))OriginalSettingsEngineInit)(object,selector,version,compile,platform,resources,ProfileRoot(),diagnostics);
+}
+static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSString *path) {
+    if (!PhraseSaveScope) return ((BOOL(*)(id,SEL,id,id))OriginalPhraseWrite)(object,selector,rows,path);
+    NSMutableArray *pending=[NSMutableArray arrayWithCapacity:rows.count];
+    for (NSDictionary *row in rows) [pending addObject:[row mutableCopy]];
+    NSFileManager *files=NSFileManager.defaultManager;
+    NSDictionary *attributes=[files attributesOfItemAtPath:path error:nil];
+    if (attributes && ![attributes[NSFileType] isEqual:NSFileTypeRegular]) return NO;
+    NSString *stage=[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:[@".haogou-phrases-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSError *error=nil;
+    @try {
+        if (attributes && ![files copyItemAtPath:path toPath:stage error:&error]) return NO;
+        if (!((BOOL(*)(id,SEL,id,id))OriginalPhraseWrite)(object,selector,pending,stage)) return NO;
+        if (![[files attributesOfItemAtPath:stage error:nil][NSFileType] isEqual:NSFileTypeRegular]) return NO;
+        NSData *data=[NSData dataWithContentsOfFile:stage options:NSDataReadingMappedIfSafe error:&error];
+        PhraseWriteSucceeded=data && [data writeToFile:path options:NSDataWritingAtomic error:&error];
+        if (PhraseWriteSucceeded) {
+            [rows setArray:pending];
+            ((void(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputCore"),sel_registerName("changeAbbr"));
+        }
+    } @finally {
+        [files removeItemAtPath:stage error:nil];
+    }
+    return PhraseWriteSucceeded;
+}
+static BOOL PhraseSaveSucceeded(id object,SEL selector) {return [objc_getAssociatedObject(object,&PhraseSaveResultKey) boolValue];}
+static void LoadLocalPhrases(id object,SEL selector,BOOL reload) {
+    PhrasePathScope++;
+    @try {((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,selector,reload);}
+    @finally {PhrasePathScope--;}
+}
+static void SaveLocalPhrases(id object,SEL selector) {
+    PhrasePathScope++;PhraseSaveScope++;PhraseWriteSucceeded=NO;
+    @try {((void(*)(id,SEL))OriginalPhraseSave)(object,selector);}
+    @finally {PhrasePathScope--;PhraseSaveScope--;}
+    objc_setAssociatedObject(object,&PhraseSaveResultKey,@(PhraseWriteSucceeded),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!PhraseWriteSucceeded) {
+        Ivar ivar=class_getInstanceVariable([object class],"m_win");
+        NSWindow *window=ivar?object_getIvar(object,ivar):nil;
+        dispatch_async(dispatch_get_main_queue(),^{if (window.isVisible && !window.attachedSheet) {
+            NSAlert *alert=[NSAlert new];alert.messageText=@"自定义短语未保存";
+            alert.informativeText=@"刚才的修改还在当前列表中。请保留窗口，重试保存或手动备份这些修改。";
+            [alert addButtonWithTitle:@"好"];
+            [alert beginSheetModalForWindow:window completionHandler:nil];
+        }});
+    }
+}
+static void InstallLocalPhrases(void) {
+    Class manager=objc_getClass("SGAbbrManager");
+    Method load=class_getInstanceMethod(manager,sel_registerName("loadData:"));
+    Method save=class_getInstanceMethod(manager,sel_registerName("saveAbbrSetToFile"));
+    Method path=class_getClassMethod(objc_getClass("SGAccsStatistician"),sel_registerName("getSynUserPath"));
+    Method engine=class_getClassMethod(objc_getClass("SGEngineLifecycle"),sel_registerName("initWithImeVersion:compileTime:osVersion:sysPath:usrPath:initDiagnostics:"));
+    Method write=class_getClassMethod(objc_getClass("SGAbbrSync"),sel_registerName("writeAbbrFromArray:toPath:"));
+    Method change=class_getClassMethod(objc_getClass("SGInputCore"),sel_registerName("changeAbbr"));
+    if (!load || strcmp(method_getTypeEncoding(load),"v20@0:8B16") || !save || strcmp(method_getTypeEncoding(save),"v16@0:8") || !path || strcmp(method_getTypeEncoding(path),"@16@0:8")) _exit(79);
+    OriginalPhraseLoad=method_setImplementation(load,(IMP)LoadLocalPhrases);
+    OriginalPhraseSave=method_setImplementation(save,(IMP)SaveLocalPhrases);
+    OriginalSynUserPath=method_setImplementation(path,(IMP)LocalPhrasePath);
+    if (!engine || strcmp(method_getTypeEncoding(engine),"B64@0:8@16@24@32@40@48^{?=iiiq}56")) _exit(79);
+    OriginalSettingsEngineInit=method_setImplementation(engine,(IMP)SettingsEngineInit);
+    if (!write || strcmp(method_getTypeEncoding(write),"B32@0:8@16@24") || !change || strcmp(method_getTypeEncoding(change),"v16@0:8")) _exit(79);
+    OriginalPhraseWrite=method_setImplementation(write,(IMP)WriteLocalPhrases);
+    class_addMethod(manager,sel_registerName("haogouPhraseSaveSucceeded"),(IMP)PhraseSaveSucceeded,"B16@0:8");
 }
 static id PreferenceGetter(id self, SEL selector, NSString *key) {
     id value=((id(*)(id,SEL,id))OriginalPrefGetter)(self,selector,key);
@@ -600,6 +678,7 @@ static BOOL ReopenPreferences(id self,SEL selector,NSApplication *application,BO
     return YES;
 }
 __attribute__((constructor)) static void CustomizePreferences(void) {
+    InstallLocalPhrases();
     for (NSString *name in @[@"dev.haogou.openLocalPreferences",@"dev.sgoff.openLocalPreferences",@"dev.haogou.openLocalStatistics",@"dev.sgoff.openLocalStatistics"]) {
         [[NSDistributedNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             NSString *target=note.userInfo[@"target"];

@@ -24,6 +24,34 @@ static BOOL SettingsRequestAcknowledged;
 static IMP OriginalDictionaryFileReader;
 static NSDictionary *HostProgramInfo;
 static IMP OriginalStatisticsStatusValue;
+static IMP OriginalPhraseObserver,OriginalPhraseRemoval,OriginalPhrasePost;
+static NSString *PhraseNotification(NSString *name) {
+    return [name isEqual:@"kSogouNotifiyToSogouInputAbbrChange"]?[HAOGOU_INPUT_SOURCE stringByAppendingString:@".customPhrasesChanged"]:name;
+}
+static void PhraseObserver(id object,SEL selector,id observer,SEL action,NSString *name,id sender) {
+    ((void(*)(id,SEL,id,SEL,id,id))OriginalPhraseObserver)(object,selector,observer,action,PhraseNotification(name),sender);
+}
+static void PhraseRemoval(id object,SEL selector,id observer,NSString *name,id sender) {
+    ((void(*)(id,SEL,id,id,id))OriginalPhraseRemoval)(object,selector,observer,PhraseNotification(name),sender);
+}
+static void PhrasePost(id object,SEL selector,NSString *name,id sender,NSDictionary *info) {
+    ((void(*)(id,SEL,id,id,id))OriginalPhrasePost)(object,selector,PhraseNotification(name),sender,info);
+}
+static void InstallPhraseNotifications(void) {
+    Class center=NSDistributedNotificationCenter.class;
+    struct Hook {SEL selector;IMP replacement;IMP *original;unsigned arguments;};
+    const Hook hooks[]={
+        {@selector(addObserver:selector:name:object:),(IMP)PhraseObserver,&OriginalPhraseObserver,6},
+        {@selector(removeObserver:name:object:),(IMP)PhraseRemoval,&OriginalPhraseRemoval,5},
+        {@selector(postNotificationName:object:userInfo:),(IMP)PhrasePost,&OriginalPhrasePost,5},
+    };
+    for (const auto &hook:hooks) {
+        Method method=class_getInstanceMethod(center,hook.selector);
+        if (!method || method_getNumberOfArguments(method)!=hook.arguments) _exit(78);
+        *hook.original=method_getImplementation(method);
+        class_replaceMethod(center,hook.selector,hook.replacement,method_getTypeEncoding(method));
+    }
+}
 
 static void CountOnlyStatusValue(id object,SEL selector,NSInteger value) {
     ((void(*)(id,SEL,NSInteger))OriginalStatisticsStatusValue)(object,selector,value & ~NSInteger(1));
@@ -338,6 +366,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));
         if (!getter) _exit(71);
         OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
+        InstallPhraseNotifications();
         InstallCountOnlyStatusView();
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES

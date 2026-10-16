@@ -40,7 +40,10 @@ verify-adapter:
 core-capsule:
 	python3 work/core_capsule.py create
 
-.PHONY: verify-settings verify-popover verify-window dev-audit dev-clean
+.PHONY: verify-settings verify-popover verify-window verify-phrases dev-audit dev-clean
+verify-phrases:
+	python3 work/run_custom_phrases_tests.py
+
 verify-window:
 	python3 work/run_settings_window_tests.py
 

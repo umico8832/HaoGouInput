@@ -1,0 +1,70 @@
+import json
+import os
+import plistlib
+import subprocess
+import time
+
+import project
+from test_session import TestSession, stop_process
+
+
+def run():
+    session = TestSession().prepare()
+    preferences = session.profile / "UserPreferences.plist"
+    values = plistlib.loads(preferences.read_bytes())
+    values.update(keyEnableUserPhrase="1", keyEnableSystemUserPhrase="0")
+    preferences.write_bytes(plistlib.dumps(values))
+    session.check_isolation()
+    main = session.compile_probe("custom-phrases-main.dylib", ["custom_phrases_probe.mm"])
+    prefs = session.compile_probe("custom-phrases-settings.dylib", ["custom_phrases_probe.mm"], preferences=True)
+    notification = session.source_id + ".customPhrasesChanged"
+    results = {}
+
+    def phase(name, settings=False):
+        path = session.root / (name + "-phrases.json")
+        value = session.launch([path], probe=prefs if settings else main, preferences=settings,
+            environment={"HAOGOU_PHRASE_PHASE": name, "HAOGOU_PHRASE_REPORT": str(path),
+                         "HAOGOU_PHRASE_NOTIFICATION": notification, "SGOFF_SETTINGS_TAB": "1"})[0]
+        if not value.get("passed"):
+            raise RuntimeError("Custom phrases failed: " + json.dumps(value, ensure_ascii=False))
+        results[name] = value
+
+    watch = session.root / "watch-phrases.json"
+    ready = watch.with_name(watch.name + ".ready")
+    environment = dict(os.environ, DYLD_INSERT_LIBRARIES=str(main), HAOGOU_PHRASE_PHASE="watch",
+                       HAOGOU_PHRASE_REPORT=str(watch), HAOGOU_PHRASE_NOTIFICATION=notification)
+    with (session.root / "phrase-watch.log").open("wb") as log:
+        process = subprocess.Popen([str(session.app / "Contents/MacOS/HaoGouInput")], env=environment,
+                                   stdout=log, stderr=log, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 22
+            while not ready.exists():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Phrase watcher failed to start")
+                time.sleep(.1)
+            phase("write", True)
+            while not watch.exists():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Phrase update did not reach the isolated input process")
+                time.sleep(.1)
+            results["watch"] = json.loads(watch.read_text())
+            if not results["watch"]["passed"]:
+                raise RuntimeError("Saved phrase did not become a candidate in the running process")
+        finally:
+            stop_process(process)
+    for name, settings in [("edit", True), ("read-enabled", False), ("failure", True), ("read-retried", False),
+                           ("disable", True), ("read-disabled", False), ("enable", True),
+                           ("read-reenabled", False), ("delete", True), ("read-deleted", False)]:
+        phase(name, settings)
+    result = {"passed": True, "results": results, "session": str(session.root),
+              "personal_data_used": False, "system_keyboard_events": False}
+    (session.root / "custom-phrases-summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(run(), ensure_ascii=False, indent=2))
+    except subprocess.CalledProcessError as error:
+        print(error.stderr or "Compilation failed")
+        raise
