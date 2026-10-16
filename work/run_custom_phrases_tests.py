@@ -19,6 +19,13 @@ def run():
     prefs = session.compile_probe("custom-phrases-settings.dylib", ["custom_phrases_probe.mm"], preferences=True)
     notification = session.source_id + ".customPhrasesChanged"
     results = {}
+    status_probe = session.compile_probe("phrase-status-probe.dylib", ["phrase_status_probe.mm"], preferences=True)
+    status_path = session.root / "phrase-status.json"
+    results["status"] = session.launch([status_path], probe=status_probe, preferences=True,
+        environment={"HAOGOU_PHRASE_STATUS_REPORT": str(status_path), "HAOGOU_STATUS_SOURCE": session.source_id,
+                     "SGOFF_SETTINGS_TAB": "1"})[0]
+    if not results["status"].get("passed"):
+        raise RuntimeError("Phrase status interface failed")
 
     def phase(name, settings=False):
         path = session.root / (name + "-phrases.json")

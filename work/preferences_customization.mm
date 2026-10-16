@@ -24,6 +24,11 @@ static thread_local NSUInteger PhrasePathScope;
 static thread_local NSUInteger PhraseSaveScope;
 static thread_local BOOL PhraseWriteSucceeded;
 static const char PhraseSaveResultKey=20;
+static BOOL SettingsEngineReady,SettingsResourceAvailable,PhraseSaveAttempted;
+static NSUInteger SettingsEngineInitCalls,PhraseSaveStage;
+static NSInteger PhraseSystemError;
+struct PhraseInitDiagnostics {int first,second,third;long long elapsed;};
+static PhraseInitDiagnostics SettingsEngineDiagnostics;
 static BOOL OpenRequestedTab(NSInteger index);
 static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow);
 
@@ -51,10 +56,19 @@ static id LocalPhrasePath(id object,SEL selector) {
     return PhrasePathScope?ProfileRoot():((id(*)(id,SEL))OriginalSynUserPath)(object,selector);
 }
 static BOOL SettingsEngineInit(id object,SEL selector,id version,id compile,id platform,id system,id user,void *diagnostics) {
+    SettingsEngineInitCalls++;
     NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
     NSString *resources=[host stringByAppendingPathComponent:@"Contents/Resources/SogouImeKernelResources.bundle/SogouInput"];
-    if (![host.pathExtension isEqual:@"app"] || ![NSFileManager.defaultManager fileExistsAtPath:resources]) return NO;
-    return ((BOOL(*)(id,SEL,id,id,id,id,id,void *))OriginalSettingsEngineInit)(object,selector,version,compile,platform,resources,ProfileRoot(),diagnostics);
+    SettingsResourceAvailable=[host.pathExtension isEqual:@"app"] && [NSFileManager.defaultManager fileExistsAtPath:resources];
+    if (!SettingsResourceAvailable) return NO;
+    SettingsEngineReady=((BOOL(*)(id,SEL,id,id,id,id,id,void *))OriginalSettingsEngineInit)(object,selector,version,compile,platform,resources,ProfileRoot(),diagnostics ?: &SettingsEngineDiagnostics);
+    if (diagnostics) SettingsEngineDiagnostics=*(PhraseInitDiagnostics *)diagnostics;
+    return SettingsEngineReady;
+}
+static BOOL PhraseFailure(NSUInteger stage,NSError *error) {PhraseSaveStage=stage;PhraseSystemError=error.code;return NO;}
+static void PublishPhraseStatus(NSString *request) {
+    NSDictionary *status=@{@"request":request ?: @"",@"version":NSBundle.mainBundle.infoDictionary[@"HaoGouProjectVersion"] ?: @"",@"engine_ready":@(SettingsEngineReady),@"engine_init_calls":@(SettingsEngineInitCalls),@"resources_available":@(SettingsResourceAvailable),@"engine_codes":@[@(SettingsEngineDiagnostics.first),@(SettingsEngineDiagnostics.second),@(SettingsEngineDiagnostics.third)],@"save_attempted":@(PhraseSaveAttempted),@"save_stage":@(PhraseSaveStage),@"system_error":@(PhraseSystemError)};
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".customPhraseStatus"] object:HAOGOU_SETTINGS_IDENTIFIER userInfo:status deliverImmediately:YES];
 }
 static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSString *path) {
     if (!PhraseSaveScope) return ((BOOL(*)(id,SEL,id,id))OriginalPhraseWrite)(object,selector,rows,path);
@@ -62,15 +76,17 @@ static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSStri
     for (NSDictionary *row in rows) [pending addObject:[row mutableCopy]];
     NSFileManager *files=NSFileManager.defaultManager;
     NSDictionary *attributes=[files attributesOfItemAtPath:path error:nil];
-    if (attributes && ![attributes[NSFileType] isEqual:NSFileTypeRegular]) return NO;
+    if (attributes && ![attributes[NSFileType] isEqual:NSFileTypeRegular]) return PhraseFailure(2,nil);
     NSString *stage=[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:[@".haogou-phrases-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     NSError *error=nil;
     @try {
-        if (attributes && ![files copyItemAtPath:path toPath:stage error:&error]) return NO;
-        if (!((BOOL(*)(id,SEL,id,id))OriginalPhraseWrite)(object,selector,pending,stage)) return NO;
-        if (![[files attributesOfItemAtPath:stage error:nil][NSFileType] isEqual:NSFileTypeRegular]) return NO;
+        if (attributes && ![files copyItemAtPath:path toPath:stage error:&error]) return PhraseFailure(3,error);
+        if (!((BOOL(*)(id,SEL,id,id))OriginalPhraseWrite)(object,selector,pending,stage)) return PhraseFailure(4,nil);
+        if (![[files attributesOfItemAtPath:stage error:nil][NSFileType] isEqual:NSFileTypeRegular]) return PhraseFailure(5,nil);
         NSData *data=[NSData dataWithContentsOfFile:stage options:NSDataReadingMappedIfSafe error:&error];
-        PhraseWriteSucceeded=data && [data writeToFile:path options:NSDataWritingAtomic error:&error];
+        if (!data) return PhraseFailure(6,error);
+        PhraseWriteSucceeded=[data writeToFile:path options:NSDataWritingAtomic error:&error];
+        if (!PhraseWriteSucceeded) PhraseFailure(7,error);
         if (PhraseWriteSucceeded) {
             [rows setArray:pending];
             ((void(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputCore"),sel_registerName("changeAbbr"));
@@ -87,15 +103,19 @@ static void LoadLocalPhrases(id object,SEL selector,BOOL reload) {
     @finally {PhrasePathScope--;}
 }
 static void SaveLocalPhrases(id object,SEL selector) {
+    PhraseSaveAttempted=YES;PhraseSaveStage=0;PhraseSystemError=0;
     PhrasePathScope++;PhraseSaveScope++;PhraseWriteSucceeded=NO;
-    @try {((void(*)(id,SEL))OriginalPhraseSave)(object,selector);}
+    @try {
+        if (!SettingsEngineReady) PhraseFailure(1,nil);
+        else ((void(*)(id,SEL))OriginalPhraseSave)(object,selector);
+    }
     @finally {PhrasePathScope--;PhraseSaveScope--;}
     objc_setAssociatedObject(object,&PhraseSaveResultKey,@(PhraseWriteSucceeded),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!PhraseWriteSucceeded) {
         Ivar ivar=class_getInstanceVariable([object class],"m_win");
         NSWindow *window=ivar?object_getIvar(object,ivar):nil;
         dispatch_async(dispatch_get_main_queue(),^{if (window.isVisible && !window.attachedSheet) {
-            NSAlert *alert=[NSAlert new];alert.messageText=@"自定义短语未保存";
+            NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"自定义短语未保存（P%02lu）",(unsigned long)PhraseSaveStage];
             alert.informativeText=@"刚才的修改还在当前列表中。请保留窗口，重试保存或手动备份这些修改。";
             [alert addButtonWithTitle:@"好"];
             [alert beginSheetModalForWindow:window completionHandler:nil];
@@ -679,6 +699,9 @@ static BOOL ReopenPreferences(id self,SEL selector,NSApplication *application,BO
 }
 __attribute__((constructor)) static void CustomizePreferences(void) {
     InstallLocalPhrases();
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestCustomPhraseStatus"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+        if ([note.userInfo[@"target"] isEqual:HAOGOU_SETTINGS_IDENTIFIER]) PublishPhraseStatus(note.userInfo[@"request"]);
+    }];
     for (NSString *name in @[@"dev.haogou.openLocalPreferences",@"dev.sgoff.openLocalPreferences",@"dev.haogou.openLocalStatistics",@"dev.sgoff.openLocalStatistics"]) {
         [[NSDistributedNotificationCenter defaultCenter] addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             NSString *target=note.userInfo[@"target"];

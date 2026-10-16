@@ -1,8 +1,8 @@
 {
   "name": "HaoGouInput",
   "display_name": "好狗输入法",
-  "version": "0.5.9",
-  "build_number": "14",
+  "version": "0.5.10",
+  "build_number": "15",
   "base_version": "6.25.1.11973",
   "bundle_identifier": "dev.haogou.inputmethod",
   "input_source_identifier": "dev.haogou.inputmethod.pinyin",
