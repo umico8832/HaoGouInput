@@ -36,6 +36,7 @@ def verify():
     import run_statistics_popover_tests
     import run_settings_window_tests
     import run_custom_phrases_tests
+    import run_statistics_tests
     sources=project.source_hashes()
     manifest=json.loads((ROOT/"build/patch-manifest.json").read_text())
     if manifest.get("build_sources")!=sources:
@@ -63,6 +64,7 @@ def verify():
         "statistics_popover":run_statistics_popover_tests.run(),
         "settings_window":run_settings_window_tests.run(),
         "custom_phrases":run_custom_phrases_tests.run(),
+        "statistics_persistence":run_statistics_tests.run(),
     }
     if project.source_hashes()!=sources:raise RuntimeError("Production sources changed during verification")
     results["build_sources"]=sources

@@ -339,7 +339,7 @@ def main():
         {"method":"-[SGInputConfig objectForKey:]","purpose":"force noncore feature switches off"},
         {"method":"-[SogouInputController menu]","purpose":"retain core input commands and local settings/statistics"},
         {"method":"-[SogouInputController deactivateServer:]","purpose":"persist local word counts when switching input sources"},
-        {"method":"local statistics timer and request observer","purpose":"save native word counts and dictionary data when counts change"},
+        {"method":"local statistics timer and request observer","purpose":"queue coalesced word-count snapshots without forcing native dictionary saves"},
         {"method":"-[SGInputSourceSwitch getCurrentInputSourceName]","purpose":"identify the isolated input source by ID while preserving the private checker's marker"}
     ]
     hooks.append({"method":"+[ABAddressBook sharedAddressBook] / +[ABAddressBook addressBook]","purpose":"return nil without invoking system contacts APIs"})

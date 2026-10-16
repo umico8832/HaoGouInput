@@ -17,6 +17,7 @@
 static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
 static IMP OriginalDeactivateServer;
+static HaoGouStatisticsWriter *StatisticsWriter;
 static IMP OriginalStatisticsPopoverLoad;
 static NSUInteger SettingsRequestGeneration;
 static NSString *SettingsRequestID;
@@ -230,7 +231,7 @@ static void InstallStatisticsPopover(void) {
     method_setImplementation(class_getInstanceMethod(objc_getClass("SGInputStatStatusView"),sel_registerName("updateNumbers")),(IMP)RefreshCountOnlyStatus);
     method_setImplementation(class_getInstanceMethod(objc_getClass("SGPyConversionEngine"),sel_registerName("getInputCurrentSpeed")),(IMP)NoInputSpeed);
 }
-static void WriteLocalStatistics(void) {
+static void QueueLocalStatistics(void) {
     Class stats=objc_getClass("SGEngineStats");
     if (!stats) return;
     NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)((id)stats,sel_registerName("totalInput"));
@@ -242,19 +243,12 @@ static void WriteLocalStatistics(void) {
     if (!path) return;
     NSDateFormatter *format=[NSDateFormatter new]; format.dateFormat=@"yyyy-MM-dd";
     NSString *day=[format stringFromDate:NSDate.date];
-    NSDictionary *previous=[NSDictionary dictionaryWithContentsOfFile:path];
-    if ([previous[@"total"] isEqual:@(total)] && [previous[@"today"] isEqual:@(today)] && [previous[@"day"] isEqual:day]) return;
-    Class persistence=objc_getClass("SGDictPersistence");
-    if (persistence) ((void(*)(id,SEL))objc_msgSend)((id)persistence,sel_registerName("saveUsrDict"));
-    NSError *error=nil;
-    BOOL saved=HaoGouSaveStatistics(@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date},path,&error);
-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil
-        userInfo:@{@"saved":@(saved)} deliverImmediately:YES];
+    [StatisticsWriter enqueueSnapshot:@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date} toPath:path];
 }
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
     ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
-    WriteLocalStatistics();
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{WriteLocalStatistics();});
+    QueueLocalStatistics();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{QueueLocalStatistics();});
 }
 #endif
 
@@ -370,6 +364,13 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         InstallCountOnlyStatusView();
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
+        StatisticsWriter=[[HaoGouStatisticsWriter alloc] initWithCompletion:^(BOOL saved){
+            [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil
+                userInfo:@{@"saved":@(saved)} deliverImmediately:YES];
+        }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil usingBlock:^(NSNotification *notification){
+            [StatisticsWriter waitUntilIdleBeforeDate:[NSDate dateWithTimeIntervalSinceNow:2]];
+        }];
         InstallStatisticsPopover();
         Method taskRegistration=class_getInstanceMethod(objc_getClass("SGNotificationListenerManager"),sel_registerName("checkSogouTaskManagerPlist"));
         if (!taskRegistration || strcmp(method_getTypeEncoding(taskRegistration),"v16@0:8")!=0) _exit(76);
@@ -387,14 +388,14 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         OriginalDeactivateServer=method_setImplementation(class_getInstanceMethod(controller,sel_registerName("deactivateServer:")),(IMP)DeactivateAndSaveStatistics);
         class_addMethod(controller,sel_registerName("SGOffOpenSettings:"),(IMP)OpenSettingsAction,"v@:@");
         class_addMethod(controller,sel_registerName("SGOffOpenStatistics:"),(IMP)OpenStatisticsAction,"v@:@");
-        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){WriteLocalStatistics();}];
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){QueueLocalStatistics();}];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-            WriteLocalStatistics();
+            QueueLocalStatistics();
             [NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
-                if ([NSRunningApplication runningApplicationsWithBundleIdentifier:HAOGOU_SETTINGS_IDENTIFIER].count>0) WriteLocalStatistics();
+                if ([NSRunningApplication runningApplicationsWithBundleIdentifier:HAOGOU_SETTINGS_IDENTIFIER].count>0) QueueLocalStatistics();
                 else {
                     id source=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputSourceSwitch"),sel_registerName("sharedInstance"));
-                    if (((BOOL(*)(id,SEL))objc_msgSend)(source,sel_registerName("isUsingSogou"))) WriteLocalStatistics();
+                    if (((BOOL(*)(id,SEL))objc_msgSend)(source,sel_registerName("isUsingSogou"))) QueueLocalStatistics();
                 }
             }];
         });
