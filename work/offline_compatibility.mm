@@ -23,6 +23,31 @@ static NSString *SettingsRequestID;
 static BOOL SettingsRequestAcknowledged;
 static IMP OriginalDictionaryFileReader;
 static NSDictionary *HostProgramInfo;
+static IMP OriginalStatisticsStatusValue;
+
+static void CountOnlyStatusValue(id object,SEL selector,NSInteger value) {
+    ((void(*)(id,SEL,NSInteger))OriginalStatisticsStatusValue)(object,selector,value & ~NSInteger(1));
+}
+static void NoSpeedNumber(id object,SEL selector,NSInteger value) {}
+static void NoSpeedNumberAndUnit(id object,SEL selector,NSInteger value,id unit) {}
+static NSInteger NoInputSpeed(id object,SEL selector) { return 0; }
+static void InstallCountOnlyStatusView(void) {
+    Class view=objc_getClass("SGInputStatusItemView");
+    struct Replacement {const char *name;const char *type;IMP implementation;};
+    const Replacement hooks[]={
+        {"setStatusItemValue:","v24@0:8q16",(IMP)CountOnlyStatusValue},
+        {"updateSpeedNumber:","v24@0:8q16",(IMP)NoSpeedNumber},
+        {"setSpeedNumber:unit:","v32@0:8q16@24",(IMP)NoSpeedNumberAndUnit},
+    };
+    for (const auto &hook:hooks) {
+        Method method=class_getInstanceMethod(view,sel_registerName(hook.name));
+        if (!method || strcmp(method_getTypeEncoding(method),hook.type)!=0) _exit(78);
+    }
+    for (const auto &hook:hooks) {
+        IMP original=method_setImplementation(class_getInstanceMethod(view,sel_registerName(hook.name)),hook.implementation);
+        if (strcmp(hook.name,"setStatusItemValue:")==0) OriginalStatisticsStatusValue=original;
+    }
+}
 
 static id LocalProgramInfo(id object,SEL selector,NSString *path) {
     if ([path isKindOfClass:NSString.class] &&
@@ -78,12 +103,27 @@ static void OpenPopoverStatistics(id object,SEL selector,id sender) {
 }
 static void OpenPopoverStatisticsPage(id object,SEL selector) { OpenPopoverStatistics(object,selector,nil); }
 static id PopoverObject(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
+static void RefreshCountOnlyPopover(id object,SEL selector) {
+    id stats=(id)objc_getClass("SGEngineStats");
+    NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)(stats,sel_registerName("totalInput"));
+    NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)(stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(object,sel_registerName("setAllInputCount:"),total);
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(object,sel_registerName("setTodayInputCount:"),today);
+}
+static void RefreshCountOnlyStatus(id object,SEL selector) {
+    id stats=(id)objc_getClass("SGEngineStats");
+    id view=PopoverObject(object,"statView");
+    NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)(stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
+    NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)(stats,sel_registerName("totalInput"));
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(view,sel_registerName("updateTodayNumber:"),today);
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(view,sel_registerName("updateAllNumber:"),total);
+}
 static void CompactStatisticsPopover(id object,SEL selector) {
     ((void(*)(id,SEL))OriginalStatisticsPopoverLoad)(object,selector);
     NSViewController *controller=object;
     NSView *view=controller.view;
     [NSLayoutConstraint deactivateConstraints:view.constraints];
-    for (const char *name : {"headImage","headRank","userNameTxt","settingBtn"}) {
+    for (const char *name : {"headImage","headRank","userNameTxt","settingBtn","speedInputTxt"}) {
         NSView *unused=PopoverObject(object,name);
         unused.hidden=YES;
         if ([unused isKindOfClass:NSControl.class]) {[(NSControl *)unused setTarget:nil];[(NSControl *)unused setAction:NULL];}
@@ -93,23 +133,24 @@ static void CompactStatisticsPopover(id object,SEL selector) {
     view.frame=NSMakeRect(0,0,308,128);
     controller.preferredContentSize=view.frame.size;
     NSUInteger column=0;
-    for (const char *name : {"allInputTxt","todayInputTxt","speedInputTxt"}) {
+    for (const char *name : {"allInputTxt","todayInputTxt"}) {
         NSView *number=PopoverObject(object,name);
         number.translatesAutoresizingMaskIntoConstraints=YES;
         number.autoresizingMask=NSViewNotSizable;
-        number.frame=NSMakeRect(2+102*column++,78,100,28);
+        number.frame=NSMakeRect(8+154*column++,78,138,28);
         NSMutableDictionary *units=[PopoverObject(number,"otherAttributeDict") mutableCopy];
         units[NSForegroundColorAttributeName]=NSColor.labelColor;
         ((void(*)(id,SEL,id))objc_msgSend)(number,sel_registerName("setOtherAttributeDict:"),units);
     }
-    NSArray *titles=@[@"累计输入",@"今日输入",@"输入速度"];
-    for (NSView *child in view.subviews) {
+    NSArray *titles=@[@"累计输入",@"今日输入"];
+    for (NSView *child in [view.subviews copy]) {
         if (![child isKindOfClass:NSTextField.class]) continue;
+        if ([[(NSTextField *)child stringValue] isEqualToString:@"输入速度"]) { [child removeFromSuperview];continue; }
         NSUInteger index=[titles indexOfObject:[(NSTextField *)child stringValue]];
         if (index==NSNotFound) continue;
         child.translatesAutoresizingMaskIntoConstraints=YES;
         child.autoresizingMask=NSViewNotSizable;
-        child.frame=NSMakeRect(2+102*index,55,100,20);
+        child.frame=NSMakeRect(8+154*index,55,138,20);
         [(NSTextField *)child setAlignment:NSTextAlignmentCenter];
         [(NSTextField *)child setTextColor:NSColor.secondaryLabelColor];
     }
@@ -131,9 +172,25 @@ static void InstallStatisticsPopover(void) {
     struct Replacement {const char *name;const char *type;IMP implementation;};
     const Replacement hooks[]={
         {"viewDidLoad","v16@0:8",(IMP)CompactStatisticsPopover},
+        {"reloadData","v16@0:8",(IMP)RefreshCountOnlyPopover},
         {"openInputStatPre","v16@0:8",(IMP)OpenPopoverStatisticsPage},
         {"openInputStatPanel:","v24@0:8@16",(IMP)OpenPopoverStatistics},
     };
+    struct Required {Class owner;const char *name;const char *type;};
+    const Required required[]={
+        {object_getClass((id)objc_getClass("SGEngineStats")),"totalInput","q16@0:8"},
+        {object_getClass((id)objc_getClass("SGEngineStats")),"wordCountByDay:","q24@0:8q16"},
+        {controller,"setAllInputCount:","v24@0:8q16"},
+        {controller,"setTodayInputCount:","v24@0:8q16"},
+        {objc_getClass("SGInputStatStatusView"),"updateNumbers","v16@0:8"},
+        {objc_getClass("SGInputStatusItemView"),"updateTodayNumber:","v24@0:8q16"},
+        {objc_getClass("SGInputStatusItemView"),"updateAllNumber:","v24@0:8q16"},
+        {objc_getClass("SGPyConversionEngine"),"getInputCurrentSpeed","q16@0:8"},
+    };
+    for (const auto &entry:required) {
+        Method method=class_getInstanceMethod(entry.owner,sel_registerName(entry.name));
+        if (!method || strcmp(method_getTypeEncoding(method),entry.type)!=0) _exit(78);
+    }
     for (const auto &hook:hooks) {
         Method method=class_getInstanceMethod(controller,sel_registerName(hook.name));
         if (!method || strcmp(method_getTypeEncoding(method),hook.type)!=0) _exit(78);
@@ -142,6 +199,8 @@ static void InstallStatisticsPopover(void) {
         IMP original=method_setImplementation(class_getInstanceMethod(controller,sel_registerName(hook.name)),hook.implementation);
         if (strcmp(hook.name,"viewDidLoad")==0) OriginalStatisticsPopoverLoad=original;
     }
+    method_setImplementation(class_getInstanceMethod(objc_getClass("SGInputStatStatusView"),sel_registerName("updateNumbers")),(IMP)RefreshCountOnlyStatus);
+    method_setImplementation(class_getInstanceMethod(objc_getClass("SGPyConversionEngine"),sel_registerName("getInputCurrentSpeed")),(IMP)NoInputSpeed);
 }
 static void WriteLocalStatistics(void) {
     Class stats=objc_getClass("SGEngineStats");
@@ -201,6 +260,11 @@ static NSMenu *OfflineInputMenu(id object, SEL selector) {
 }
 
 static id OfflineSettingGetter(id object, SEL selector, NSString *key) {
+    if ([key isEqual:@"keyInputStatSpeedTab"]) return @"0";
+    if ([key isEqual:@"keyInputStatStatusItem"]) {
+        id value=((id(*)(id,SEL,id))OriginalSettingGetter)(object,selector,key);
+        return value?[@([value integerValue] & ~NSInteger(1)) stringValue]:nil;
+    }
     if ([key isEqual:@"keySkinEncryptMD5"]) return @"";
     if ([key isEqual:@"keySkinPath"]) {
         NSString *program=NSBundle.mainBundle.bundlePath;
@@ -274,6 +338,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));
         if (!getter) _exit(71);
         OriginalSettingGetter = method_setImplementation(getter, (IMP)OfflineSettingGetter);
+        InstallCountOnlyStatusView();
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
         InstallStatisticsPopover();

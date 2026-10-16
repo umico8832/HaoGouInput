@@ -8,6 +8,10 @@ from test_session import TestSession
 
 def run(session=None):
     session = session or TestSession().prepare()
+    preferences = session.profile / "UserPreferences.plist"
+    values = plistlib.loads(preferences.read_bytes())
+    values.update(keyInputStatStatusItem="15", keyInputStatSpeedTab="1")
+    preferences.write_bytes(plistlib.dumps(values))
     probe = session.compile_probe("statistics-popover-probe.dylib", ["statistics_popover_probe.mm"])
     path = session.root / "statistics-popover.json"
     report = session.launch([path], probe=probe, environment={"HAOGOU_POPOVER_REPORT": str(path)})[0]
@@ -18,7 +22,6 @@ def run(session=None):
         assert request["arguments"] == ["-SGPreferences", "-1"]
         assert request["environment"] == {"SGOFF_SETTINGS_TAB": "0"}
     assert report["foreground_preserved"]
-    preferences = session.profile / "UserPreferences.plist"
     values = plistlib.loads(preferences.read_bytes())
     values["keyPreferenceTab"] = "1"
     preferences.write_bytes(plistlib.dumps(values))
@@ -31,6 +34,9 @@ def run(session=None):
     result = {"passed": True, "report": str(path), "width_points": 308, "height_points": 128,
               "account_and_gear_removed": True, "native_numeric_controls_preserved": True,
               "native_refresh_preserves_layout": True, "settings_page": opened["selected_page"],
+              "speed_removed": report["speed_removed"], "speed_reads": report["speed_reads"],
+              "speed_preference_removed": opened["speed_preference_removed"],
+              "legacy_status_masks_checked_per_process": 16, "statistics_columns": 2,
               "launch_requests_checked": len(report["launch_requests"]), "foreground_preserved": True,
               "personal_data_used": False, "system_application_launch": "captured in background; requested arguments used to run isolated settings"}
     (session.root / "popover-summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")

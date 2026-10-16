@@ -56,6 +56,7 @@ static void InspectPage(NSInteger index) {
     result[@"min_content_height"]=@(panel.contentMinSize.height);
     result[@"max_content_height"]=@(panel.contentMaxSize.height);
     result[@"window_class"]=NSStringFromClass(panel.class);
+    result[@"speed_setting_removed"]=@(![labels containsObject:@"输入速度"]);
     BOOL allWithin=YES;
     NSMutableArray *intervals=[NSMutableArray array];
     for (NSView *child in document.subviews) if (!child.hidden && child.frame.size.width>0 && child.frame.size.height>0) {

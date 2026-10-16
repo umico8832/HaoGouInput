@@ -6,12 +6,37 @@
 static id Object(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
 static void Void(id object,const char *name) { ((void(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
 static NSMutableArray *LaunchRequests;
+static NSUInteger SpeedReads;
+static IMP OriginalSpeedGetter;
+static NSInteger ObserveSpeedRead(id object,SEL selector) {
+    SpeedReads++;
+    return ((NSInteger(*)(id,SEL))OriginalSpeedGetter)(object,selector);
+}
 static void CaptureSettingsLaunch(id object,SEL selector,NSURL *url,NSWorkspaceOpenConfiguration *configuration,void (^completion)(NSRunningApplication *,NSError *)) {
     if (!LaunchRequests) LaunchRequests=[NSMutableArray array];
     [LaunchRequests addObject:@{@"path":url.path,@"arguments":configuration.arguments ?: @[],@"environment":configuration.environment ?: @{}}];
     if (completion) completion(NSRunningApplication.currentApplication,nil);
 }
 static void Require(BOOL ok,NSString *reason) { if (!ok) @throw [NSException exceptionWithName:@"PopoverVerificationFailed" reason:reason userInfo:nil]; }
+static void CheckCountOnlyStatus(void) {
+    id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
+    id flags=((id(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("objectForKey:"),@"keyInputStatStatusItem");
+    Require([flags integerValue]==14,@"legacy status flags keep icon and counts, excluding speed");
+    NSView *status=[[objc_getClass("SGInputStatusItemView") alloc] initWithFrame:NSMakeRect(0,0,300,24)];
+    for (NSInteger value=0;value<16;value++) {
+        ((void(*)(id,SEL,NSInteger))objc_msgSend)(status,sel_registerName("updateItemValueWithValue:"),value);
+        Require(((NSInteger(*)(id,SEL))objc_msgSend)(status,sel_registerName("statusItemValue"))==(value & ~NSInteger(1)),@"only speed flag removed");
+        NSView *speed=Object(status,"speedInputLable");
+        Require(!speed.superview || speed.hidden,@"status speed label absent");
+        for (const char *name:{"allInputLable","todayInputLable"}) {
+            NSInteger bit=strcmp(name,"allInputLable")==0?4:2;
+            NSView *label=Object(status,name);
+            Require((label.superview==status && !label.hidden)==((value & bit)!=0),@"native count flags preserved");
+        }
+    }
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(status,sel_registerName("updateSpeedNumber:"),99);
+    Require(((NSInteger(*)(id,SEL))objc_msgSend)(status,sel_registerName("speedNumber"))==0,@"speed refresh disabled");
+}
 static void Preview(NSView *view,NSString *path) {
     [view layoutSubtreeIfNeeded];
     NSBitmapImageRep *source=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
@@ -40,33 +65,44 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
     if (!preferences) {
         Method launch=class_getInstanceMethod(NSWorkspace.class,@selector(openApplicationAtURL:configuration:completionHandler:));
         method_setImplementation(launch,(IMP)CaptureSettingsLaunch);
+        Method speed=class_getInstanceMethod(objc_getClass("SGPyConversionEngine"),sel_registerName("getInputCurrentSpeed"));
+        OriginalSpeedGetter=method_setImplementation(speed,(IMP)ObserveSpeedRead);
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         NSMutableDictionary *report=[NSMutableDictionary dictionary];
         @try {
             NSString *path=[NSString stringWithUTF8String:getenv("HAOGOU_POPOVER_REPORT")];
+            CheckCountOnlyStatus();
+            report[@"status_speed_removed"]=@YES;
             if (preferences) {
                 id settings=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
                 NSToolbar *toolbar=Object(settings,"m_toolbar");
                 Require(toolbar.items.count==4 && [toolbar.selectedItemIdentifier isEqual:[toolbar.items[0] itemIdentifier]],@"statistics page selected");
                 report[@"selected_page"]=[toolbar.items[0] label];
+                ((void(*)(id,SEL,NSInteger))objc_msgSend)(settings,sel_registerName("toolbarWillSwitchToIndex:"),1);
+                id common=Object(settings,"commonViewViewController");
+                NSButton *speed=Object(common,"inputStatSpeedButton");
+                Require(speed.hidden && !speed.enabled,@"speed preference removed");
+                report[@"speed_preference_removed"]=@YES;
                 report[@"passed"]=@YES;
                 [[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:nil] writeToFile:path atomically:YES];
                 return;
             }
+            SpeedReads=0;
             pid_t activeBefore=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
             NSViewController *controller=[[objc_getClass("SGInputStatPopViewController") alloc] initWithNibName:@"SGInputStatPopViewController" bundle:NSBundle.mainBundle];
             NSView *view=controller.view;
-            NSArray *numbers=@[Object(controller,"allInputTxt"),Object(controller,"todayInputTxt"),Object(controller,"speedInputTxt")];
+            NSArray *numbers=@[Object(controller,"allInputTxt"),Object(controller,"todayInputTxt")];
             ((void(*)(id,SEL,long))objc_msgSend)(controller,sel_registerName("setAllInputCount:"),12345);
             ((void(*)(id,SEL,long))objc_msgSend)(controller,sel_registerName("setTodayInputCount:"),678);
             Require(NSEqualSizes(view.frame.size,NSMakeSize(308,128)),@"compact size");
             Require(NSEqualSizes(controller.preferredContentSize,view.frame.size),@"preferred popover size");
-            for (const char *name : {"headImage","headRank","userNameTxt","settingBtn"}) {
+            for (const char *name : {"headImage","headRank","userNameTxt","settingBtn","speedInputTxt"}) {
                 NSView *removed=Object(controller,name);
                 Require(!removed.superview || removed.hidden,@"account and gear removed");
             }
             for (NSView *number in numbers) Require(number.superview==view && NSContainsRect(view.bounds,number.frame),@"original numeric view preserved within bounds");
+            Require(fabs(NSMidX([numbers[0] frame])+NSMidX([numbers[1] frame])-NSWidth(view.bounds))<.5,@"two columns balanced");
             NSControl *button=Object(controller,"inputPanelBtn");
             Require(fabs(NSMidX(button.frame)-NSMidX(view.bounds))<.5,@"button centered");
             Require(button.target==controller && button.action==sel_registerName("openInputStatPanel:"),@"button target");
@@ -74,9 +110,25 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
                 view.appearance=[NSAppearance appearanceNamed:appearance];
                 Preview(view,[path stringByAppendingFormat:@"-%@.png",appearance]);
             }
+            for (NSUInteger refresh=0;refresh<3;refresh++) Void(controller,"reloadData");
+            id stats=(id)objc_getClass("SGEngineStats");
+            NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)(stats,sel_registerName("totalInput"));
+            NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)(stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
+            NSArray *actual=@[Object(numbers[0],"numTitle"),Object(numbers[1],"numTitle")];
+            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("setAllInputCount:"),total);
+            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("setTodayInputCount:"),today);
+            Require([actual isEqual:@[Object(numbers[0],"numTitle"),Object(numbers[1],"numTitle")]],@"refresh matches native count formatting");
+            NSView *desktop=[[objc_getClass("SGInputStatStatusView") alloc] initWithFrame:NSMakeRect(0,0,200,24)];
+            id conversion=Object((id)objc_getClass("ConversionEngine"),"sharedConversionEngine");
+            id engine=Object(conversion,"pyEngine");
+            Require(((NSInteger(*)(id,SEL))objc_msgSend)(engine,sel_registerName("getInputCurrentSpeed"))==0,@"native initialization speed getter disabled");
+            SpeedReads=0;
+            Void(desktop,"updateNumbers");
             Void(controller,"reloadData");
-            Require(Object(controller,"allInputTxt")==numbers[0] && Object(controller,"todayInputTxt")==numbers[1] && Object(controller,"speedInputTxt")==numbers[2],@"native refresh retains numeric controls");
-            Require(view.subviews.count==7 && NSEqualSizes(view.frame.size,NSMakeSize(308,128)),@"native refresh preserves compact layout");
+            Require(SpeedReads==0,@"popover and desktop refresh never request speed");
+            Require(Object(controller,"allInputTxt")==numbers[0] && Object(controller,"todayInputTxt")==numbers[1],@"refresh retains numeric controls");
+            Require(view.subviews.count==5 && NSEqualSizes(view.frame.size,NSMakeSize(308,128)),@"refresh preserves two-column layout");
+            for (NSView *child in view.subviews) if ([child isKindOfClass:NSTextField.class]) Require(![[(NSTextField *)child stringValue] containsString:@"速度"],@"speed title removed");
             [button sendAction:button.action to:button.target];
             Void(controller,"openInputStatPre");
             Require(LaunchRequests.count==2,@"button and legacy shortcut both launch settings");
@@ -85,6 +137,8 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
             report[@"native_numeric_controls_preserved"]=@YES;
             report[@"native_reload_passed"]=@YES;
             report[@"account_and_gear_removed"]=@YES;
+            report[@"speed_removed"]=@YES;
+            report[@"speed_reads"]=@(SpeedReads);
             [view layoutSubtreeIfNeeded];
             NSMutableArray *rows=[NSMutableArray array];Collect(view,rows);
             report[@"views"]=rows;

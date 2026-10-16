@@ -100,7 +100,7 @@ static void PruneView(NSView *view) {
         NSString *text=@"";
         if ([child isKindOfClass:[NSButton class]]) text=[(NSButton *)child title] ?: @"";
         if ([child isKindOfClass:[NSTextField class]] && ![(NSTextField *)child isEditable]) text=[(NSTextField *)child stringValue] ?: @"";
-        BOOL remove=NoncoreText(text);
+        BOOL remove=NoncoreText(text) || [text isEqualToString:@"输入速度"];
         if ([child isKindOfClass:[NSControl class]]) remove|=NoncoreAction([(NSControl *)child action]);
         if ([child isKindOfClass:[NSPopUpButton class]]) for (NSMenuItem *item in [(NSPopUpButton *)child itemArray]) remove|=NoncoreAction(item.action);
         if (remove) { child.hidden=YES; if ([child isKindOfClass:[NSControl class]]) [(NSControl *)child setEnabled:NO]; }
@@ -342,7 +342,7 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
         Row(rows,nil,{Label(root,@"简繁体"),Popup(root,@"简繁体")});
         Row(rows,nil,{Label(root,@"全半角"),Popup(root,@"全半角")});
         Row(rows,Label(root,@"状态栏提示"),{Action(root,"setStatusItemState:")},YES);
-        Row(rows,nil,{Label(root,@"输入统计"),Label(root,@"累计输入"),Label(root,@"今日输入"),Label(root,@"输入速度")});
+        Row(rows,nil,{Label(root,@"输入统计"),Label(root,@"累计输入"),Label(root,@"今日输入")});
         NSView *preview=nil;
         for (NSView *view in root.subviews) if (!view.hidden && ![view isKindOfClass:NSControl.class] && OriginalFrame(root,view).size.width>300 && OriginalFrame(root,view).size.height<50) preview=view;
         Row(rows,nil,{preview});
