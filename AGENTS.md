@@ -19,7 +19,7 @@
 - `/Library/Input Methods/SogouInput.app` 是原版，须保持不变；`/Library/Input Methods/SGOffInput.app` 是已安装的离线版。
 - 好狗安装到 `~/Library/Input Methods/HaoGouInput.app`，数据已迁移到 `~/Library/Application Support/HaoGouInput/InputMethod/HaoGouPY`，43 个迁移文件逐个校验一致。
 - SGOff 数据目录是指向好狗目录的兼容链接，新目录内 SGOffPY 指向 HaoGouPY；原引擎路径逻辑仍使用该隔离名称。迁移前数据和 v0.4 程序保存在 `work/private/pre-haogou-v0.4/`。
-- 用户已要求跳过需要重新登录的系统启用步骤；0.5.11 已同步到已注册的旧离线入口，不需要注销即可使用新逻辑。新好狗标识及专用测试源的系统识别仍待后续登录；真实键盘上屏和统计增量验收尚未完成，不能把后台引擎测试当作前台验收。
+- 0.5.11 已同步到已注册的旧离线入口。2026-10-17 用户重启后，新 `dev.haogou.inputmethod` 仍未出现在系统输入源列表；注册接口返回 0，但枚举为空，启用配置同步失败。不能再把重启或重新登录描述为确定能解决注册的方法。已将现有兼容入口及其设置程序的显示名改为“好狗输入法”与“好狗输入法设置”，系统 `kTISPropertyLocalizedName` 已返回新名且该入口被选中，内部旧标识保持不变。专用测试源的系统识别及真实键盘上屏、统计增量验收仍未完成，不能把后台测试或显示名变更当作前台验收。
 - 0.5.2 修复设置/统计菜单的窗口恢复、启动时序和指定页面切换。当前使用的旧离线源仍是 `dev.sgoff.inputmethod.sogou.pinyin`，已同步修复其主兼容库和设置兼容库；旧主库必须使用旧输入源与 `SGOffPreference.app` 的标识编译，不能直接换成好狗主库。修改前快照位于 `work/private/pre-menu-fix-v0.5.1/`。
 - 真实菜单回归工具为 `work/run_menu_launch_tests.py`，运行会点击输入法菜单并打开、关闭设置窗口；必须核对当前输入源和设置程序标识。它只检查页面名称及窗口状态，不输出个人字数。
 - 测试统一由 `work/test_session.py` 准备副本，独立使用 HTxxx 数据、输入源、连接名和通知标识；测试沙盒禁止读写正式程序和数据。前台键盘及菜单工具只接受测试会话，不停止正式输入法，也不使用正式词库和统计。系统无法识别测试源时记录待验收，禁止回退到正式源测试。
@@ -27,6 +27,7 @@
 - 原始程序由 `work/base_program.json` 锁定哈希，`work/core_integrity.py` 校验原始指令除既有补丁外不变及内置引擎资源一致。新官方底包不自动适配或替换。
 - `work/app_update.py` 默认仅显示计划，显式 apply/rollback 才替换好狗程序；检查签名、版本和验收哈希，保留程序快照，失败恢复，不覆盖学习与统计数据。用户目录中的好狗包已更新为 0.5.11。
 - `work/legacy_update.py` 通过 stage/apply/rollback 管理已注册的 SGOff 入口，保留旧输入源、连接和设置标识。它固定只替换离线包 Contents，切离输入源并确认进程退出后执行，不改原版或数据目录。当前旧入口已更新为 0.5.11；输入和设置原生指令与新构建一致，兼容库必须按旧标识分别编译，并随主库部署匹配的 CoreBridge。受管快照在 `work/private/legacy-program-updates/`，阶段签名和哈希校验后才能部署。
+- `legacy_update.update_display_name` 在后续更新中同步主包和设置包的显示名、各语言 `InfoPlist.strings` 及输入模式名称，不改变包标识、输入源、模式标识或连接名。2026-10-17 名称修复仅改名称元数据及签名，两个程序的原生指令核对一致；回退程序与系统返回名称的记录在本机 `outputs/旧入口名称修复-0.5.11.json`、`outputs/输入源名称验收-0.5.11.json`。
 - 0.5.3 禁用新增 29 个联网入口，替换通用请求、云请求、皮肤信息及远程实验刷新接口；保留原回调 ABI 与必要的取消、状态清理及本地配置读取。进程沙盒同时禁止改写自身外层程序包。初始旧安装包的唯一已知资源签名例外仅用于备份与修复，新程序及回退程序均恢复锁定的内置资源；不得扩大例外。
 - `work/component_policy.py` 统一组件删除规则并检查保留资源，待确认资源不得仅依据名称删除。`work/core_capsule.py` 将已验证的 0.5.3 程序及自编对接库归档到 `work/private/core-capsules/`；当前属于后台基线，标记 `backend_verified_frontend_pending`。冻结边界包括主程序原生区域和全部主程序资源，外围设置与兼容层可单独开发；完整归档仍校验文件和签名。具体边界与限制见 `docs/core-boundary.md`。
 - `work/input_core_adapter.h/.mm` 提供进程内、主线程输入、候选、选择、学习、保存、退格及受限设置写入接口；新版启动时加载 `HaoGouCoreBridge.dylib`。17 组输入、3 组退格、学习重启和配置保存验证通过。接口不接管原候选框，独立引擎 SDK 与跨进程服务仍未实现。

@@ -19,6 +19,23 @@ SETTINGS_ID = "dev.sgoff.SGOffPreference"
 SNAPSHOTS = project.ROOT / "private/legacy-program-updates"
 
 
+def update_display_name(bundle, name):
+    info_path = bundle / "Contents/Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["CFBundleDisplayName"] = name
+    info_path.write_bytes(plistlib.dumps(info, sort_keys=False))
+    names = {"CFBundleDisplayName": name, "CFBundleName": name}
+    modes = info.get("ComponentInputModeDict", {}).get("tsInputModeListKey", {})
+    for mode_id, mode in modes.items():
+        names[mode_id] = name
+        if mode.get("TISInputSourceID"):
+            names[mode["TISInputSourceID"]] = name
+    for path in (bundle / "Contents/Resources").glob("*.lproj/InfoPlist.strings"):
+        values = json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(path)], text=True))
+        values.update(names)
+        path.write_bytes(plistlib.dumps(values, sort_keys=False))
+
+
 def verify_identity(app, allow_mutable_resource=False):
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     settings = plistlib.loads((app / "Contents/SGOffPreference.app/Contents/Info.plist").read_bytes())
@@ -110,6 +127,8 @@ def stage(baseline):
         info_path.write_bytes(plistlib.dumps(info, sort_keys=False))
         subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(library)], check=True, capture_output=True)
     for bundle,new_bundle in [(destination,project.APP),(destination/"Contents/SGOffPreference.app",project.SETTINGS)]:
+        display_name = project.CONFIG["display_name"] + ("设置" if bundle != destination else "")
+        update_display_name(bundle, display_name)
         for name in ["sogou.icns","menubarpinyin.pdf","statusIconSogouApp.png","statusIconSogouApp@2x.png","alert_logo.png","alert_logo@2x.png"]:
             asset=new_bundle/"Contents/Resources"/name
             if asset.exists() and (bundle/"Contents/Resources"/name).exists():shutil.copy2(asset,bundle/"Contents/Resources"/name)
