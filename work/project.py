@@ -11,7 +11,8 @@ PROFILE = Path.home() / "Library/Application Support/HaoGouInput/InputMethod/Hao
 def source_hashes():
     import hashlib
     names=["project.json","base_program.json","project.py","build_offline.py","build_preferences.py",
-           "component_policy.py","network_policy.py","device_grade_policy.py","run_core_adapter_tests.py",
+           "component_policy.py","network_policy.py","device_grade_policy.py","native_network_policy.py","native_network_guards.json",
+           "network_audit.py","network_review.json","run_native_network_tests.py","native_network_probe.mm","run_core_adapter_tests.py",
            "offline_compatibility.mm","offline_network.mm","offline_network.h",
            "statistics_storage.mm","statistics_storage.h","local_settings.mm","local_settings.h",
            "input_core_adapter.mm","input_core_adapter.h","preferences_customization.mm",

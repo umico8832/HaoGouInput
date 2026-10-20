@@ -1,0 +1,2798 @@
+{
+  "base_version": "6.25.1.11973",
+  "dispositions": {
+    "native_transport_failfast": "HTTP及远程模型入口在原生失败分支提前返回；清理和错误回调保留。",
+    "private_transport_failfast": "私有请求层返回离线错误，AF任务工厂也单独拒绝，保留完成回调。",
+    "remote_feature_disabled": "上传、推荐、账号、调试连接等非输入业务的入口已禁用。",
+    "remote_service_entry_disabled": "核心下载、WebSocket连接入口被切断；下游实现保留用于ABI及清理，不证明所有间接边都已枚举。",
+    "remote_web_entry_disabled": "不保留的HTML皮肤和账号页面不加载；系统打开远程URL另有保护。",
+    "system_remote_url_failfast": "HTTP、HTTPS、FTP同步读取和同步连接立即失败，系统打开这类链接也拒绝；本地文件及系统偏好设置保留。",
+    "reachability_lifecycle_retained_gated": "监测启动入口已关；只读状态、构造和停止清理代码保留，不把它们视作输入锁删除。",
+    "shared_http_future_retained_gated": "共享HTTP future实现保留；创建请求和等待的SyncHttpHelper入口提前失败。",
+    "local_cache_metadata_or_state_lock_retained": "本地缓存、序列化、输入状态或元数据同步保留。",
+    "diagnostic_sdk_initialization_disabled": "诊断与标识SDK启动已禁用；保留下游代码，未独立证明所有间接调用边。",
+    "local_engine_worker_or_inference_lock_retained": "本地输入、推理及线程生命周期同步，不因名字包含Network或wait而删除。",
+    "inactive_remote_service_cleanup_retained": "连接入口被禁用，关闭、读取状态及清理同步仍保留。",
+    "unused_account_skin_ui_retained": "隐藏账号、同步及皮肤界面的本地UI调度保留；联网入口单独拒绝。",
+    "opaque_sdk_wait_retained": "两处位于符号边界不完整的第三方代码；未确认可独立删除。Qimei/诊断SDK启动入口禁用，未宣称恢复完整调用图。",
+    "local_system_preferences_navigation_retained": "打开本地系统偏好设置，不是远程业务请求。"
+  },
+  "hosts": {
+    "main": [
+      {
+        "caller": "+[AFNetworkReachabilityManager managerForAddress:]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[AFNetworkReachabilityManager managerForDomain:]",
+        "offset": 48,
+        "target": "_SCNetworkReachabilityCreateWithName",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[BLYLogger printLog:]",
+        "offset": 284,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "+[BLYLogger queueLogMessage:]",
+        "offset": 80,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "+[GPBRootObject globallyRegisterExtension:]",
+        "offset": 44,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[MarsReachability reachabilityWithAddress:]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[MarsReachability reachabilityWithHostName:]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityCreateWithName",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[RDReachability reachabilityWithAddress:]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[RDReachability reachabilityWithHostName:]",
+        "offset": 36,
+        "target": "_SCNetworkReachabilityCreateWithName",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[SGEngineLifecycle(Internal) currentKernelTrackingReporterCallback]",
+        "offset": 128,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[SGSkinCheckManager downloadEncryptSkinFileWithUrlString:md5String:savePath:completion:]",
+        "offset": 248,
+        "target": "_objc_msgSend$downloadTaskWithURL:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "+[SGTabManager expInfoWithTABTask:]",
+        "offset": 216,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[SogouNetworking downloadDataWithURL:header:progress:completionHandler:]",
+        "offset": 564,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking downloadFileWithURL:targetPath:header:resumeData:progress:completionHandler:]",
+        "offset": 436,
+        "target": "_objc_msgSend$downloadTaskWithResumeData:progress:destination:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking downloadFileWithURL:targetPath:header:resumeData:progress:completionHandler:]",
+        "offset": 860,
+        "target": "_objc_msgSend$downloadTaskWithRequest:progress:destination:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendGetRequest:parameters:progress:header:completeDataHandler:]",
+        "offset": 576,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequest:parameters:header:bodyData:completeDataHandler:]",
+        "offset": 624,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequest:parameters:header:completeDataHandler:]",
+        "offset": 496,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequestByEW:header:postData:completionHandler:]",
+        "offset": 840,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequestBySync:parameters:header:completionHandler:]",
+        "offset": 560,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequestBySync:parameters:header:completionHandler:]",
+        "offset": 588,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendRequestWithoutGzipByEW:header:postData:completionHandler:]",
+        "offset": 864,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendUploadMutiPartRequest:parameters:boundary:header:fileName:fileData:progress:completionHandler:]",
+        "offset": 1572,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:progress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendUploadMutiPartRequestByEW:domainUrl:parameters:header:boundary:fileName:fileData:completionHandler:]",
+        "offset": 1672,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:progress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[TDIAReachability reachabilityWithAddress:]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[TDIAReachability reachabilityWithHostName:]",
+        "offset": 68,
+        "target": "_SCNetworkReachabilityCreateWithName",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[TabGCDUtil syncMainThread:]",
+        "offset": 148,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "+[YYClassInfo classInfoWithClass:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[YYClassInfo classInfoWithClass:]",
+        "offset": 192,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[_AFURLSessionTaskSwizzling load]",
+        "offset": 104,
+        "target": "_objc_msgSend$dataTaskWithURL:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "+[_YYModelMeta metaWithClass:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[_YYModelMeta metaWithClass:]",
+        "offset": 156,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPBodyPart transitionToNextPhase]",
+        "offset": 292,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer HTTPRequestHeaders]",
+        "offset": 136,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer copyWithZone:]",
+        "offset": 140,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer encodeWithCoder:]",
+        "offset": 124,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer multipartFormRequestWithMethod:URLString:parameters:constructingBodyWithBlock:error:]",
+        "offset": 220,
+        "target": "_objc_msgSend$initWithURLRequest:stringEncoding:",
+        "kind": "transport",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer valueForHTTPHeaderField:]",
+        "offset": 172,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager DELETE:parameters:headers:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager GET:parameters:headers:progress:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager HEAD:parameters:headers:success:failure:]",
+        "offset": 148,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager PATCH:parameters:headers:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager POST:parameters:headers:constructingBodyWithBlock:progress:success:failure:]",
+        "offset": 900,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:progress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager POST:parameters:headers:progress:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager PUT:parameters:headers:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:]",
+        "offset": 912,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFNetworkReachabilityManager startMonitoring]",
+        "offset": 184,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[AFNetworkReachabilityManager startMonitoring]",
+        "offset": 224,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[AFNetworkReachabilityManager stopMonitoring]",
+        "offset": 68,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[AFURLSessionManager dataTaskWithRequest:completionHandler:]",
+        "offset": 12,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFURLSessionManager tasksForKeyPath:]",
+        "offset": 220,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[BLYDataManager fetchValueForKey:]",
+        "offset": 228,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYDataManager isKeySubscriped:]",
+        "offset": 224,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYDataManager isSubscriber:existForKey:]",
+        "offset": 224,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYDataManager kvoModelForKey:]",
+        "offset": 244,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYDataManager removeSubscriber:forKey:]",
+        "offset": 268,
+        "target": "_dispatch_barrier_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYLogicManager executeEmergencyLogic:]",
+        "offset": 844,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYMainRunloopMonitorManager monitorThreadRun]",
+        "offset": 196,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYMartianTracker allLogs]",
+        "offset": 176,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[BLYReachability dealloc]",
+        "offset": 44,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[BLYReachability dealloc]",
+        "offset": 56,
+        "target": "_SCNetworkReachabilitySetDispatchQueue",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[BLYReachability flags]",
+        "offset": 104,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[GPBMessage getExtension:]",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[MarsReachability MarsstartNotifier]",
+        "offset": 48,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[MarsReachability MarsstartNotifier]",
+        "offset": 84,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[MarsReachability MarsstopNotifier]",
+        "offset": 52,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[MarsReachability connectionRequired]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[MarsReachability currentReachabilityStatus]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[MarsReachability currentReachabilityStatus]",
+        "offset": 152,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[RAFTMeasureReporter reqPost:]",
+        "offset": 484,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[RDConfigStorage asyncLoadDiskWithGuid:env:completedBlock:]",
+        "offset": 184,
+        "target": "_dispatch_barrier_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage clearMemoryCache]",
+        "offset": 88,
+        "target": "_dispatch_barrier_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage deleteDataWithKey:]",
+        "offset": 216,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage getConfigInfoArrayForKeys:]",
+        "offset": 160,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage getConfigInfoForKey:]",
+        "offset": 176,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage getConfigInfoForKeyFromDisk:]",
+        "offset": 324,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage getConfigInfos]",
+        "offset": 136,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage getRequestContext]",
+        "offset": 136,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage syncGetConfigInfosFromDisk]",
+        "offset": 196,
+        "target": "_dispatch_group_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDConfigStorage syncUpdateMemory:error:]",
+        "offset": 312,
+        "target": "_dispatch_barrier_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDHttpSession finishLoadingContext:]",
+        "offset": 232,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDHttpSession handlePullConfigResponse:requestTask:handler:]",
+        "offset": 264,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDHttpSession requestBodyWithTask:]",
+        "offset": 400,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDHttpSession resetGuid:env:context:]",
+        "offset": 164,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDMMKVFactoryImpl initializeKVStorage:]",
+        "offset": 152,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[RDNetworkImpl sendRequest:completed:]",
+        "offset": 772,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[RDReachability connectionRequired]",
+        "offset": 20,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[RDReachability currentReachabilityStatus]",
+        "offset": 28,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[RDReachability startNotifier]",
+        "offset": 52,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[RDReachability startNotifier]",
+        "offset": 88,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[RDReachability stopNotifier]",
+        "offset": 52,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[SDCallbackQueue sync:]",
+        "offset": 112,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache applicationWillTerminate:]",
+        "offset": 132,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache diskImageDataExistsWithKey:]",
+        "offset": 156,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache diskImageDataForKey:]",
+        "offset": 176,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache queryCacheOperationForKey:options:context:cacheType:done:]",
+        "offset": 708,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache removeImageFromDiskForKey:]",
+        "offset": 128,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache storeImageDataToDisk:forKey:]",
+        "offset": 160,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache totalDiskCount]",
+        "offset": 116,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDImageCache totalDiskSize]",
+        "offset": 116,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SDWebImageDownloaderOperation start]",
+        "offset": 688,
+        "target": "_objc_msgSend$dataTaskWithRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[SGCandRefreshPingbackManager reportNow]",
+        "offset": 376,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[SGCloudInputManager getCloudResultWithCoreData:url:encryptWall:timeoutInterval:newHost:identifier:callBack:]",
+        "offset": 864,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[SGCrashCheck checkCrashReportFromEx:uploadFile:]",
+        "offset": 2060,
+        "target": "_objc_msgSend$sendAsynchronousRequest:queue:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGCrashReporter sendCrashReportZipPath:filePath:]",
+        "offset": 600,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGCrossDeviceDebugWindowController clipboardSwitchTapped:]",
+        "offset": 1120,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGCrossDeviceDebugWindowController logoutTestTapped]",
+        "offset": 624,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGCrossDeviceDebugWindowController setDeviceClipboardSwitch:forDeviceId:sgid:]",
+        "offset": 760,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGCrossDeviceDebugWindowController setMasterClipboardSwitch:sgid:]",
+        "offset": 908,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGFlashView setHtmlAddressWithSkinPath:htmlFileName:]",
+        "offset": 324,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGFlashView webView:decidePolicyForNavigationAction:decisionHandler:]",
+        "offset": 268,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGIActionContent formerContext]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIActionContent keyText]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIActionContent latterContext]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIActionContent setFormerContext:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIActionContent setKeyText:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIActionContent setLatterContext:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIContent outputContent]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIContent setOutputContent:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIOutputContent candidates]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIOutputContent inputContent]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIOutputContent setCandidates:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGIOutputContent setInputContent:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGITextContent keyText]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGITextContent setKeyText:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGITextContent setUpperText:]",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGITextContent upperText]",
+        "offset": 36,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGInputPingbackManager resetReportCount]",
+        "offset": 96,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[SGInputPingbackManager totalReportCount]",
+        "offset": 124,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[SGLinkBCircuitBreaker shouldFallbackToLinkA]",
+        "offset": 100,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGLinkBCircuitBreaker state]",
+        "offset": 104,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGRDeliveryKVFactoryImpl initializeKVStorage:]",
+        "offset": 132,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[SGRepairBackup repairBackup]",
+        "offset": 424,
+        "target": "_objc_msgSend$sendAsynchronousRequest:queue:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGStatusBarNormalSkinView showHtmlViewWithSkinPath:statusBarData:]",
+        "offset": 940,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGStatusBarNormalSkinView webView:decidePolicyForNavigationAction:decisionHandler:]",
+        "offset": 268,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGURLSessionNetworkAdapter openWebSocketWithURL:headers:onMessage:onOpened:onClosed:]",
+        "offset": 328,
+        "target": "_objc_msgSend$initWithURLRequest:",
+        "kind": "transport",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGUserNotification buttonClick:]",
+        "offset": 532,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "-[SGWebSocketClient internalConnect]",
+        "offset": 556,
+        "target": "_objc_msgSend$initWithURLRequest:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketManager createClipboardServiceOnSession:aesKeyHex:]",
+        "offset": 116,
+        "target": "__ZN11networkbase16ClipboardService6CreateENSt3__110shared_ptrINS_13NetworkClientEEE",
+        "kind": "transport",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketManager nativeReadyState]",
+        "offset": 152,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketManager sendBinaryData:]",
+        "offset": 208,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketManager sendClipboardWithType:userId:fromDeviceId:clipboardData:]",
+        "offset": 336,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketManager sendClipboardWithType:userId:fromDeviceId:fileUrl:fileMd5:fileSize:fileName:fileType:]",
+        "offset": 484,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketManager setupNetworkClientForSession:]",
+        "offset": 136,
+        "target": "__ZN11networkbase13NetworkClient6CreateERKNS_13NetworkConfigE",
+        "kind": "transport",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge closeAndDiscard]",
+        "offset": 112,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "inactive_remote_service_cleanup_retained"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge connectWithURL:headers:extraData:]",
+        "offset": 480,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge connectWithURL:headers:extraData:]",
+        "offset": 936,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge sendData:isBinary:]",
+        "offset": 140,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "inactive_remote_service_cleanup_retained"
+      },
+      {
+        "caller": "-[TDIAReachability connectionRequired]",
+        "offset": 20,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[TDIAReachability currentReachabilityStatus]",
+        "offset": 28,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[TDIAReachability startNotifier]",
+        "offset": 48,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[TDIAReachability startNotifier]",
+        "offset": 84,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[TDIAReachability stopNotifier]",
+        "offset": 52,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[TDLogCosTaskKVPersist getAllTaskInfos]",
+        "offset": 256,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[TDLogStateReportManager sendStartUploadStateAndGetCosSecretInfoSync:]",
+        "offset": 280,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[TDLogUploadTaskKVPersist getAllTaskInfo]",
+        "offset": 256,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "-[TDMMKVFactoryImpl createKVStorageWithName:]",
+        "offset": 208,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[TDMMKVFactoryImpl initializeKVStorage:]",
+        "offset": 152,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[TabMetricsNetworkInfo init]",
+        "offset": 100,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[TabMetricsNetworkInfo startNotifier]",
+        "offset": 52,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[TabMetricsNetworkInfo startNotifier]",
+        "offset": 88,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[TabMetricsNetworkInfo stopNotifier]",
+        "offset": 52,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[TabMetricsNetworkInfo updateCurrentStatus]",
+        "offset": 28,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[TabNetRequestBase requestWithHttpMethod:completionBlock:]",
+        "offset": 700,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "_CallSkinShopApp",
+        "offset": 624,
+        "target": "_objc_msgSend$openURL:options:configuration:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "_CallSystemScreenRecordAuth",
+        "offset": 92,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_CallSystemScreenRecordAuth",
+        "offset": 168,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_ExtensionForName",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "_OpenUrlWithUrlString",
+        "offset": 208,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "_SDSafeExecute",
+        "offset": 252,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "_SGBusinessTabManagerDispatchSyncOnWorkQueue",
+        "offset": 120,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "__Z37memory_logging_event_buffer_pool_freeP32memory_logging_event_buffer_pool",
+        "offset": 28,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "__Z43memory_logging_event_buffer_pool_new_bufferP32memory_logging_event_buffer_poolj",
+        "offset": 52,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "__Z43memory_logging_event_buffer_pool_new_bufferP32memory_logging_event_buffer_poolj",
+        "offset": 108,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_115SendSyncRequestEP12NSURLSessionP19NSMutableURLRequest",
+        "offset": 264,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_115SendSyncRequestEP12NSURLSessionP19NSMutableURLRequest",
+        "offset": 312,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_116SendAsyncRequestEP12NSURLSessionP19NSMutableURLRequestNSt3__110shared_ptrIN26sgime_kernelbase_namespace13IHttpCallbackEEE",
+        "offset": 132,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_125s_genModelProcessCallbackENSt3__18functionIFbvEEE",
+        "offset": 256,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_126SendSyncEncryptWallRequestEP12NSURLSessionP19NSMutableURLRequest19PINGBACK_AES_KEY_IV",
+        "offset": 300,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_126SendSyncEncryptWallRequestEP12NSURLSessionP19NSMutableURLRequest19PINGBACK_AES_KEY_IV",
+        "offset": 348,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_127SendAsyncEncryptWallRequestEP12NSURLSessionP19NSMutableURLRequest19PINGBACK_AES_KEY_IVNSt3__110shared_ptrIN26sgime_kernelbase_namespace13IHttpCallbackEEE",
+        "offset": 172,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_129s_sendSyncHttpRequestCallbackEbbiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiPKcRiRb",
+        "offset": 624,
+        "target": "_objc_msgSend$dataTaskWithURL:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_129s_sendSyncHttpRequestCallbackEbbiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiPKcRiRb",
+        "offset": 692,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN16MmapMemoryWorker15ClearMmapMemoryEP13AsyncTaskInfo",
+        "offset": 104,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN16PersistentThread20WorkerThreadFunctionEv",
+        "offset": 156,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN16SGHttpClientImpl12DownloadFileERKN26sgime_kernelbase_namespace11ImeHttpInfoEbbRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEESC_NS4_10shared_ptrINS0_21IFileDownloadCallbackEEE",
+        "offset": 636,
+        "target": "_objc_msgSend$downloadTaskWithURL:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_15WriteTraceQueue6PopMemEv",
+        "offset": 76,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_17GeneResortManager11ModelResortERNS_16CSogouCoreResultERKNSt3__113unordered_mapINS3_12basic_stringIDsNS3_11char_traitsIDsEENS3_9allocatorIDsEEEENS_14LMModelFeatureENS3_4hashISA_EENS3_8equal_toISA_EENS8_INS3_4pairIKSA_SB_EEEEEEPPNS_11t_candEntryEiRNS4_ISO_iNSC_ISO_EENSE_ISO_EENS8_INSG_IKSO_iEEEEEERb",
+        "offset": 1532,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_17GeneResortManager11ModelResortERNS_16CSogouCoreResultERKNSt3__113unordered_mapINS3_12basic_stringIDsNS3_11char_traitsIDsEENS3_9allocatorIDsEEEENS_14LMModelFeatureENS3_4hashISA_EENS3_8equal_toISA_EENS8_INS3_4pairIKSA_SB_EEEEEEPPNS_11t_candEntryEiRNS4_ISO_iNSC_ISO_EENSE_ISO_EENS8_INSG_IKSO_iEEEEEERb",
+        "offset": 1604,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_21AsyncInferenceManager16WaitGetQueueTaskERNS_13InferenceTaskE",
+        "offset": 88,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_25GenerateCandManagerHandle17GenerateInferenceERN16inference_engine18GenerateCandResultERb",
+        "offset": 704,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_25GenerateCandManagerHandle17GenerateInferenceERN16inference_engine18GenerateCandResultERb",
+        "offset": 780,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_25GenerateCandManagerHandle26AsyncInferenceGenerateCandEv",
+        "offset": 144,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN26sgime_kernelbase_namespace14DelayScheduler3runEv",
+        "offset": 284,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN26sgime_kernelbase_namespace14DelayScheduler3runEv",
+        "offset": 704,
+        "target": "__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet10ThreadPool15RunOnEachThreadENSt3__18functionIFvxEEE",
+        "offset": 372,
+        "target": "_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet14ThreadPoolImpl10ThreadMainEv",
+        "offset": 252,
+        "target": "_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet15BinarySemaphore6SignalEv",
+        "offset": 64,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet15BinarySemaphore6SignalEv",
+        "offset": 188,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl16HostWaitNanosecsEy",
+        "offset": 72,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl16HostWaitNanosecsEy",
+        "offset": 112,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl16HostWaitNanosecsEy",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl5ResetEv",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl5ResetEv",
+        "offset": 164,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip16HostWaitNanosecsEy",
+        "offset": 76,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip16HostWaitNanosecsEy",
+        "offset": 116,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip16HostWaitNanosecsEy",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip5ResetEv",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip5ResetEv",
+        "offset": 164,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl16HostWaitNanosecsEy",
+        "offset": 76,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl16HostWaitNanosecsEy",
+        "offset": 116,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl16HostWaitNanosecsEy",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl5ResetEv",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl5ResetEv",
+        "offset": 164,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci27RciSemaphoreMtlReleaseToOgl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci27RciSemaphoreOglReleaseToMtl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci29RciSemaphoreMtlAcquireFromOgl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci29RciSemaphoreOglAcquireFromMtl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet6uapple14MainThreadCallEU13block_pointerFvvEb",
+        "offset": 84,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN9Condition4waitER14BaseScopedLockI5MutexEl",
+        "offset": 320,
+        "target": "_pthread_cond_timedwait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "__ZN9startrail3ios12ReachAbility12stopNotifierEv",
+        "offset": 52,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "__ZN9startrail3ios12ReachAbility13startNotifierEv",
+        "offset": 48,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "__ZN9startrail3ios12ReachAbility13startNotifierEv",
+        "offset": 84,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "__ZN9startrail3ios12ReachAbility23reachabilityWithAddressEPK8sockaddr",
+        "offset": 28,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "__ZN9startrail3ios12ReachAbility25currentReachabilityStatusEv",
+        "offset": 24,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "__ZN9startrail3ios7Handler12getStContentEv",
+        "offset": 84,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "__ZNKSt3__117__assoc_sub_state10wait_untilINS_6chrono12steady_clockENS2_8durationIxNS_5ratioILl1ELl1000000000EEEEEEENS_13future_statusERKNS2_10time_pointIT_T0_EE",
+        "offset": 148,
+        "target": "__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNKSt3__18functionIFvRKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEjiEEclES8_ji",
+        "offset": 1404,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "opaque_sdk_wait_retained"
+      },
+      {
+        "caller": "__ZNKSt3__18functionIFvRKNS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEjiEEclES8_ji",
+        "offset": 1704,
+        "target": "__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE",
+        "kind": "wait",
+        "disposition": "opaque_sdk_wait_retained"
+      },
+      {
+        "caller": "__ZNSt3__110__function6__funcIZN4xnet10ThreadPool18SubmitToAllThreadsENS_8functionIFvxEEEE3$_0NS_9allocatorIS7_EEFvvEEclEv",
+        "offset": 108,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__113__assoc_stateIN19_sgime_core_pinyin_17LMInferenceResultEE4moveEv",
+        "offset": 56,
+        "target": "__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__113__assoc_stateIN26sgime_kernelbase_namespace17ImeHttpResultInfoEE4moveEv",
+        "offset": 56,
+        "target": "__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "shared_http_future_retained_gated"
+      },
+      {
+        "caller": "__ZNSt3__113__assoc_stateINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEE4moveEv",
+        "offset": 56,
+        "target": "__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__119__async_assoc_stateINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12__async_funcIZN18IMECancellableTask3runIZN19_sgime_core_pinyin_17GeneResortManager11ModelResortERNSA_16CSogouCoreResultERKNS_13unordered_mapINS1_IDsNS2_IDsEENS4_IDsEEEENSA_14LMModelFeatureENS_4hashISH_EENS_8equal_toISH_EENS4_INS_4pairIKSH_SI_EEEEEEPPNSA_11t_candEntryEiRNSE_ISV_iNSJ_ISV_EENSL_ISV_EENS4_INSN_IKSV_iEEEEEERbE3$_0EENS8_6StatusEOT_iEUlvE_JEEEE16__on_zero_sharedEv",
+        "offset": 16,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__119__async_assoc_stateINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12__async_funcIZN18IMECancellableTask3runIZN19_sgime_core_pinyin_25GenerateCandManagerHandle17GenerateInferenceERN16inference_engine18GenerateCandResultERbE3$_0EENS8_6StatusEOT_iEUlvE_JEEEE16__on_zero_sharedEv",
+        "offset": 16,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "___23+[JPEngine startEngine]_block_invoke_3.128",
+        "offset": 180,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "___29-[SGPerfMonitor beginMonitor]_block_invoke",
+        "offset": 184,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "diagnostic_sdk_initialization_disabled"
+      },
+      {
+        "caller": "___47-[AFNetworkReachabilityManager startMonitoring]_block_invoke.22",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "___55-[BLYReachability _startMonitoringReachabilityWithURL:]_block_invoke",
+        "offset": 76,
+        "target": "_SCNetworkReachabilityCreateWithName",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "___55-[BLYReachability _startMonitoringReachabilityWithURL:]_block_invoke",
+        "offset": 120,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "___55-[BLYReachability _startMonitoringReachabilityWithURL:]_block_invoke",
+        "offset": 200,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "___55-[BLYReachability _startMonitoringReachabilityWithURL:]_block_invoke",
+        "offset": 228,
+        "target": "_SCNetworkReachabilitySetDispatchQueue",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "___59-[SGNotificationListenerManager skinRecommendNotification:]_block_invoke",
+        "offset": 68,
+        "target": "_objc_msgSend$dataWithContentsOfURL:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "___59-[SGNotificationListenerManager versionUpdateNotification:]_block_invoke",
+        "offset": 68,
+        "target": "_objc_msgSend$dataWithContentsOfURL:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "___60-[RDConfigStorage asyncLoadDiskWithGuid:env:completedBlock:]_block_invoke_2",
+        "offset": 264,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "___60-[RDConfigStorage asyncLoadDiskWithGuid:env:completedBlock:]_block_invoke_2",
+        "offset": 1456,
+        "target": "_dispatch_barrier_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "___80-[AFURLSessionManager uploadTaskWithStreamedRequest:progress:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___81-[AFURLSessionManager uploadTaskWithRequest:fromData:progress:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$uploadTaskWithRequest:fromData:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___81-[AFURLSessionManager uploadTaskWithRequest:fromFile:progress:completionHandler:]_block_invoke",
+        "offset": 44,
+        "target": "_objc_msgSend$uploadTaskWithRequest:fromFile:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___81-[AFURLSessionManager uploadTaskWithRequest:fromFile:progress:completionHandler:]_block_invoke",
+        "offset": 236,
+        "target": "_objc_msgSend$uploadTaskWithRequest:fromFile:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___86-[AFURLSessionManager downloadTaskWithRequest:progress:destination:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$downloadTaskWithRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___89-[AFURLSessionManager downloadTaskWithResumeData:progress:destination:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$downloadTaskWithResumeData:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___93-[AFURLSessionManager dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$dataTaskWithRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "____ZN12_GLOBAL__N_122SGShiplyDownloaderImpl12DownloadFileERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_S9_S9_NS1_10shared_ptrIN26sgime_kernelbase_namespace21IFileDownloadCallbackEEE_block_invoke.1044",
+        "offset": 148,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "____ZN12_GLOBAL__N_122SGShiplyDownloaderImpl12DownloadFileERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_S9_S9_NS1_10shared_ptrIN26sgime_kernelbase_namespace21IFileDownloadCallbackEEE_block_invoke_2",
+        "offset": 148,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "_openAccessibilityPane",
+        "offset": 220,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_openAccessibilityPane",
+        "offset": 296,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_url_session_manager_create_task_safely",
+        "offset": 80,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "private_transport_failfast"
+      }
+    ],
+    "settings": [
+      {
+        "caller": "+[AFNetworkReachabilityManager managerForAddress:]",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityCreateWithAddress",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[AFNetworkReachabilityManager managerForDomain:]",
+        "offset": 48,
+        "target": "_SCNetworkReachabilityCreateWithName",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "+[SGEngineLifecycle(Internal) currentKernelTrackingReporterCallback]",
+        "offset": 128,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "+[SGPreferenceDataManager downloadImageWithUrl:complete:]",
+        "offset": 292,
+        "target": "_objc_msgSend$sendAsynchronousRequest:queue:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "+[SGPreferenceDataManager getUserAvatarAddressWithUserName:MD5:]",
+        "offset": 336,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "+[SGPreferenceDataManager loadAggressiveImagesDataForKeyword:type:page:success:failure:]",
+        "offset": 672,
+        "target": "_objc_msgSend$sendAsynchronousRequest:queue:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "+[SGPreferenceDataManager sendPingbackOfSkinChangeWithNewSkinId:newSkinName:newSkinType:newSkinCreateTime:newAddedType:newSkinChannel:oldSkinId:]",
+        "offset": 596,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "+[SGPreferenceDataManager uploadFeedbackFileWithPath:complete:]",
+        "offset": 848,
+        "target": "_objc_msgSend$initWithRequest:delegate:startImmediately:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "+[SogouNetworking downloadDataWithURL:header:progress:completionHandler:]",
+        "offset": 564,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking downloadFileWithURL:targetPath:header:resumeData:progress:completionHandler:]",
+        "offset": 436,
+        "target": "_objc_msgSend$downloadTaskWithResumeData:progress:destination:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking downloadFileWithURL:targetPath:header:resumeData:progress:completionHandler:]",
+        "offset": 860,
+        "target": "_objc_msgSend$downloadTaskWithRequest:progress:destination:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendGetRequest:parameters:progress:header:completeDataHandler:]",
+        "offset": 576,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequest:parameters:header:bodyData:completeDataHandler:]",
+        "offset": 624,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequest:parameters:header:completeDataHandler:]",
+        "offset": 496,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequestByEW:header:postData:completionHandler:]",
+        "offset": 840,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequestBySync:parameters:header:completionHandler:]",
+        "offset": 560,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendPostRequestBySync:parameters:header:completionHandler:]",
+        "offset": 588,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendRequestWithoutGzipByEW:header:postData:completionHandler:]",
+        "offset": 864,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendUploadMutiPartRequest:parameters:boundary:header:fileName:fileData:progress:completionHandler:]",
+        "offset": 1572,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:progress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[SogouNetworking sendUploadMutiPartRequestByEW:domainUrl:parameters:header:boundary:fileName:fileData:completionHandler:]",
+        "offset": 1672,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:progress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "+[_AFURLSessionTaskSwizzling load]",
+        "offset": 104,
+        "target": "_objc_msgSend$dataTaskWithURL:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[AFHTTPBodyPart transitionToNextPhase]",
+        "offset": 292,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer HTTPRequestHeaders]",
+        "offset": 136,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer copyWithZone:]",
+        "offset": 140,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer encodeWithCoder:]",
+        "offset": 124,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer multipartFormRequestWithMethod:URLString:parameters:constructingBodyWithBlock:error:]",
+        "offset": 220,
+        "target": "_objc_msgSend$initWithURLRequest:stringEncoding:",
+        "kind": "transport",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPRequestSerializer valueForHTTPHeaderField:]",
+        "offset": 172,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_cache_metadata_or_state_lock_retained"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager DELETE:parameters:headers:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager GET:parameters:headers:progress:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager HEAD:parameters:headers:success:failure:]",
+        "offset": 148,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager PATCH:parameters:headers:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager POST:parameters:headers:constructingBodyWithBlock:progress:success:failure:]",
+        "offset": 900,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:progress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager POST:parameters:headers:progress:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager PUT:parameters:headers:success:failure:]",
+        "offset": 52,
+        "target": "_objc_msgSend$dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFHTTPSessionManager dataTaskWithHTTPMethod:URLString:parameters:headers:uploadProgress:downloadProgress:success:failure:]",
+        "offset": 912,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFNetworkReachabilityManager startMonitoring]",
+        "offset": 184,
+        "target": "_SCNetworkReachabilitySetCallback",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[AFNetworkReachabilityManager startMonitoring]",
+        "offset": 224,
+        "target": "_SCNetworkReachabilityScheduleWithRunLoop",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[AFNetworkReachabilityManager stopMonitoring]",
+        "offset": 68,
+        "target": "_SCNetworkReachabilityUnscheduleFromRunLoop",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "-[AFURLSessionManager dataTaskWithRequest:completionHandler:]",
+        "offset": 12,
+        "target": "_objc_msgSend$dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[AFURLSessionManager tasksForKeyPath:]",
+        "offset": 220,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "-[SGAccountWebWindowController loadURL:]",
+        "offset": 100,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGAccountWebWindowController userContentController:didReceiveScriptMessage:]",
+        "offset": 712,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGAccountWebWindowController webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:]",
+        "offset": 108,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGAuthentication authToken]",
+        "offset": 608,
+        "target": "_objc_msgSend$initWithRequest:delegate:startImmediately:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "-[SGBaseWebWindowController loadURL:]",
+        "offset": 104,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGBaseWebWindowController webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:]",
+        "offset": 108,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGFlashView setHtmlAddressWithSkinPath:htmlFileName:]",
+        "offset": 324,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGFlashView webView:decidePolicyForNavigationAction:decisionHandler:]",
+        "offset": 268,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGSyncAgent getTokenWithNameAndPass:Pass:error:]",
+        "offset": 716,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "-[SGSyncAgent getTokenWithRefreshToken:userID:error:]",
+        "offset": 424,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "-[SGSyncAgent getUserNicknameWithPassportID:]",
+        "offset": 208,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "-[SGUserLoginWindowController backHomePageAction]",
+        "offset": 280,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGUserLoginWindowController showThirdLoginViewWithType:]",
+        "offset": 648,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGUserLoginWindowController userContentController:didReceiveScriptMessage:]",
+        "offset": 2332,
+        "target": "_objc_msgSend$loadRequest:",
+        "kind": "transport",
+        "disposition": "remote_web_entry_disabled"
+      },
+      {
+        "caller": "-[SGUserViewController setHeaderViewShow:]",
+        "offset": 120,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge closeAndDiscard]",
+        "offset": 112,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "inactive_remote_service_cleanup_retained"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge connectWithURL:headers:extraData:]",
+        "offset": 480,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge connectWithURL:headers:extraData:]",
+        "offset": 936,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "-[SGWebSocketProviderBridge sendData:isBinary:]",
+        "offset": 140,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "inactive_remote_service_cleanup_retained"
+      },
+      {
+        "caller": "-[SogouFileConvetor sendConvertDictPingbackSuccessCount:failedCount:]",
+        "offset": 288,
+        "target": "_objc_msgSend$sendSynchronousRequest:returningResponse:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "_CallSkinShopApp",
+        "offset": 624,
+        "target": "_objc_msgSend$openURL:options:configuration:error:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "_CallSystemScreenRecordAuth",
+        "offset": 92,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_CallSystemScreenRecordAuth",
+        "offset": 168,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_OpenUrlWithUrlString",
+        "offset": 208,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "system_remote_url_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_115SendSyncRequestEP12NSURLSessionP19NSMutableURLRequest",
+        "offset": 264,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_115SendSyncRequestEP12NSURLSessionP19NSMutableURLRequest",
+        "offset": 312,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_116SendAsyncRequestEP12NSURLSessionP19NSMutableURLRequestNSt3__110shared_ptrIN26sgime_kernelbase_namespace13IHttpCallbackEEE",
+        "offset": 132,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_125s_genModelProcessCallbackENSt3__18functionIFbvEEE",
+        "offset": 256,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_126SendSyncEncryptWallRequestEP12NSURLSessionP19NSMutableURLRequest19PINGBACK_AES_KEY_IV",
+        "offset": 300,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_126SendSyncEncryptWallRequestEP12NSURLSessionP19NSMutableURLRequest19PINGBACK_AES_KEY_IV",
+        "offset": 348,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_127SendAsyncEncryptWallRequestEP12NSURLSessionP19NSMutableURLRequest19PINGBACK_AES_KEY_IVNSt3__110shared_ptrIN26sgime_kernelbase_namespace13IHttpCallbackEEE",
+        "offset": 172,
+        "target": "_objc_msgSend$dataTaskWithRequest:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_129s_sendSyncHttpRequestCallbackEbbiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiPKcRiRb",
+        "offset": 624,
+        "target": "_objc_msgSend$dataTaskWithURL:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN12_GLOBAL__N_129s_sendSyncHttpRequestCallbackEbbiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiPKcRiRb",
+        "offset": 692,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN16MmapMemoryWorker15ClearMmapMemoryEP13AsyncTaskInfo",
+        "offset": 104,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN16PersistentThread20WorkerThreadFunctionEv",
+        "offset": 156,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN16SGHttpClientImpl12DownloadFileERKN26sgime_kernelbase_namespace11ImeHttpInfoEbbRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEESC_NS4_10shared_ptrINS0_21IFileDownloadCallbackEEE",
+        "offset": 636,
+        "target": "_objc_msgSend$downloadTaskWithURL:completionHandler:",
+        "kind": "transport",
+        "disposition": "native_transport_failfast"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_15WriteTraceQueue6PopMemEv",
+        "offset": 76,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_17GeneResortManager11ModelResortERNS_16CSogouCoreResultERKNSt3__113unordered_mapINS3_12basic_stringIDsNS3_11char_traitsIDsEENS3_9allocatorIDsEEEENS_14LMModelFeatureENS3_4hashISA_EENS3_8equal_toISA_EENS8_INS3_4pairIKSA_SB_EEEEEEPPNS_11t_candEntryEiRNS4_ISO_iNSC_ISO_EENSE_ISO_EENS8_INSG_IKSO_iEEEEEERb",
+        "offset": 1532,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_17GeneResortManager11ModelResortERNS_16CSogouCoreResultERKNSt3__113unordered_mapINS3_12basic_stringIDsNS3_11char_traitsIDsEENS3_9allocatorIDsEEEENS_14LMModelFeatureENS3_4hashISA_EENS3_8equal_toISA_EENS8_INS3_4pairIKSA_SB_EEEEEEPPNS_11t_candEntryEiRNS4_ISO_iNSC_ISO_EENSE_ISO_EENS8_INSG_IKSO_iEEEEEERb",
+        "offset": 1604,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_21AsyncInferenceManager16WaitGetQueueTaskERNS_13InferenceTaskE",
+        "offset": 88,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_25GenerateCandManagerHandle17GenerateInferenceERN16inference_engine18GenerateCandResultERb",
+        "offset": 704,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_25GenerateCandManagerHandle17GenerateInferenceERN16inference_engine18GenerateCandResultERb",
+        "offset": 780,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN19_sgime_core_pinyin_25GenerateCandManagerHandle26AsyncInferenceGenerateCandEv",
+        "offset": 144,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN26sgime_kernelbase_namespace14DelayScheduler3runEv",
+        "offset": 284,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN26sgime_kernelbase_namespace14DelayScheduler3runEv",
+        "offset": 704,
+        "target": "__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet10ThreadPool15RunOnEachThreadENSt3__18functionIFvxEEE",
+        "offset": 372,
+        "target": "_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet14ThreadPoolImpl10ThreadMainEv",
+        "offset": 252,
+        "target": "_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet15BinarySemaphore6SignalEv",
+        "offset": 64,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet15BinarySemaphore6SignalEv",
+        "offset": 188,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl16HostWaitNanosecsEy",
+        "offset": 72,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl16HostWaitNanosecsEy",
+        "offset": 112,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl16HostWaitNanosecsEy",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl5ResetEv",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci11RciFenceMtl5ResetEv",
+        "offset": 164,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip16HostWaitNanosecsEy",
+        "offset": 76,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip16HostWaitNanosecsEy",
+        "offset": 116,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip16HostWaitNanosecsEy",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip5ResetEv",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceHip5ResetEv",
+        "offset": 164,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl16HostWaitNanosecsEy",
+        "offset": 76,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl16HostWaitNanosecsEy",
+        "offset": 116,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl16HostWaitNanosecsEy",
+        "offset": 228,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl5ResetEv",
+        "offset": 124,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci20RciSemaphoreFenceOcl5ResetEv",
+        "offset": 164,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci27RciSemaphoreMtlReleaseToOgl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci27RciSemaphoreOglReleaseToMtl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci29RciSemaphoreMtlAcquireFromOgl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet3rci29RciSemaphoreOglAcquireFromMtl19WaitBeforeExecutingERNS0_16RciCommandBufferEy",
+        "offset": 56,
+        "target": "_dispatch_semaphore_wait",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZN4xnet6uapple14MainThreadCallEU13block_pointerFvvEb",
+        "offset": 84,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNKSt3__117__assoc_sub_state10wait_untilINS_6chrono12steady_clockENS2_8durationIxNS_5ratioILl1ELl1000000000EEEEEEENS_13future_statusERKNS2_10time_pointIT_T0_EE",
+        "offset": 148,
+        "target": "__ZNSt3__118condition_variable15__do_timed_waitERNS_11unique_lockINS_5mutexEEENS_6chrono10time_pointINS5_12system_clockENS5_8durationIxNS_5ratioILl1ELl1000000000EEEEEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__110__function6__funcIZN4xnet10ThreadPool18SubmitToAllThreadsENS_8functionIFvxEEEE3$_0NS_9allocatorIS7_EEFvvEEclEv",
+        "offset": 108,
+        "target": "__ZNSt3__118condition_variable4waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__113__assoc_stateIN19_sgime_core_pinyin_17LMInferenceResultEE4moveEv",
+        "offset": 56,
+        "target": "__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__113__assoc_stateIN26sgime_kernelbase_namespace17ImeHttpResultInfoEE4moveEv",
+        "offset": 56,
+        "target": "__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "shared_http_future_retained_gated"
+      },
+      {
+        "caller": "__ZNSt3__113__assoc_stateINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEEE4moveEv",
+        "offset": 56,
+        "target": "__ZNSt3__117__assoc_sub_state10__sub_waitERNS_11unique_lockINS_5mutexEEE",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__119__async_assoc_stateINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12__async_funcIZN18IMECancellableTask3runIZN19_sgime_core_pinyin_17GeneResortManager11ModelResortERNSA_16CSogouCoreResultERKNS_13unordered_mapINS1_IDsNS2_IDsEENS4_IDsEEEENSA_14LMModelFeatureENS_4hashISH_EENS_8equal_toISH_EENS4_INS_4pairIKSH_SI_EEEEEEPPNSA_11t_candEntryEiRNSE_ISV_iNSJ_ISV_EENSL_ISV_EENS4_INSN_IKSV_iEEEEEERbE3$_0EENS8_6StatusEOT_iEUlvE_JEEEE16__on_zero_sharedEv",
+        "offset": 16,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "__ZNSt3__119__async_assoc_stateINS_12basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12__async_funcIZN18IMECancellableTask3runIZN19_sgime_core_pinyin_25GenerateCandManagerHandle17GenerateInferenceERN16inference_engine18GenerateCandResultERbE3$_0EENS8_6StatusEOT_iEUlvE_JEEEE16__on_zero_sharedEv",
+        "offset": 16,
+        "target": "__ZNSt3__117__assoc_sub_state4waitEv",
+        "kind": "wait",
+        "disposition": "local_engine_worker_or_inference_lock_retained"
+      },
+      {
+        "caller": "___26-[SGFacadeSet reloadSkin:]_block_invoke",
+        "offset": 96,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___35-[SGUserViewController setUIState:]_block_invoke",
+        "offset": 96,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___39-[SGLogoutWindowController setUIState:]_block_invoke",
+        "offset": 96,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___41-[SGUserViewController loadUserHeadImage]_block_invoke",
+        "offset": 748,
+        "target": "_objc_msgSend$dataTaskWithURL:completionHandler:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "___47-[AFNetworkReachabilityManager startMonitoring]_block_invoke.22",
+        "offset": 32,
+        "target": "_SCNetworkReachabilityGetFlags",
+        "kind": "transport",
+        "disposition": "reachability_lifecycle_retained_gated"
+      },
+      {
+        "caller": "___58-[SGSkinBackgroundView loadSkinBackgroundWithID:skinPath:]_block_invoke",
+        "offset": 360,
+        "target": "_objc_msgSend$dataWithContentsOfURL:",
+        "kind": "transport",
+        "disposition": "remote_feature_disabled"
+      },
+      {
+        "caller": "___58-[SGSkinBackgroundView loadSkinBackgroundWithID:skinPath:]_block_invoke",
+        "offset": 528,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___59-[SGSyncRuleWindowController updateInputUIState:resultStr:]_block_invoke",
+        "offset": 108,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___60-[SGSyncRuleWindowController updateConfigUIState:resultStr:]_block_invoke",
+        "offset": 108,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___66-[SGSyncRuleWindowController updateUserDictUIWithState:resultStr:]_block_invoke",
+        "offset": 108,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "unused_account_skin_ui_retained"
+      },
+      {
+        "caller": "___80-[AFURLSessionManager uploadTaskWithStreamedRequest:progress:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$uploadTaskWithStreamedRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___81-[AFURLSessionManager uploadTaskWithRequest:fromData:progress:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$uploadTaskWithRequest:fromData:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___81-[AFURLSessionManager uploadTaskWithRequest:fromFile:progress:completionHandler:]_block_invoke",
+        "offset": 44,
+        "target": "_objc_msgSend$uploadTaskWithRequest:fromFile:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___81-[AFURLSessionManager uploadTaskWithRequest:fromFile:progress:completionHandler:]_block_invoke",
+        "offset": 236,
+        "target": "_objc_msgSend$uploadTaskWithRequest:fromFile:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___86-[AFURLSessionManager downloadTaskWithRequest:progress:destination:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$downloadTaskWithRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___89-[AFURLSessionManager downloadTaskWithResumeData:progress:destination:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$downloadTaskWithResumeData:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "___93-[AFURLSessionManager dataTaskWithRequest:uploadProgress:downloadProgress:completionHandler:]_block_invoke",
+        "offset": 40,
+        "target": "_objc_msgSend$dataTaskWithRequest:",
+        "kind": "transport",
+        "disposition": "private_transport_failfast"
+      },
+      {
+        "caller": "____ZN12_GLOBAL__N_122SGShiplyDownloaderImpl12DownloadFileERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_S9_S9_NS1_10shared_ptrIN26sgime_kernelbase_namespace21IFileDownloadCallbackEEE_block_invoke.1044",
+        "offset": 148,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "____ZN12_GLOBAL__N_122SGShiplyDownloaderImpl12DownloadFileERKNSt3__112basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEES9_S9_S9_NS1_10shared_ptrIN26sgime_kernelbase_namespace21IFileDownloadCallbackEEE_block_invoke_2",
+        "offset": 148,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "remote_service_entry_disabled"
+      },
+      {
+        "caller": "_openAccessibilityPane",
+        "offset": 220,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_openAccessibilityPane",
+        "offset": 296,
+        "target": "_objc_msgSend$openURL:",
+        "kind": "transport",
+        "disposition": "local_system_preferences_navigation_retained"
+      },
+      {
+        "caller": "_url_session_manager_create_task_safely",
+        "offset": 80,
+        "target": "_dispatch_sync",
+        "kind": "wait",
+        "disposition": "private_transport_failfast"
+      }
+    ]
+  }
+}

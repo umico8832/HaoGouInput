@@ -1,0 +1,257 @@
+{
+  "base_version": "6.25.1.11973",
+  "hosts": {
+    "main": [
+      {
+        "key": "async_get",
+        "symbol": "__ZN16SGHttpClientImpl8AsyncGetERKN26sgime_kernelbase_namespace11ImeHttpInfoEbNSt3__110shared_ptrINS0_13IHttpCallbackEEE",
+        "size": 804,
+        "sha256": "acfff206b061e4d3fa14b35eb87f554af264109272ebfe8dc154b551c189ad1e",
+        "site": 44,
+        "kind": "branch",
+        "before": "c00300b4",
+        "after": "1e000014",
+        "failure_target": 164,
+        "failure_prefix": "b30240f9330800b4e1eb00b021402591"
+      },
+      {
+        "key": "async_post",
+        "symbol": "__ZN16SGHttpClientImpl9AsyncPostERKN26sgime_kernelbase_namespace11ImeHttpInfoEbNSt3__110shared_ptrINS0_13IHttpCallbackEEE",
+        "size": 648,
+        "sha256": "ff83d15d1dcb9b2d45d7f0f3fc6f3f537f2f4ddf8fdcf17ef6a8ac4a9f5950f8",
+        "site": 44,
+        "kind": "branch",
+        "before": "c00300b4",
+        "after": "1e000014",
+        "failure_target": 164,
+        "failure_prefix": "b30240f9330800b4e1eb009021402591"
+      },
+      {
+        "key": "sync_get",
+        "symbol": "__ZN16SGHttpClientImpl7SyncGetERKN26sgime_kernelbase_namespace11ImeHttpInfoEb",
+        "size": 532,
+        "sha256": "78809ed3bed21fb7d4c4b762036f4c80f785478f95c216900d217539b6510330",
+        "site": 48,
+        "kind": "branch",
+        "before": "000300b4",
+        "after": "18000014",
+        "failure_target": 144,
+        "failure_prefix": "00e4006ff30314aa608e803ce80314aa"
+      },
+      {
+        "key": "sync_post",
+        "symbol": "__ZN16SGHttpClientImpl8SyncPostERKN26sgime_kernelbase_namespace11ImeHttpInfoEb",
+        "size": 532,
+        "sha256": "119a563bea3e909cf2424e92f0a57e5deee5beab3f15410f4b85f65b7d001d15",
+        "site": 48,
+        "kind": "branch",
+        "before": "000300b4",
+        "after": "18000014",
+        "failure_target": 144,
+        "failure_prefix": "00e4006ff30314aa608e803ce80314aa"
+      },
+      {
+        "key": "http_download",
+        "symbol": "__ZN16SGHttpClientImpl12DownloadFileERKN26sgime_kernelbase_namespace11ImeHttpInfoEbbRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEESC_NS4_10shared_ptrINS0_21IFileDownloadCallbackEEE",
+        "size": 1204,
+        "sha256": "ab8240a7e8def141acac829f487766431a3aefcd6e83d7602e1c83afc79c38ee",
+        "site": 32,
+        "kind": "branch",
+        "before": "680200b4",
+        "after": "13000014",
+        "failure_target": 108,
+        "failure_prefix": "d30240f9f30100b4c1eb00f021402591"
+      },
+      {
+        "key": "future_http",
+        "symbol": "__ZN19_sgime_core_pinyin_14SyncHttpHelper8SyncPostENSt3__110shared_ptrIN26sgime_kernelbase_namespace11IHttpClientEEERKNS3_11ImeHttpInfoEiRNS1_12basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEERNS0_10FailReasonEPi",
+        "size": 1152,
+        "sha256": "b4625fa4a02e8a7bc84536c715ad77131c0eb5126815a51dc0b2daf87ee70c6b",
+        "site": 44,
+        "kind": "branch",
+        "before": "e80e00b4",
+        "after": "77000014",
+        "failure_target": 520,
+        "failure_prefix": "1400805228008052a80200b95b000014"
+      },
+      {
+        "key": "legacy_sync_callback",
+        "symbol": "__ZN12_GLOBAL__N_129s_sendSyncHttpRequestCallbackEbbiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiPKcRiRb",
+        "size": 1208,
+        "sha256": "2ca2f8c5ba7fbf3be93fabf4a363fc435e4d91418b8858d49370717728fbd6ec",
+        "site": 60,
+        "kind": "branch",
+        "before": "685cc039",
+        "after": "48000014",
+        "failure_target": 348,
+        "failure_prefix": "1b0080d2ff0200b9df0200397b000014"
+      },
+      {
+        "key": "websocket_connect",
+        "symbol": "__ZN21SGWebSocketClientImpl7ConnectERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKNS0_3mapIS6_S6_NS0_4lessIS6_EENS4_INS0_4pairIS7_S6_EEEEEEPKNS0_6vectorIhNS4_IhEEEE",
+        "size": 256,
+        "sha256": "d5fadb17ce28eb5aa141415b1c44ac7c0010b9a3059c782fc400cd342cb9f9e3",
+        "site": 20,
+        "kind": "branch",
+        "before": "a00300b4",
+        "after": "1d000014",
+        "failure_target": 136,
+        "failure_prefix": "fd7b42a9f44f41a9f657c3a8c0035fd6"
+      },
+      {
+        "key": "model_update",
+        "symbol": "__ZN19_sgime_core_pinyin_13n_deviceModel20device_model_manager14CheckUpdateForERNS1_14ModelStateInfoE",
+        "size": 680,
+        "sha256": "5502299de8049d9d5ebdd9c37b135962ee5972d0b001ba59d0da82849c36fc5c",
+        "site": 0,
+        "before": "ffc302d1f85f07a9",
+        "after": "000080d2c0035fd6",
+        "kind": "false"
+      },
+      {
+        "key": "model_downloader",
+        "symbol": "__ZN19_sgime_core_pinyin_13n_deviceModel20device_model_manager29TriggerPlatformShiplyDownloadERNS1_14ModelStateInfoERKNS_13ModelResourceE",
+        "size": 748,
+        "sha256": "1bd26af8a9ec77e1d59f6d08dcb14fa9b3bbc445c5c5286e91cbf9fdc6a5e858",
+        "site": 36,
+        "kind": "branch",
+        "before": "c00900b4",
+        "after": "4e000014",
+        "failure_target": 348,
+        "failure_prefix": "1300805227000014880240f9080940f9"
+      },
+      {
+        "key": "experiment_transport",
+        "symbol": "-[TabNetRequestBase requestWithHttpMethod:completionBlock:]",
+        "size": 984,
+        "sha256": "2987e07aa079c2f254693583a8d4a6805bd03dcf7c2427ce57b8c3a5b21ff3d0",
+        "site": 116,
+        "kind": "branch",
+        "before": "171600b4",
+        "after": "b0000014",
+        "failure_target": 820,
+        "failure_prefix": "e84501b000ed40f9ff3700f9444001b0"
+      }
+    ],
+    "settings": [
+      {
+        "key": "async_get",
+        "symbol": "__ZN16SGHttpClientImpl8AsyncGetERKN26sgime_kernelbase_namespace11ImeHttpInfoEbNSt3__110shared_ptrINS0_13IHttpCallbackEEE",
+        "size": 804,
+        "sha256": "c507cee6c4ff461a3cf27db217dac6acd278e29421d422cf5039f893a7de1752",
+        "site": 44,
+        "kind": "branch",
+        "before": "c00300b4",
+        "after": "1e000014",
+        "failure_target": 164,
+        "failure_prefix": "b30240f9330800b4210801b0212c3291"
+      },
+      {
+        "key": "async_post",
+        "symbol": "__ZN16SGHttpClientImpl9AsyncPostERKN26sgime_kernelbase_namespace11ImeHttpInfoEbNSt3__110shared_ptrINS0_13IHttpCallbackEEE",
+        "size": 648,
+        "sha256": "06f3599383f02bebc0ab016dbdb002650f10146ca607ea3acdf3f9b9b5e028ba",
+        "site": 44,
+        "kind": "branch",
+        "before": "c00300b4",
+        "after": "1e000014",
+        "failure_target": 164,
+        "failure_prefix": "b30240f9330800b421080190212c3291"
+      },
+      {
+        "key": "sync_get",
+        "symbol": "__ZN16SGHttpClientImpl7SyncGetERKN26sgime_kernelbase_namespace11ImeHttpInfoEb",
+        "size": 532,
+        "sha256": "d140c0d9f50653ab8e8f130d7e3371e3ff4116d99d2268e236bb6d2b05990db0",
+        "site": 48,
+        "kind": "branch",
+        "before": "000300b4",
+        "after": "18000014",
+        "failure_target": 144,
+        "failure_prefix": "00e4006ff30314aa608e803ce80314aa"
+      },
+      {
+        "key": "sync_post",
+        "symbol": "__ZN16SGHttpClientImpl8SyncPostERKN26sgime_kernelbase_namespace11ImeHttpInfoEb",
+        "size": 532,
+        "sha256": "56a0d833545d74908d92d57768545dd968f4dbc1eb2748a818e6bbb271d4ab98",
+        "site": 48,
+        "kind": "branch",
+        "before": "000300b4",
+        "after": "18000014",
+        "failure_target": 144,
+        "failure_prefix": "00e4006ff30314aa608e803ce80314aa"
+      },
+      {
+        "key": "http_download",
+        "symbol": "__ZN16SGHttpClientImpl12DownloadFileERKN26sgime_kernelbase_namespace11ImeHttpInfoEbbRKNSt3__112basic_stringIcNS4_11char_traitsIcEENS4_9allocatorIcEEEESC_NS4_10shared_ptrINS0_21IFileDownloadCallbackEEE",
+        "size": 1204,
+        "sha256": "7b917da7b96f29697bd9582fce72007b285e48135b86d9e91756214da19c1799",
+        "site": 32,
+        "kind": "branch",
+        "before": "680200b4",
+        "after": "13000014",
+        "failure_target": 108,
+        "failure_prefix": "d30240f9f30100b4010801f0212c3291"
+      },
+      {
+        "key": "future_http",
+        "symbol": "__ZN19_sgime_core_pinyin_14SyncHttpHelper8SyncPostENSt3__110shared_ptrIN26sgime_kernelbase_namespace11IHttpClientEEERKNS3_11ImeHttpInfoEiRNS1_12basic_stringIcNS1_11char_traitsIcEENS1_9allocatorIcEEEERNS0_10FailReasonEPi",
+        "size": 1152,
+        "sha256": "5712ef38d9233e3a6497bd3a6b0795b690f173518f05d43dfad1804e24c46565",
+        "site": 44,
+        "kind": "branch",
+        "before": "e80e00b4",
+        "after": "77000014",
+        "failure_target": 520,
+        "failure_prefix": "1400805228008052a80200b95b000014"
+      },
+      {
+        "key": "legacy_sync_callback",
+        "symbol": "__ZN12_GLOBAL__N_129s_sendSyncHttpRequestCallbackEbbiRKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiPKcRiRb",
+        "size": 1208,
+        "sha256": "f7068c6e737a0feed8842054a36b93363bfec5f2db68312796aee37ac10e25d2",
+        "site": 60,
+        "kind": "branch",
+        "before": "685cc039",
+        "after": "48000014",
+        "failure_target": 348,
+        "failure_prefix": "1b0080d2ff0200b9df0200397b000014"
+      },
+      {
+        "key": "websocket_connect",
+        "symbol": "__ZN21SGWebSocketClientImpl7ConnectERKNSt3__112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEERKNS0_3mapIS6_S6_NS0_4lessIS6_EENS4_INS0_4pairIS7_S6_EEEEEEPKNS0_6vectorIhNS4_IhEEEE",
+        "size": 256,
+        "sha256": "2ce946c6125a90264ebf69719141204db768589f99e8f21abacdea5212367981",
+        "site": 20,
+        "kind": "branch",
+        "before": "a00300b4",
+        "after": "1d000014",
+        "failure_target": 136,
+        "failure_prefix": "fd7b42a9f44f41a9f657c3a8c0035fd6"
+      },
+      {
+        "key": "model_update",
+        "symbol": "__ZN19_sgime_core_pinyin_13n_deviceModel20device_model_manager14CheckUpdateForERNS1_14ModelStateInfoE",
+        "size": 680,
+        "sha256": "9fa481c5b43670697a92bc2c96ea6d132f29518b1978f5650db9a42941eb6314",
+        "site": 0,
+        "before": "ffc302d1f85f07a9",
+        "after": "000080d2c0035fd6",
+        "kind": "false"
+      },
+      {
+        "key": "model_downloader",
+        "symbol": "__ZN19_sgime_core_pinyin_13n_deviceModel20device_model_manager29TriggerPlatformShiplyDownloadERNS1_14ModelStateInfoERKNS_13ModelResourceE",
+        "size": 748,
+        "sha256": "e9df4c5e01fd4a05e1cba170a69fb893397ed7bca42129f402b435296fdcf482",
+        "site": 36,
+        "kind": "branch",
+        "before": "c00900b4",
+        "after": "4e000014",
+        "failure_target": 348,
+        "failure_prefix": "1300805227000014880240f9080940f9"
+      }
+    ]
+  }
+}

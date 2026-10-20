@@ -1,4 +1,25 @@
 ENTRY_GUARDS = {
+    "-[SGCrossDeviceDebugWindowController clipboardSwitchTapped:]": "disable debug clipboard server request",
+    "-[SGCrossDeviceDebugWindowController logoutTestTapped]": "disable debug account server request",
+    "-[SGCrossDeviceDebugWindowController setDeviceClipboardSwitch:forDeviceId:sgid:]": "disable debug device clipboard server request",
+    "-[SGCrossDeviceDebugWindowController setMasterClipboardSwitch:sgid:]": "disable debug clipboard server request",
+    "-[BLYReachability _startMonitoringReachabilityWithURL:]": "disable diagnostic reachability worker initialization",
+    "-[SGStatusBarNormalSkinView showHtmlViewWithSkinPath:statusBarData:]": "disable unused HTML skin loading and delegated web resources",
+    "-[SGFlashView setHtmlAddressWithSkinPath:htmlFileName:]": "disable unused animated HTML skins",
+    "-[RAFTMeasureReporter reqPost:]": "disable direct remote measurement upload",
+    "-[SGCrashReporter sendCrashReportZipPath:filePath:]": "disable direct synchronous crash upload",
+    "-[SGCrashCheck checkCrashReportFromEx:uploadFile:]": "disable separate crash upload transport",
+    "-[SGRepairBackup repairBackup]": "disable remote repair and backup checks",
+    "-[SGNotificationListenerManager skinRecommendNotification:]": "disable notification-triggered remote image loading",
+    "-[SGNotificationListenerManager versionUpdateNotification:]": "disable notification-triggered update image loading",
+    "-[SGWebSocketManager connectToURL:headers:]": "disable alternate websocket setup",
+    "-[SGWebSocketManager setupNetworkClientForSession:]": "disable native networkbase client creation",
+    "-[SGWebSocketManager reconnect]": "disable alternate websocket reconnect",
+    "-[SGURLSessionNetworkAdapter isNetworkAvailable]": "report offline to the native provider",
+    "-[RDReachability startNotifier]": "disable remote configuration reachability monitoring",
+    "-[TabMetricsNetworkInfo startNotifier]": "disable experiment reachability monitoring",
+    "-[TDIAReachability startNotifier]": "disable diagnostic reachability monitoring",
+    "-[MarsReachability MarsstartNotifier]": "disable diagnostic reachability monitoring",
     "-[SGInputManager needRequestCloudCandidate]": "disable cloud request decisions",
     "-[SGInputManager needShowCloudWaiting]": "disable cloud waiting state",
     "-[SGInputManager shouldFetchCloudCandidates:]": "disable cloud request scheduling",
@@ -29,6 +50,10 @@ ENTRY_GUARDS = {
     "-[TabExpInfoLoader reportExpExpose:]": "disable experiment exposure reporting",
     "-[TabBeaconReportMediator startBeaconReport:]": "disable experiment telemetry initialization",
     "+[TabBugly startMonitorCrash]": "disable experiment crash reporting",
+}
+
+NIL_ENTRY_GUARDS = {
+    "-[TDLogStateReportManager sendStartUploadStateAndGetCosSecretInfoSync:]": "disable synchronous diagnostic upload authorization",
 }
 
 REMOVED_RESOURCES = {

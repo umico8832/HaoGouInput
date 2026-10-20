@@ -13,6 +13,7 @@ import project
 import core_integrity
 import device_grade_policy
 import network_policy
+import native_network_policy
 import component_policy
 
 ROOT = pathlib.Path(__file__).resolve().parent
@@ -143,6 +144,7 @@ DISABLE = {
 }
 DISABLE.update({name: "disable contacts access, authorization and contact candidates" for name in CONTACT_METHODS})
 DISABLE.update(network_policy.ENTRY_GUARDS)
+DISABLE.update(network_policy.NIL_ENTRY_GUARDS)
 
 DEFAULTS = [
     "-[SGRDeliveryManager stringForKey:defaultValue:]",
@@ -214,7 +216,7 @@ def main():
         typ = types.get(symbols[name],{}).get("type","")
         if typ.startswith("v"): payload = RET
         elif typ.startswith("B") or typ.startswith("c"): payload = FALSE
-        elif typ.startswith("@") and name in CONTACT_NIL_METHODS: payload = FALSE
+        elif typ.startswith("@") and name in CONTACT_NIL_METHODS | network_policy.NIL_ENTRY_GUARDS.keys(): payload = FALSE
         elif typ.startswith("q") and name == "-[SGContactManager visibleRow:]": payload = FALSE
         else: raise SystemExit("Unverified disabled-method return type: "+name+" "+typ)
         patch(name,payload,reason)
@@ -223,6 +225,7 @@ def main():
     for name in ["-[SGRDeliveryManager isInitialized]","+[SGBeaconReportTool shouldReportWithSampleRate:]","-[SGWebSocketClient isConnected]","-[SGSwitchConfig canStartFileUploadTimer]","-[SGSwitchConfig canBeginPerfMonitor]"]:
         patch(name,FALSE,"feature disabled")
     changes.extend(device_grade_policy.patches(binary,native,symbols))
+    changes.extend(native_network_policy.patches(binary,native,symbols,"main"))
 
     string_changes = []
     section = binary.get_section("__cstring")

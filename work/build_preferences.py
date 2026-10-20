@@ -17,6 +17,7 @@ import project
 import core_integrity
 import component_policy
 import device_grade_policy
+import native_network_policy
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SOURCE = ROOT / "private/backup-6.25.1.11973/SogouInput.app/Contents/SogouPreference.app"
@@ -24,6 +25,12 @@ RET = bytes.fromhex("c0035fd6")
 FALSE = bytes.fromhex("000080d2c0035fd6")
 
 EXTRA_DISABLE = {
+    "-[SGAuthentication authToken]",
+    "-[SGBaseWebWindowController loadURL:]",
+    "-[SGAccountWebWindowController loadURL:]",
+    "-[SGUserLoginWindowController backHomePageAction]",
+    "-[SGUserLoginWindowController showThirdLoginViewWithType:]",
+    "-[SGUserViewController loadUserHeadImage]",
     "+[SGPreferenceDataManager downloadSkinFileWithWithUrl:progress:complete:]",
     "+[SGPreferenceDataManager sendPingbackOfSkinChangeWithNewSkinId:newSkinName:newSkinType:newSkinCreateTime:newAddedType:newSkinChannel:oldSkinId:]",
     "+[SGPreferenceDataManager sendPingbackOfDownloadSkinId:skinName:createTime:status:]",
@@ -99,13 +106,16 @@ def build(destination, namespace):
         typ = types.get(address, {}).get("type", "")
         if typ.startswith("v"): payload = RET
         elif typ.startswith(("B", "c")): payload = FALSE
-        elif typ.startswith("@") and name == "-[SGUserViewController synchronizeUserName]": payload = FALSE
+        elif typ.startswith("@") and (name == "-[SGUserViewController synchronizeUserName]" or name in build_offline.network_policy.NIL_ENTRY_GUARDS): payload = FALSE
         else: raise RuntimeError("Unverified method return type: " + name + " " + typ)
         offset = binary.virtual_address_to_offset(address)
         before = bytes(native[offset:offset+len(payload)])
         native[offset:offset+len(payload)] = payload
         patches.append({"method": name, "type": typ, "offset": offset, "before": before.hex(), "after": payload.hex(), "purpose": purpose})
     for patch in device_grade_policy.patches(binary,native,symbols):
+        patch["method"] = patch.pop("symbol")
+        patches.append(patch)
+    for patch in native_network_policy.patches(binary,native,symbols,"settings"):
         patch["method"] = patch.pop("symbol")
         patches.append(patch)
     section = binary.get_section("__cstring")

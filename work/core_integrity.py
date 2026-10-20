@@ -7,6 +7,7 @@ import project
 import network_policy
 import component_policy
 import device_grade_policy
+import native_network_policy
 
 SOURCE = project.ROOT / "private/backup-6.25.1.11973/SogouInput.app"
 
@@ -57,7 +58,7 @@ def verify_product(app=project.APP):
     changed = {patch["symbol"] for patch in main["method_patches"]}
     if changed & network_policy.PROTECTED_METHODS:
         raise RuntimeError("A protected input or state-cleanup method was patched")
-    if not set(network_policy.ENTRY_GUARDS) <= changed:
+    if not set(network_policy.ENTRY_GUARDS) | set(network_policy.NIL_ENTRY_GUARDS) <= changed:
         raise RuntimeError("An offline network entry guard is missing")
     result = {
         "baseline": baseline,
@@ -66,6 +67,8 @@ def verify_product(app=project.APP):
     }
     result["device_grade"] = {"main": device_grade_policy.verify(main["method_patches"]),
                               "settings": device_grade_policy.verify(settings["patches"])}
+    result["native_network"] = {"main": native_network_policy.verify(main["method_patches"], "main"),
+                                "settings": native_network_policy.verify(settings["patches"], "settings")}
     resource = Path("Contents/Resources/SogouImeKernelResources.bundle")
     expected = {str(p.relative_to(SOURCE / resource)): digest(p) for p in (SOURCE / resource).rglob("*") if p.is_file()}
     actual = {str(p.relative_to(app / resource)): digest(p) for p in (app / resource).rglob("*") if p.is_file()}

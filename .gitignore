@@ -23,6 +23,8 @@
 !/work/preferences-symbols.txt
 !/work/project.json
 !/work/base_program.json
+!/work/native_network_guards.json
+!/work/network_review.json
 !/work/assets/
 /work/assets/*
 !/work/assets/*.svg

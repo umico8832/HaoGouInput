@@ -38,6 +38,8 @@ def verify():
     import run_custom_phrases_tests
     import run_statistics_tests
     import run_device_grade_tests
+    import run_native_network_tests
+    import network_audit
     sources=project.source_hashes()
     manifest=json.loads((ROOT/"build/patch-manifest.json").read_text())
     if manifest.get("build_sources")!=sources:
@@ -59,6 +61,8 @@ def verify():
         "settings": run_contacts_tests.phase("settings", settings=True),
         "layout": run_layout_tests.run(test, run_contacts_tests.PROFILE),
         "network": run_network_tests.run(run_contacts_tests.SESSION),
+        "network_audit": network_audit.verify(),
+        "native_network": run_native_network_tests.run(),
         "core_adapter": run_core_adapter_tests.run(),
         "local_settings": run_settings_tests.run(),
         "test_process_lifecycle":test_process_lifecycle.run(),

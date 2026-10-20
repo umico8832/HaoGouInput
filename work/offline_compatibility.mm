@@ -448,9 +448,11 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
 
 @interface SRWebSocket : NSObject
 @property(weak) id delegate;
+@property BOOL offlineFailureSent;
 @property(readonly) NSInteger readyState;
 - (instancetype)initWithURLRequest:(NSURLRequest *)request;
 - (instancetype)initWithURLRequest:(NSURLRequest *)request protocols:(NSArray *)protocols;
+- (instancetype)initWithURL:(NSURL *)url;
 - (void)open;
 - (void)close;
 - (void)closeWithCode:(NSInteger)code reason:(NSString *)reason;
@@ -461,8 +463,20 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
 @implementation SRWebSocket
 - (instancetype)initWithURLRequest:(NSURLRequest *)request { return [super init]; }
 - (instancetype)initWithURLRequest:(NSURLRequest *)request protocols:(NSArray *)protocols { return [super init]; }
+- (instancetype)initWithURL:(NSURL *)url { return [super init]; }
 - (NSInteger)readyState { return 3; }
-- (void)open {}
+- (void)open {
+    @synchronized(self) {
+        if (self.offlineFailureSent) return;
+        self.offlineFailureSent=YES;
+    }
+    id delegate=self.delegate;
+    SEL failure=sel_registerName("webSocket:didFailWithError:");
+    if ([delegate respondsToSelector:failure]) {
+        NSError *error=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNotConnectedToInternet userInfo:nil];
+        ((void(*)(id,SEL,id,id))objc_msgSend)(delegate,failure,self,error);
+    }
+}
 - (void)close {}
 - (void)closeWithCode:(NSInteger)code reason:(NSString *)reason {}
 - (void)send:(id)value {}
