@@ -6,6 +6,7 @@ import lief
 import project
 import network_policy
 import component_policy
+import device_grade_policy
 
 SOURCE = project.ROOT / "private/backup-6.25.1.11973/SogouInput.app"
 
@@ -63,6 +64,8 @@ def verify_product(app=project.APP):
         "main": verify_text(SOURCE / "Contents/MacOS/SogouInput", app / "Contents/MacOS/HaoGouInput", main["method_patches"]),
         "settings": verify_text(SOURCE / "Contents/SogouPreference.app/Contents/MacOS/SogouPreference", app / "Contents/HaoGouSettings.app/Contents/MacOS/HaoGouSettings", settings["patches"]),
     }
+    result["device_grade"] = {"main": device_grade_policy.verify(main["method_patches"]),
+                              "settings": device_grade_policy.verify(settings["patches"])}
     resource = Path("Contents/Resources/SogouImeKernelResources.bundle")
     expected = {str(p.relative_to(SOURCE / resource)): digest(p) for p in (SOURCE / resource).rglob("*") if p.is_file()}
     actual = {str(p.relative_to(app / resource)): digest(p) for p in (app / resource).rglob("*") if p.is_file()}

@@ -11,6 +11,7 @@ import subprocess
 import lief
 import project
 import core_integrity
+import device_grade_policy
 import network_policy
 import component_policy
 
@@ -221,6 +222,7 @@ def main():
         patch(name,DEFAULT,"retain caller-specified offline configuration default")
     for name in ["-[SGRDeliveryManager isInitialized]","+[SGBeaconReportTool shouldReportWithSampleRate:]","-[SGWebSocketClient isConnected]","-[SGSwitchConfig canStartFileUploadTimer]","-[SGSwitchConfig canBeginPerfMonitor]"]:
         patch(name,FALSE,"feature disabled")
+    changes.extend(device_grade_policy.patches(binary,native,symbols))
 
     string_changes = []
     section = binary.get_section("__cstring")

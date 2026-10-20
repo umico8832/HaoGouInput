@@ -41,6 +41,8 @@ python3 work/core_capsule.py check-core --capsule work/private/core-capsules/<�
 
 ## 接口 v1
 
+0.5.12 按本次故障修复授权，在设备评分维护流程新增两处离线保护，主程序与设置程序各改 12 字节。修改必须进入补丁清单并通过 `core_integrity.py` 校验；输入算法的受保护方法与内置词库资源继续保留。旧核心归档保持原样，不能宣称新构建与旧归档的原生字节完全一致，也不能用旧数据覆盖新增的个人学习与统计。
+
 接口头文件为 `work/input_core_adapter.h`，实现为 `work/input_core_adapter.mm`。归档中的 `bridge/HaoGouCoreBridge.dylib` 提供 `HaoGouInputCore` 类。
 
 | 接口 | 行为 |

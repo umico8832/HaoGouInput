@@ -16,6 +16,7 @@ import build_offline
 import project
 import core_integrity
 import component_policy
+import device_grade_policy
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SOURCE = ROOT / "private/backup-6.25.1.11973/SogouInput.app/Contents/SogouPreference.app"
@@ -104,6 +105,9 @@ def build(destination, namespace):
         before = bytes(native[offset:offset+len(payload)])
         native[offset:offset+len(payload)] = payload
         patches.append({"method": name, "type": typ, "offset": offset, "before": before.hex(), "after": payload.hex(), "purpose": purpose})
+    for patch in device_grade_policy.patches(binary,native,symbols):
+        patch["method"] = patch.pop("symbol")
+        patches.append(patch)
     section = binary.get_section("__cstring")
     cursor = 0
     namespace_patches = 0
