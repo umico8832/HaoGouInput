@@ -37,7 +37,8 @@ class TestSession:
         self.root = project.ROOT / "private" / self.namespace
         self.prefix = "dev." + self.namespace.lower() + "t"
         self.legacy_prefix = "dev." + self.namespace.lower()
-        self.bundle_id = self.prefix + ".inputmethod"
+        # 冻结对接库仍使用旧测试标识；只有系统前台登记需要新的完整输入法标识。
+        self.bundle_id = self.prefix + (".inputmethod.test" if foreground else ".inputmethod")
         self.source_id = self.bundle_id + ".pinyin"
         self.settings_id = self.prefix + ".preferences"
         self.connection = self.namespace + "_IME_Connection"
@@ -61,7 +62,8 @@ class TestSession:
         session = object.__new__(cls)
         session.root, session.namespace = root, namespace
         session.prefix, session.legacy_prefix = "dev." + namespace.lower() + "t", "dev." + namespace.lower()
-        session.bundle_id, session.settings_id = session.prefix + ".inputmethod", session.prefix + ".preferences"
+        suffix = ".inputmethod.test" if descriptor.get("identity_schema") == 2 else ".inputmethod"
+        session.bundle_id, session.settings_id = session.prefix + suffix, session.prefix + ".preferences"
         session.source_id, session.connection = session.bundle_id + ".pinyin", namespace + "_IME_Connection"
         session.profile = Path.home() / "Library/Application Support" / namespace / "InputMethod" / (namespace + "PY")
         session.app, session.settings = root / "HaoGouInput.app", root / "HaoGouInput.app/Contents/HaoGouSettings.app"
@@ -79,6 +81,16 @@ class TestSession:
         modes=info.get("ComponentInputModeDict",{}).get("tsInputModeListKey",{})
         if info.get("CFBundleIdentifier")!=self.bundle_id or settings.get("CFBundleIdentifier")!=self.settings_id or info.get("InputMethodConnectionName")!=self.connection or set(modes)!={self.source_id}:
             raise ValueError("Test bundle contains a non-isolated registration identity")
+        helper=self.app/"Contents/Helpers/HaoGouInputGuard.app/Contents/Info.plist"
+        if helper.is_file():
+            metadata=plistlib.loads(helper.read_bytes())
+            if metadata.get("CFBundleIdentifier")!=self.prefix+".inputguard" or metadata.get("HaoGouGuardTargetSource")!=self.source_id:
+                raise ValueError("Test helper contains a non-isolated identity")
+        backup=self.app/"Contents/Helpers/HaoGouBackup.app/Contents/Info.plist"
+        if backup.is_file():
+            metadata=plistlib.loads(backup.read_bytes())
+            if metadata.get("CFBundleIdentifier")!=self.prefix+".backup" or metadata.get("HaoGouBackupSource")!=self.source_id:
+                raise ValueError("Test backup helper contains a non-isolated identity")
         if self.profile.resolve()!=self.profile or self.app.resolve()!=self.app:
             raise ValueError("Test bundle or profile redirects outside its declared paths")
 
@@ -86,6 +98,8 @@ class TestSession:
         path=self.root/"session.json"
         if path.is_symlink():raise ValueError("Test descriptor must not redirect through a link")
         data=json.loads(path.read_text())
+        if data.get("isolation_schema",0)<2 or data.get("native_temp_home")!=str(self.root/"native-home"):
+            raise ValueError("Prepare a new test session with native temporary storage isolation before launching")
         data["owner_pid"]=os.getpid()
         path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
 
@@ -102,15 +116,18 @@ class TestSession:
             new = new.replace(b"gSGOffNotify", b"g" + self.namespace.encode() + b"Notify").replace(b"kSGOffNotify", b"k" + self.namespace.encode() + b"Notify")
             if value == b"SGOff": new = self.namespace.encode()
             if value == b"SGOffPY": new = self.namespace.encode() + b"PY"
+            if value == project.CONFIG["connection_name"].encode(): new = self.connection.encode()
+            if value == b"dev.sgoff.inputmethod.sogou": new = self.bundle_id.encode()
+            if value == b"dev.sgoff.inputmethod.sogou.pinyin": new = self.source_id.encode()
             if new != value:
                 project.rewrite_short_cstring(native, binary, section.offset + cursor, value, new)
             cursor += len(value) + 1
         path.write_bytes(native)
 
     def compile_shim(self, destination, preferences=False):
-        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "local_settings.mm", "test_isolation.mm"]
-        if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm"]
-        command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-DHAOGOU_TEST_SANDBOX=1", "-include", str(self.root / "runtime.h")]
+        sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "dictionary_save_guard.mm", "local_settings.mm", "input_source_guard_client.mm", "test_isolation.mm"]
+        if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm", "statistics_heatmap.mm"]
+        command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-DHAOGOU_TEST_SANDBOX=1", "-DHAOGOU_SAVE_GUARD_TEST=1", "-include", str(self.root / "runtime.h")]
         if preferences: command.append("-DSG_OFF_PREFERENCES=1")
         if not preferences:
             command += ["-Wl,-needed_library," + str(self.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"), "-Wl,-rpath,@loader_path"]
@@ -126,20 +143,34 @@ class TestSession:
     def prepare(self, source=None, bridge=None):
         source = Path(source) if source is not None else project.APP
         if source != project.APP:
-            if source.name != "HaoGouInput.app" or (project.ROOT / "private").resolve() not in source.resolve().parents:
+            if source.name not in {project.APP.name, "HaoGouInput.app"} or (project.ROOT / "private").resolve() not in source.resolve().parents:
                 raise ValueError("Comparison source must be a private HaoGou program snapshot")
             info = plistlib.loads((source / "Contents/Info.plist").read_bytes())
-            if info.get("CFBundleIdentifier") != project.CONFIG["bundle_identifier"]:
+            if info.get("CFBundleIdentifier") not in {project.CONFIG["bundle_identifier"], "dev.haogou.inputmethod"}:
                 raise ValueError("Comparison source has an unexpected application identity")
         if self.root.exists() or self.profile.parent.parent.exists():
             raise RuntimeError("Test session target already exists")
         self.root.mkdir(parents=True, mode=0o700)
+        native_temp_home = self.root / "native-home"
+        native_temp_home.mkdir(mode=0o700)
         self.profile.parent.parent.mkdir(mode=0o700)
         self.profile.mkdir(parents=True)
         if self.profile.resolve() != self.profile:
             raise RuntimeError("Test profile must not use a compatibility symlink")
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(source)], check=True)
         subprocess.run(["ditto", str(source), str(self.app)], check=True)
+        source_settings = project.settings_bundle(self.app)
+        if source_settings != self.settings:
+            source_settings.rename(self.settings)
+        for bundle, name in [(self.app, "HaoGouInput"), (self.settings, "HaoGouSettings")]:
+            current_executable = project.executable(bundle)
+            expected_executable = bundle / "Contents/MacOS" / name
+            if current_executable != expected_executable:
+                current_executable.rename(expected_executable)
+            metadata_path = bundle / "Contents/Info.plist"
+            metadata = plistlib.loads(metadata_path.read_bytes())
+            metadata["CFBundleExecutable"] = name
+            metadata_path.write_bytes(plistlib.dumps(metadata, sort_keys=False))
         fixture = self.root / "protected-fixture"
         fixture.mkdir()
         canary = fixture / "permission-canary"
@@ -151,10 +182,13 @@ class TestSession:
         production_preferences = home / "Library/Application Support/HaoGouInput/InputMethod/HaoGouPY/UserPreferences.plist"
         if production_preferences.is_file(): probes.append(production_preferences)
         descriptor = {
+            "identity_schema": 2 if self.foreground else 1,
             "namespace": self.namespace, "bundle_identifiers": [self.bundle_id, self.settings_id],
             "source_id": self.source_id, "connection": self.connection, "profile": str(self.profile),
             "app": str(self.app), "foreground": self.foreground,"ready":False,
             "owner_pid":os.getpid(),
+            "native_temp_home":str(native_temp_home),
+            "isolation_schema":2,
             "protected_paths": list(map(str, production_apps + production_data + [fixture])),
             "production_apps": list(map(str, production_apps)), "probe_paths": list(map(str, probes)),
         }
@@ -173,7 +207,9 @@ class TestSession:
             data["CFBundleDisplayName"] = "好狗开发测试 " + self.namespace
             data["CFBundleName"] = "好狗开发测试 " + self.namespace
             if bundle == self.app:
-                mode = data["ComponentInputModeDict"]["tsInputModeListKey"].pop(project.CONFIG["mode_identifier"])
+                modes = data["ComponentInputModeDict"]["tsInputModeListKey"]
+                if len(modes) != 1: raise ValueError("Expected one source mode before test isolation")
+                mode = next(iter(modes.values()))
                 mode["TISInputSourceID"] = self.source_id
                 data["ComponentInputModeDict"]["tsInputModeListKey"] = {self.source_id: mode}
                 data["ComponentInputModeDict"]["tsVisibleInputModeOrderedArrayKey"] = [self.source_id]
@@ -185,6 +221,17 @@ class TestSession:
                 strings.write_bytes(plistlib.dumps(localized))
         self.patch(self.app / "Contents/MacOS/HaoGouInput")
         self.patch(self.settings / "Contents/MacOS/HaoGouSettings")
+        helper=self.app/"Contents/Helpers/HaoGouInputGuard.app"
+        if helper.is_dir():
+            info=helper/"Contents/Info.plist"
+            data=plistlib.loads(info.read_bytes())
+            data.update(CFBundleIdentifier=self.prefix+".inputguard",HaoGouDevelopmentWorkDirectory=str(project.ROOT),HaoGouGuardTargetSource=self.source_id,HaoGouGuardValidated=False)
+            info.write_bytes(plistlib.dumps(data))
+            sign(helper)
+        backup=self.app/"Contents/Helpers/HaoGouBackup.app"
+        if backup.is_dir():
+            import build_backup
+            build_backup.compile_app(backup,self.source_id,session=self)
         from run_core_adapter_tests import build_bridge
         target_bridge=self.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"
         if bridge is None:
@@ -212,13 +259,13 @@ class TestSession:
         sign(output)
         return output
 
-    def launch(self, reports, probe=None, preferences=False, environment=None, ready=None):
+    def launch(self, reports, probe=None, preferences=False, environment=None, ready=None, arguments=None):
         self.lease()
         executable = (self.settings if preferences else self.app) / "Contents/MacOS" / ("HaoGouSettings" if preferences else "HaoGouInput")
         env = os.environ.copy()
         if probe: env["DYLD_INSERT_LIBRARIES"] = str(probe)
         env.update(environment or {})
-        args = [str(executable)] + (["-SGPreferences", "-1"] if preferences else [])
+        args = [str(executable)] + (arguments if arguments is not None else (["-SGPreferences", "-1"] if preferences else []))
         with (self.root / ("runtime-" + str(time.time_ns()) + ".log")).open("wb") as log:
             process = subprocess.Popen(args, env=env, cwd=executable.parent, stdout=log, stderr=log, start_new_session=True)
             try:

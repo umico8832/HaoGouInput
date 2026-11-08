@@ -20,12 +20,14 @@ def main():
     snapshot=session.profile/"LocalInputStatistics.plist"
     before=plistlib.loads(snapshot.read_bytes()) if snapshot.exists() else {"total":0,"today":0}
     registration = test_input_source.register(session)
-    if not registration["available"]:
-        result = {"status": "pending_system_registration", "passed": None, "isolation": isolation,
+    enablement = test_input_source.enable(session) if registration["available"] else {"ready": False}
+    if not enablement["ready"]:
+        result = {"status": "pending_system_enablement" if registration["available"] else "pending_system_registration", "passed": None, "isolation": isolation,
                   "registration": registration, "formal_profile_used": False, "test_source": session.source_id,
-                  "window_opened": False, "key_events_posted": False}
+                  "enablement": enablement, "window_opened": False, "key_events_posted": False}
         (session.root / "keyboard.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-        test_input_source.stop(session)
+        result["registration_cleanup"] = test_input_source.stop(session)
+        (session.root / "keyboard.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
         print(json.dumps({"status": result["status"], "keyboard_passed": None, "formal_profile_used": False,
                           "window_opened": False, "key_events_posted": False, "session": str(session.root)}, ensure_ascii=False))
         return
@@ -36,6 +38,7 @@ def main():
     try:
         subprocess.run([str(executable), str(session.app), str(report), session.bundle_id, session.source_id], check=True, timeout=30)
         result = json.loads(report.read_text())
+        if result.get("passed") is not None: result["passed"] = bool(result["passed"])
         if result.get("passed"):
             time.sleep(2)
             path = session.profile / "LocalInputStatistics.plist"

@@ -35,7 +35,7 @@ static NSString *SourceID(TISInputSourceRef source) {
     self.report[@"original_source_restored"]=@([SourceID(current) isEqualToString:SourceID(OriginalSource)]);
     if (current) CFRelease(current);
     self.report[@"text_matches_expected"]=@([self.text.string isEqualToString:@"中国"]);
-    self.report[@"passed"]=@([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:@"中国"]);
+    self.report[@"passed"]=([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:@"中国"])?@YES:@NO;
     NSData *data=[NSJSONSerialization dataWithJSONObject:self.report options:NSJSONWritingPrettyPrinted error:nil];
     [data writeToFile:ReportPath atomically:YES];
     HaoGouRestoreDeveloperFocus(OriginalApplication,OriginalWindow,[NSSet setWithObject:@(getpid())]);
@@ -76,7 +76,12 @@ static NSString *SourceID(TISInputSourceRef source) {
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     self.report=[NSMutableDictionary dictionary];
     self.report[@"original_source"]=SourceID(OriginalSource);
-    OSStatus registration=TISRegisterInputSource((__bridge CFURLRef)[NSURL fileURLWithPath:AppPath]);
+    NSString *namespace=[AppPath stringByDeletingLastPathComponent].lastPathComponent;
+    NSString *registered=[NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Library/Input Methods/HaoGouTest%@.app",namespace]];
+    if (![[NSBundle bundleWithPath:registered].bundleIdentifier isEqual:TargetBundleID]) {
+        self.report[@"status"]=@"isolated registration copy unavailable";[self finish];return;
+    }
+    OSStatus registration=TISRegisterInputSource((__bridge CFURLRef)[NSURL fileURLWithPath:registered]);
     self.report[@"registration_status"]=@(registration);
     NSDictionary *bundleFilter=@{(__bridge NSString *)kTISPropertyBundleID:TargetBundleID};
     CFArrayRef bundleSources=TISCreateInputSourceList((__bridge CFDictionaryRef)bundleFilter,true);
@@ -87,6 +92,9 @@ static NSString *SourceID(TISInputSourceRef source) {
         }
         CFRelease(bundleSources);
     }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self beginKeyboardTest];});
+}
+- (void)beginKeyboardTest {
     NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:TargetSourceID};
     CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,true);
     if (!sources || CFArrayGetCount(sources)==0) {
@@ -95,8 +103,7 @@ static NSString *SourceID(TISInputSourceRef source) {
         [self finish];
         return;
     }
-    TISInputSourceRef target=(TISInputSourceRef)CFArrayGetValueAtIndex(sources,0);
-    self.report[@"enable_status"]=@(TISEnableInputSource(target));
+    self.report[@"enable_status"]=@(TISEnableInputSource((TISInputSourceRef)CFArrayGetValueAtIndex(sources,0)));
     self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(80,80,580,250) styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
     self.window.releasedWhenClosed=NO;
     self.window.title=@"好狗输入法验收";
@@ -109,6 +116,21 @@ static NSString *SourceID(TISInputSourceRef source) {
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
     [self.window makeFirstResponder:self.text];
+    self.report[@"window_opened"]=@YES;
+    CFRelease(sources);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self selectForKeyboardTest];});
+}
+- (void)selectForKeyboardTest {
+    if ([NSWorkspace sharedWorkspace].frontmostApplication.processIdentifier!=getpid() || !self.window.isKeyWindow) {
+        self.report[@"status"]=@"test window lost focus before selection";[self finish];return;
+    }
+    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:TargetSourceID};
+    CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,false);
+    if (!sources || !CFArrayGetCount(sources)) {
+        if (sources) CFRelease(sources);
+        self.report[@"status"]=@"isolated input source not enabled";[self finish];return;
+    }
+    TISInputSourceRef target=(TISInputSourceRef)CFArrayGetValueAtIndex(sources,0);
     OSStatus selection=TISSelectInputSource(target);
     self.report[@"selection_status"]=@(selection);
     CFRelease(sources);

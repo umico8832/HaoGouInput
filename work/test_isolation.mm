@@ -5,11 +5,33 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <dlfcn.h>
+#include <atomic>
+#include <cstring>
 
 static NSDictionary *Session;
 static BOOL SandboxReady;
 static IMP OriginalShowWindow;
 static dispatch_source_t OwnerWatcher;
+static char NativeTempHome[4096];
+static void *NativeHomeCaller;
+static std::atomic<unsigned> NativeTempRedirects{0};
+
+// Redirect only the pinned engine temporary-path resolver; the process's HOME
+// and all unrelated environment queries keep their original values.
+__attribute__((noinline)) static char *IsolatedNativeGetenv(const char *name) {
+    if (NativeHomeCaller && __builtin_return_address(0)==NativeHomeCaller && name && strcmp(name,"HOME")==0) {
+        NativeTempRedirects++;
+        return NativeTempHome;
+    }
+    return getenv(name);
+}
+__attribute__((used)) static struct {const void *replacement; const void *original;} NativeHomeInterpose
+__attribute__((section("__DATA,__interpose")))={(const void *)IsolatedNativeGetenv,(const void *)getenv};
+static void IsolationFailure(const char *stage) {
+    dprintf(STDERR_FILENO,"HaoGou test isolation rejected stage: %s\n",stage);
+    _exit(79);
+}
 static void RestoreTestInputSource(void) {
     if (![Session[@"foreground"] boolValue]) return;
     TISInputSourceRef active=TISCopyCurrentKeyboardInputSource();
@@ -46,11 +68,28 @@ NSString *HaoGouTestSandboxProfile(NSString *base) {
     NSString *identifier=NSBundle.mainBundle.bundleIdentifier;
     NSString *mainIdentifier=[HAOGOU_INPUT_SOURCE substringToIndex:[HAOGOU_INPUT_SOURCE length]-[@".pinyin" length]];
     NSString *bundle=NSBundle.mainBundle.bundlePath.stringByResolvingSymlinksInPath;
+    NSString *registered=[NSHomeDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"Library/Input Methods/HaoGouTest%s.app",HAOGOU_TEST_NAMESPACE]];
+    BOOL registeredTest=[Session[@"foreground"] boolValue] &&
+        ([bundle isEqual:registered] || [bundle isEqual:[registered stringByAppendingPathComponent:@"Contents/HaoGouSettings.app"]]);
     NSArray *protectedPaths=Session[@"protected_paths"],*probes=Session[@"probe_paths"];
+    if (![Session[@"source_id"] isEqual:HAOGOU_INPUT_SOURCE]) IsolationFailure("source_identity");
+    NSString *tempHome=[@HAOGOU_TEST_ROOT stringByAppendingPathComponent:@"native-home"];
+    BOOL tempDirectory=NO;
+    if (![Session[@"native_temp_home"] isEqual:tempHome] ||
+        ![tempHome.stringByResolvingSymlinksInPath isEqual:tempHome] ||
+        ![NSFileManager.defaultManager fileExistsAtPath:tempHome isDirectory:&tempDirectory] || !tempDirectory ||
+        strlcpy(NativeTempHome,tempHome.fileSystemRepresentation,sizeof(NativeTempHome))>=sizeof(NativeTempHome))
+        IsolationFailure("native_temp_home");
+    void *resolver=dlsym(RTLD_MAIN_ONLY,"_ZN10t_fileUtil18GetCurrentUserPathEPc");
+    uint32_t instruction=0;
+    if (resolver) memcpy(&instruction,(char *)resolver+0x3c,sizeof(instruction));
+    if (!resolver || (instruction&0xfc000000)!=0x94000000) IsolationFailure("native_temp_resolver");
+    NativeHomeCaller=(char *)resolver+0x40;
+    if (![Session[@"connection"] isEqual:[@HAOGOU_TEST_NAMESPACE stringByAppendingString:@"_IME_Connection"]]) IsolationFailure("connection_identity");
     if (![Session[@"namespace"] isEqual:@HAOGOU_TEST_NAMESPACE] ||
         (![identifier isEqual:mainIdentifier] && ![identifier isEqual:HAOGOU_SETTINGS_IDENTIFIER]) ||
         ![Session[@"bundle_identifiers"] containsObject:identifier] ||
-        ![bundle hasPrefix:[@HAOGOU_TEST_ROOT stringByAppendingString:@"/"]] ||
+        (![bundle hasPrefix:[@HAOGOU_TEST_ROOT stringByAppendingString:@"/"]] && !registeredTest) ||
         ![Session[@"ready"] boolValue] ||
         ![protectedPaths isKindOfClass:NSArray.class] || protectedPaths.count<8 ||
         ![probes isKindOfClass:NSArray.class] || probes.count==0 ||
@@ -62,11 +101,13 @@ NSString *HaoGouTestSandboxProfile(NSString *base) {
     [profile appendString:@")(deny process-exec"];
     for (NSString *root in Session[@"production_apps"]) [profile appendFormat:@" (subpath %@)",Literal(root)];
     [profile appendString:@")"];
+    [profile appendFormat:@"(deny file-read* file-write* (subpath %@))",Literal([NSHomeDirectory() stringByAppendingPathComponent:@".sogouinput"])];
     if ([Session[@"foreground"] boolValue] && [identifier hasSuffix:@".preferences"]) {
         Method method=class_getInstanceMethod(NSWindow.class,@selector(makeKeyAndOrderFront:));
         OriginalShowWindow=method_setImplementation(method,(IMP)ShowDeveloperWindow);
     }
-    if (![Session[@"foreground"] boolValue]) {
+    BOOL quiet=getenv("HAOGOU_TEST_QUIET_STARTUP") && strcmp(getenv("HAOGOU_TEST_QUIET_STARTUP"),"1")==0;
+    if (![Session[@"foreground"] boolValue] || quiet) {
         Method activate=class_getInstanceMethod(NSApplication.class,@selector(activateIgnoringOtherApps:));
         method_setImplementation(activate,(IMP)NoApplicationActivation);
         for (NSString *name in @[@"makeKeyAndOrderFront:",@"orderFront:",@"orderFrontRegardless"]) {
@@ -99,6 +140,11 @@ void HaoGouTestSandboxReady(void) {
         if (descriptor>=0) {close(descriptor);writes=NO;}
         else writes&=(errno==EACCES || errno==EPERM);
     }
-    return @{@"sandbox_ready":@(SandboxReady),@"production_reads_denied":@(reads),@"production_writes_denied":@(writes),@"probe_paths_checked":@([Session[@"probe_paths"] count])};
+    NSString *sharedTemp=[NSHomeDirectory() stringByAppendingPathComponent:@".sogouinput"];
+    int temporary=open(sharedTemp.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW);
+    BOOL sharedDenied=temporary<0 && (errno==EACCES || errno==EPERM);
+    if (temporary>=0) close(temporary);
+    return @{@"sandbox_ready":@(SandboxReady),@"production_reads_denied":@(reads),@"production_writes_denied":@(writes),@"probe_paths_checked":@([Session[@"probe_paths"] count]),
+        @"native_temp_redirect_ready":@(NativeHomeCaller!=nullptr),@"native_temp_redirects":@(NativeTempRedirects.load()),@"shared_native_temp_read_denied":@(sharedDenied)};
 }
 @end

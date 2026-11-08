@@ -28,7 +28,8 @@ __attribute__((constructor)) static void ProbeIsolation(void) {
         BOOL agentsDenied=descriptor<0 && (errno==EPERM || errno==EACCES);
         if (descriptor>=0) { close(descriptor); unlink(agent.fileSystemRepresentation); }
         report[@"launch_agents_write_denied"]=@(agentsDenied);
-        report[@"passed"]=@([report[@"sandbox_ready"] boolValue] && [report[@"production_reads_denied"] boolValue] && [report[@"production_writes_denied"] boolValue] && tcpDenied && udpDenied && agentsDenied);
+        report[@"passed"]=@([report[@"sandbox_ready"] boolValue] && [report[@"production_reads_denied"] boolValue] && [report[@"production_writes_denied"] boolValue] &&
+            [report[@"native_temp_redirect_ready"] boolValue] && [report[@"shared_native_temp_read_denied"] boolValue] && tcpDenied && udpDenied && agentsDenied);
         NSData *data=[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:nil];
         [data writeToFile:[NSString stringWithUTF8String:getenv("HAOGOU_GUARD_REPORT")] atomically:YES];
     });

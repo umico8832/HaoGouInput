@@ -14,7 +14,7 @@ let all=TISCreateInputSourceList(nil,true)?.takeRetainedValue() as? [TISInputSou
 var rows=[[String:Any]]()
 for source in all {
     let id=property(source,kTISPropertyInputSourceID)
-    guard id.range(of:"^dev\\.ht[0-9]{3}t\\.inputmethod\\.pinyin$",options:.regularExpression) != nil else {continue}
+    guard id.range(of:"^dev\\.ht[0-9]{3}t\\.inputmethod(\\.test)?\\.pinyin$",options:.regularExpression) != nil else {continue}
     if !requested.isEmpty && !requested.contains(id) {continue}
     var row:[String:Any]=["source_id":id,"selected":id == active]
     if disable && requested.contains(id) {

@@ -23,8 +23,9 @@ static inline BOOL HaoGouPlaceDeveloperWindow(NSWindow *window) {
 }
 
 static inline AXUIElementRef HaoGouFocusedWindow(NSRunningApplication *application) {
-    if (!application) return NULL;
+    if (!application || application.terminated || application.processIdentifier==getpid()) return NULL;
     AXUIElementRef root=AXUIElementCreateApplication(application.processIdentifier);
+    AXUIElementSetMessagingTimeout(root,0.15);
     CFTypeRef result=NULL;
     AXUIElementCopyAttributeValue(root,kAXFocusedWindowAttribute,&result);
     CFRelease(root);

@@ -19,8 +19,10 @@ def main():
     if not session.foreground: raise SystemExit("Foreground menu acceptance requires a foreground test session")
     session.check_isolation()
     availability=test_input_source.register(session)
-    if not availability["available"]:
-        report={"status":"pending_system_registration","passed":None,"formal_profile_used":False,"session":str(session.root)}
+    enablement=test_input_source.enable(session) if availability["available"] else {"ready":False}
+    if not enablement["ready"]:
+        report={"status":"pending_system_enablement" if availability["available"] else "pending_system_registration","passed":None,"formal_profile_used":False,"session":str(session.root),"enablement":enablement}
+        report["registration_cleanup"]=test_input_source.stop(session)
         (session.root/"menu.json").write_text(json.dumps(report,indent=2)+"\n")
         print(json.dumps(report));return
     executable = project.ROOT / "build/menu-launch-smoke"
