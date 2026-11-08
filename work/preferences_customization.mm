@@ -311,6 +311,8 @@ static void PruneView(NSView *view) {
 }
 static void PruneWindows(void) {
     for (NSWindow *window in NSApp.windows) {
+        // 新设置界面自管标题和内容，不参与旧界面的改名与裁剪。
+        if ([window.identifier isEqual:@"HaoGouSettingsUI"]) continue;
         if (window.toolbar) {
             window.title=[HAOGOU_DISPLAY_NAME stringByAppendingString:@"设置"];
             window.toolbar.allowsUserCustomization=NO;

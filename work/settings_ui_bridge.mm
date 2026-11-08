@@ -284,7 +284,8 @@ NSControl *ControlWithAction(NSView *root,SEL action) {
     NSString *build=info[@"HaoGouProjectBuild"];
     return build?[NSString stringWithFormat:@"%@（%@）",version,build]:version;
 }
-- (NSString *)engineVersion { return NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"—"; }
+// 设置程序自己的 CFBundleVersion 是 1，引擎版本取 CFBundleShortVersionString（与宿主一致的 6.25.1.x）。
+- (NSString *)engineVersion { return NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"] ?: @"—"; }
 - (NSString *)statusMessage { return self.message; }
 @end
 

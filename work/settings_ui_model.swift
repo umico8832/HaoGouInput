@@ -163,7 +163,7 @@ enum SettingsCatalog {
                     SettingRow("Tab 筛选模式", .toggle("smart.tabFilter")),
                 ]),
                 SettingSection("学习", footer: "学习数据只保存在本机，可在“备份与恢复”中导出。", [
-                    SettingRow("记录新词", .toggle("smart.newWord")),
+                    SettingRow("记录新词", .toggle("smart.newWord"), detail: "关闭“动态调频”后可单独设置"),
                 ]),
             ]
         case .punctuation:
