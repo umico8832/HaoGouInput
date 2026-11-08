@@ -117,10 +117,10 @@ HT288 先建立 440,140 字节的合成词典：
 
 ## 5. 复查入口
 
-- [初始化与宿主](../analysis/engine-0.5.17/REPORT.md)
-- [模型依赖](../analysis/engine-0.5.17/model-dependencies.md)
-- [输入接口](../analysis/engine-0.5.17/input-contract.md)
-- [学习与保存](../analysis/engine-0.5.17/learning-persistence.md)
+- [初始化与宿主](../../analysis/engine-0.5.17/REPORT.md)
+- [模型依赖](../../analysis/engine-0.5.17/model-dependencies.md)
+- [输入接口](../../analysis/engine-0.5.17/input-contract.md)
+- [学习与保存](../../analysis/engine-0.5.17/learning-persistence.md)
 
 最终运行证据位于 outputs/：
 
