@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+<style>
+  /* 模拟 macOS 窗口内部配色；外层页面沿用宿主主题 */
+  .win{--bg:#f6f6f8;--side:rgba(232,232,237,.92);--card:#fff;--sep:rgba(0,0,0,.08);--tx:#1d1d1f;--tx2:#6e6e73;--acc:#007aff;--sel:rgba(0,0,0,.07);--ctl:#fff;--ctlb:rgba(0,0,0,.14);--off:#e3e3e8;--hm0:#ebebef}
+  .win.dark{--bg:#1f1f21;--side:rgba(44,44,47,.94);--card:#2a2a2d;--sep:rgba(255,255,255,.08);--tx:#f2f2f4;--tx2:#9a9aa0;--acc:#0a84ff;--sel:rgba(255,255,255,.09);--ctl:#3a3a3d;--ctlb:rgba(255,255,255,.12);--off:#48484c;--hm0:#333336}
+  .win{font-family:-apple-system,"PingFang SC","SF Pro Text",sans-serif;color:var(--tx);background:var(--bg);resize:both;overflow:hidden;min-width:680px;min-height:460px;max-width:100%}
+  .side{background:var(--side);border-right:1px solid var(--sep)}
+  .nav{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;font-size:13px;cursor:default}
+  .nav.on{background:var(--acc);color:#fff}
+  .ico{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:600;flex:none}
+  .grp{background:var(--card);border-radius:10px;border:1px solid var(--sep);margin-bottom:18px}
+  .grp>.row+.row{border-top:1px solid var(--sep)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:9px 14px;min-height:40px;font-size:13px}
+  .row .d{font-size:12px;color:var(--tx2);margin-top:2px}
+  .gt{font-size:13px;font-weight:600;margin:0 4px 7px}
+  .gf{font-size:12px;color:var(--tx2);margin:-11px 6px 18px}
+  .sw{width:34px;height:20px;border-radius:10px;background:var(--off);position:relative;flex:none;transition:.15s;cursor:pointer}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:.15s}
+  .sw.on{background:var(--acc)} .sw.on::after{left:16px}
+  .sw.lock{opacity:.45;cursor:not-allowed}
+  .pop{background:var(--ctl);border:1px solid var(--ctlb);border-radius:6px;padding:2px 22px 2px 9px;font-size:13px;color:var(--tx);position:relative;white-space:nowrap}
+  .pop::after{content:"⌃⌄";position:absolute;right:6px;top:50%;transform:translateY(-50%);font-size:9px;line-height:7px;width:7px;word-break:break-all;color:var(--tx2)}
+  .seg{display:flex;background:var(--off);border-radius:7px;padding:2px}
+  .seg span{padding:2px 12px;border-radius:5px;font-size:12px;cursor:pointer}
+  .seg span.on{background:var(--ctl);box-shadow:0 1px 2px rgba(0,0,0,.15)}
+  .btn{background:var(--ctl);border:1px solid var(--ctlb);border-radius:6px;padding:2px 11px;font-size:13px;white-space:nowrap;cursor:pointer}
+  .btn.p{background:var(--acc);color:#fff;border-color:transparent}
+  .kbd{display:inline-flex;gap:3px;background:var(--ctl);border:1px solid var(--ctlb);border-radius:6px;padding:2px 9px;font-size:13px;min-width:96px;justify-content:center}
+  .chev{color:var(--tx2);font-size:13px;display:flex;gap:6px;align-items:center}
+  .tag{font-size:11px;padding:1px 6px;border-radius:4px;background:rgba(255,159,10,.18);color:#c77700}
+  .dark .tag{color:#ffb340}
+  .tbl{width:100%;font-size:13px;border-collapse:collapse}
+  .tbl th{font-weight:500;color:var(--tx2);font-size:12px;text-align:left;padding:6px 14px;border-bottom:1px solid var(--sep)}
+  .tbl td{padding:7px 14px;border-bottom:1px solid var(--sep)}
+  .tbl tr.s td{background:var(--acc);color:#fff}
+  .hm{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,10px);gap:3px}
+  .hm i{width:10px;height:10px;border-radius:2.5px;background:var(--hm0)}
+  .srch{background:var(--sel);border-radius:7px;padding:4px 8px;font-size:13px;width:100%;outline:none;color:var(--tx)}
+  .hit{background:rgba(255,214,10,.45);border-radius:3px}
+  .sheet{position:absolute;inset:0;background:rgba(0,0,0,.18);display:flex;justify-content:center;align-items:flex-start;padding-top:54px}
+  .sheet>div{background:var(--card);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.3);width:420px;padding:18px}
+  ::-webkit-scrollbar{width:8px} ::-webkit-scrollbar-thumb{background:var(--ctlb);border-radius:4px}
+</style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] p-6">
+<div class="max-w-[1100px] mx-auto">
+  <div class="flex items-end justify-between mb-3">
+    <div>
+      <h1 class="text-lg font-semibold">好狗输入法设置 · 交互原型</h1>
+      <p class="text-sm text-[var(--muted-foreground)]">可点击侧栏、开关、搜索；拖动窗口右下角可缩放。数据均为示意。</p>
+    </div>
+    <div class="flex gap-2 text-sm">
+      <button id="themeBtn" class="px-3 py-1 rounded-md border border-[var(--border)] bg-[var(--card)]">切换深色</button>
+    </div>
+  </div>
+
+  <div id="win" class="win relative rounded-[14px] shadow-2xl border border-black/10 flex" style="width:960px;height:640px">
+    <!-- 侧栏 -->
+    <aside class="side w-[220px] flex-none flex flex-col">
+      <div class="flex gap-2 px-4 pt-4 pb-3">
+        <span class="w-3 h-3 rounded-full bg-[#ff5f57]"></span><span class="w-3 h-3 rounded-full bg-[#febc2e]"></span><span class="w-3 h-3 rounded-full bg-[#28c840]"></span>
+      </div>
+      <div class="px-3 pb-2"><input id="q" class="srch" placeholder="🔍 搜索设置（⌘F）"></div>
+      <nav id="nav" class="px-2 flex-1 overflow-auto space-y-[2px]"></nav>
+      <div class="px-4 py-3 text-[12px]" style="color:var(--tx2)">好狗输入法 0.6 · 完全离线</div>
+    </aside>
+    <!-- 内容 -->
+    <section class="flex-1 flex flex-col min-w-0">
+      <header class="h-[52px] flex items-center justify-between px-5 flex-none" style="border-bottom:1px solid var(--sep)">
+        <div class="flex items-center gap-3">
+          <span class="text-[15px]" style="color:var(--tx2)">‹ ›</span>
+          <h2 id="title" class="text-[15px] font-semibold"></h2>
+        </div>
+        <span class="btn" title="本页更多操作">⋯</span>
+      </header>
+      <main id="main" class="flex-1 overflow-auto px-7 py-5"></main>
+    </section>
+    <div id="sheet" class="sheet hidden"></div>
+  </div>
+</div>
+
+<script>
+const T=(l,on,d)=>({t:'sw',l,on,d}), S=(l,v,d)=>({t:'pop',l,v,d}), K=(l,k)=>({t:'kbd',l,k}),
+      L=(l,v,d)=>({t:'link',l,v,d}), B=(l,b,d,p)=>({t:'btn',l,b,d,p}), G=(l,o,v,d)=>({t:'seg',l,o,v,d});
+const pages=[
+ {id:'general',name:'通用',c:'#8e8e93',i:'⚙',groups:[
+   {t:'默认状态',f:'切换到好狗输入法时使用的初始状态。',rows:[G('中英文',['中文','英文'],0),G('简繁体',['简体','繁体'],0),G('全半角',['半角','全角'],0)]},
+   {t:'外观',rows:[G('主题',['跟随系统','浅色','深色'],0,'同时作用于候选框和设置窗口')]},
+   {t:'菜单栏',rows:[T('显示输入状态图标',true),S('显示字数','今日输入'),{t:'preview'}]},
+   {t:'输入提示',f:'不透明度在开启桌面状态栏后可调。',rows:[S('切换中英文时提示','横幅式'),T('桌面状态栏',false,'在桌面上显示可拖动的输入状态小窗'),{t:'slider',l:'状态栏不透明度',v:100,dis:true}]},
+ ]},
+ {id:'pinyin',name:'拼音与智能',c:'#ff9500',i:'拼',groups:[
+   {t:'拼音方案',rows:[G('输入方式',['全拼','双拼'],0),L('双拼方案','自然码','选择“双拼”后可用'),T('双拼时同时支持全拼',false),T('超级简拼',true,'例如输入 zg 得到“中国”')]},
+   {t:'模糊音',rows:[T('启用模糊音',true),L('模糊音规则','已选 3 组')]},
+   {t:'智能输入',rows:[T('上下文调频',true),T('动态调频',true),T('动态组词',true),T('拆分输入',true),T('V 模式',true,'v 开头输入数字、日期和计算'),T('Tab 筛选模式',false)]},
+   {t:'学习',f:'学习数据只保存在本机，可在“备份与恢复”中导出。',rows:[{t:'sw',l:'记录新词',on:true,lock:true,d:'由引擎固定开启'}]},
+ ]},
+ {id:'punct',name:'标点与格式',c:'#34c759',i:'，',groups:[
+   {t:'标点',rows:[T('中文状态下使用英文标点',false),T('中文标点自动配对',false),T('智能调整数字后的标点',true,'例如 3.14 中的句点保持半角')]},
+   {t:'符号替换',rows:[T('启用符号替换',true),L('替换规则','12 条')]},
+   {t:'排版',rows:[T('中文与英文、数字之间加空格',false)]},
+ ]},
+ {id:'keys',name:'快捷键',c:'#5856d6',i:'⌘',groups:[
+   {t:'状态切换',f:'点击快捷键框后直接按下新组合；按 Delete 设为禁用。',rows:[K('中英文','⇧'),K('简繁体','⌃⇧F'),K('全半角','禁用'),K('中英文标点','⌃.')]},
+   {t:'候选翻页',rows:[T('逗号 / 句号',true),T('减号 / 等号',true),T('中括号',true),T('Tab / ⇧Tab',true),T('上下方向键',false,'卷轴模式下默认开启')]},
+   {t:'快捷功能',rows:[K('切换英文输入法','⇧⌘E'),K('选择第二、三候选','禁用')]},
+   {t:'键盘',rows:[S('键盘布局','⌨ 美国')]},
+ ]},
+ {id:'apps',name:'应用规则',c:'#007aff',i:'▦',groups:[
+   {t:'按应用调整',f:'一张表管理所有应用的特殊行为；双击应用名可更改。',rows:[{t:'apps'}]},
+   {t:'通用规则',rows:[T('浏览器地址栏默认使用英文',false),T('自动切换到英文状态',false,'在上表勾选“默认英文”的应用中生效')]},
+ ]},
+ {id:'phrase',name:'自定义短语',c:'#ff2d55',i:'✎',groups:[
+   {t:'',rows:[T('启用自定义短语',true),T('启用内置默认短语',true)]},
+   {t:'我的短语',f:'修改后自动保存；保存失败会在此处提示并保留未保存内容。',rows:[{t:'phr'}]},
+ ]},
+ {id:'english',name:'英文输入法',c:'#30b0c7',i:'A',groups:[
+   {t:'',rows:[T('在英文单词之间自动添加空格',true),B('好狗英文输入法','添加到输入法列表','在系统输入法中启用后，可用快捷键切换')]},
+ ]},
+ {sep:true},
+ {id:'stats',name:'输入统计',c:'#0a84ff',i:'▮',groups:[{rows:[{t:'stats'}]}]},
+ {id:'backup',name:'备份与恢复',c:'#64748b',i:'⟲',groups:[{rows:[{t:'backup'}]}]},
+ {id:'guard',name:'输入源保持',c:'#af52de',i:'⇄',groups:[
+   {t:'',f:'该功能还没有完成真实键盘验收，暂时保持关闭。',rows:[{t:'sw',l:'在指定应用中自动恢复 ABC',on:false,lock:true,tag:'待验收'},L('应用名单','2 个应用')]},
+ ]},
+ {id:'about',name:'关于',c:'#a1a1a6',i:'i',groups:[{rows:[{t:'about'}]}]},
+];
+let cur='general', dark=false, q='';
+const $=s=>document.querySelector(s), win=$('#win');
+const hl=s=>q?s.replaceAll(q,`<span class="hit">${q}</span>`):s;
+
+function ctl(r){
+  switch(r.t){
+    case 'sw':return `<div class="flex items-center gap-2">${r.tag?`<span class="tag">${r.tag}</span>`:''}<div class="sw ${r.on?'on':''} ${r.lock?'lock':''}" data-sw></div></div>`;
+    case 'pop':return `<span class="pop">${r.v}</span>`;
+    case 'seg':return `<div class="seg">${r.o.map((o,i)=>`<span class="${i==r.v?'on':''}" data-seg>${o}</span>`).join('')}</div>`;
+    case 'kbd':return `<span class="kbd" style="${r.k=='禁用'?'color:var(--tx2)':''}">${r.k}</span>`;
+    case 'link':return `<span class="chev" data-sheet="${r.l}">${r.v} ›</span>`;
+    case 'btn':return `<span class="btn ${r.p?'p':''}">${r.b}</span>`;
+    case 'slider':return `<div class="flex items-center gap-2" style="opacity:${r.dis?.4:1}"><input type="range" value="${r.v}" style="width:140px" ${r.dis?'disabled':''}><span style="color:var(--tx2);width:36px">${r.v}%</span></div>`;
+  }
+}
+function row(r){
+  if(r.t=='preview')return `<div class="row"><span style="color:var(--tx2)">预览</span><div class="flex items-center gap-2 px-3 py-1 rounded-md" style="background:var(--sel);font-size:12px">888 字 <b class="px-1 rounded" style="background:var(--tx);color:var(--card)">中</b> <b class="px-1 rounded" style="background:var(--tx);color:var(--card);font-style:italic">H</b> 🔋 12:30</div></div>`;
+  if(r.t=='apps')return appsTable();
+  if(r.t=='phr')return phraseTable();
+  if(r.t=='stats')return statsView();
+  if(r.t=='backup')return backupView();
+  if(r.t=='about')return aboutView();
+  return `<div class="row"><div><div>${hl(r.l)}</div>${r.d?`<div class="d">${hl(r.d)}</div>`:''}</div>${ctl(r)}</div>`;
+}
+function grp(g){
+  return `${g.t?`<div class="gt">${g.t}</div>`:''}<div class="grp">${g.rows.map(row).join('')}</div>${g.f?`<div class="gf">${g.f}</div>`:''}`;
+}
+function appsTable(){
+  const ck=v=>v===null?'<span style="color:var(--tx2)">—</span>':`<input type="checkbox" ${v?'checked':''}>`;
+  const apps=[['💬','微信',1,0,0],['🧑‍💻','终端',1,1,0],['🖥','Visual Studio Code',0,1,1],['🌐','Safari',0,0,0],['📝','备忘录',0,0,0]];
+  return `<table class="tbl"><tr><th>应用</th><th>默认英文</th><th>英文标点</th><th>隐藏拼音串</th><th>保持 ABC <span class="tag">待验收</span></th></tr>
+  ${apps.map(a=>`<tr><td>${a[0]} ${a[1]}</td><td>${ck(a[2])}</td><td>${ck(a[3])}</td><td>${ck(a[4])}</td><td><input type="checkbox" disabled></td></tr>`).join('')}</table>
+  <div class="flex gap-1 px-3 py-2"><span class="btn">＋</span><span class="btn">－</span></div>`;
+}
+function phraseTable(){
+  const p=[['yx','me@example.com','1'],['dz','北京市海淀区示例路 1 号','1'],['sj','138 0000 0000','2'],['qm','—— 好狗','1'],['rq','2026年11月6日','1']];
+  return `<div class="flex items-center gap-2 px-3 pt-3 pb-2"><input class="srch" placeholder="搜索缩写或内容"></div>
+  <table class="tbl"><tr><th style="width:90px">缩写</th><th>短语</th><th style="width:70px">位置</th></tr>
+  ${p.map((r,i)=>`<tr class="${i==1?'s':''}"><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>
+  <div class="flex justify-between items-center px-3 py-2"><div class="flex gap-1"><span class="btn">＋</span><span class="btn">－</span></div><span class="d">共 5 条 · 已保存</span></div>`;
+}
+function statsView(){
+  let cells='';const now=new Date(2026,10,6);const start=new Date(2026,0,1);start.setDate(start.getDate()-start.getDay());
+  const col=['var(--hm0)','#9ec5ff','#5b9dff','#2f7bf5','#1a56c4'];
+  for(let d=new Date(start);d<=new Date(2026,11,31);d.setDate(d.getDate()+1)){
+    let v=0; if(d>=new Date(2026,6,29)&&d<=now){v=Math.floor(Math.random()*5);} 
+    const fut=d>now, pre=d<new Date(2026,6,29);
+    cells+=`<i style="background:${fut||pre?'transparent':col[v]};${fut||pre?'box-shadow:inset 0 0 0 1px var(--sep)':''}" title="${d.getMonth()+1}月${d.getDate()}日 · ${fut?'尚未到达':pre?'暂无记录':v*137+' 字'}"></i>`;
+  }
+  const card=(a,b,c)=>`<div class="flex-1 rounded-[10px] p-4" style="background:var(--sel)"><div class="d" style="margin:0">${a}</div><div class="text-[30px] font-semibold tracking-tight mt-1">${b}</div><div class="d">${c}</div></div>`;
+  return `<div class="p-4"><div class="flex gap-3 flex-wrap">${card('今日输入','426','')}${card('累计输入','18,572','自 2026年7月29日')}</div>
+   <div class="flex justify-between items-center mt-5 mb-2"><b class="text-[13px]">输入活动</b><span class="pop">2026 年</span></div>
+   <div class="overflow-x-auto pb-1"><div class="hm">${cells}</div></div>
+   <div class="flex justify-between mt-2 d"><span>少 ▢ <span style="color:#9ec5ff">■</span><span style="color:#5b9dff">■</span><span style="color:#2f7bf5">■</span><span style="color:#1a56c4">■</span> 多</span><span>空心：暂无记录</span></div></div>`;
+}
+function backupView(){
+  return `<div class="p-4 space-y-4">
+   <div class="flex items-start gap-4"><div class="ico" style="background:#007aff;width:40px;height:40px;font-size:18px;border-radius:10px">↑</div>
+     <div class="flex-1"><b>导出备份</b><div class="d">把个人词库、学习记录、自定义短语、设置、统计和应用规则保存为一个 .haogoubackup 文件。</div><div class="d">上次备份：2026年11月2日 21:14</div></div><span class="btn p">导出…</span></div>
+   <div style="border-top:1px solid var(--sep)"></div>
+   <div class="flex items-start gap-4"><div class="ico" style="background:#ff9500;width:40px;height:40px;font-size:18px;border-radius:10px">↓</div>
+     <div class="flex-1"><b>从备份恢复</b><div class="d">会替换当前的全部用户数据。恢复前好狗会先保存并退出输入进程，完成后自动重新启动。</div></div><span class="btn">选择备份…</span></div>
+   <div class="rounded-md px-3 py-2 d" style="background:var(--sel);margin:0">不包含程序本体和其他备份。备份文件带完整性校验，但不加密，请妥善保管。</div></div>`;
+}
+function aboutView(){
+  return `<div class="p-6 flex flex-col items-center text-center gap-2"><div class="w-16 h-16 rounded-[16px] grid place-items-center text-white text-3xl font-bold italic" style="background:linear-gradient(135deg,#ff8a3d,#ff5a1f)">H</div>
+   <b class="text-[15px] mt-1">好狗输入法</b><div class="d">版本 0.6.0 · 输入引擎 6.25.1.11973</div>
+   <div class="d">所有输入、学习与统计都只在本机处理，不联网。</div>
+   <div class="flex gap-2 mt-3"><span class="btn">打开数据文件夹</span><span class="btn">恢复全部默认设置…</span></div></div>`;
+}
+function render(){
+  $('#nav').innerHTML=pages.map(p=>p.sep?'<div class="h-3"></div>':
+   `<div class="nav ${p.id==cur&&!q?'on':''}" data-p="${p.id}"><span class="ico" style="background:${p.c}">${p.i}</span>${p.name}</div>`).join('');
+  if(q){
+    const hits=[];pages.forEach(p=>p.groups&&p.groups.forEach(g=>g.rows.forEach(r=>{if(r.l&&(r.l+(r.d||'')).includes(q))hits.push([p,r])})));
+    $('#title').textContent=`搜索“${q}”`;
+    $('#main').innerHTML=hits.length?`<div class="grp">${hits.map(([p,r])=>`<div class="row" data-p="${p.id}" style="cursor:pointer"><div><div>${hl(r.l)}</div><div class="d">${p.name}</div></div><span class="chev">›</span></div>`).join('')}</div>`:'<div class="d text-center mt-10">没有找到相关设置</div>';
+  }else{
+    const p=pages.find(x=>x.id==cur);$('#title').textContent=p.name;
+    $('#main').innerHTML=`<div class="max-w-[620px] mx-auto">${p.groups.map(grp).join('')}</div>`;
+  }
+}
+document.addEventListener('click',e=>{
+  const n=e.target.closest('[data-p]'); if(n){cur=n.dataset.p;q='';$('#q').value='';render();return}
+  const s=e.target.closest('[data-sw]'); if(s&&!s.classList.contains('lock')){s.classList.toggle('on');return}
+  const g=e.target.closest('[data-seg]'); if(g){[...g.parentNode.children].forEach(c=>c.classList.remove('on'));g.classList.add('on');return}
+  const h=e.target.closest('[data-sheet]'); if(h){const sh=$('#sheet');sh.classList.remove('hidden');
+    sh.innerHTML=`<div><b class="text-[14px]">${h.dataset.sheet}</b><div class="d mt-1 mb-3">以面板形式在窗口内打开，不再弹出独立小窗口。</div>
+    <div class="grp">${['zh ⇄ z','ch ⇄ c','sh ⇄ s','n ⇄ l'].map((x,i)=>`<div class="row"><span>${x}</span><div class="sw ${i<3?'on':''}" data-sw></div></div>`).join('')}</div>
+    <div class="flex justify-end gap-2"><span class="btn" data-close>取消</span><span class="btn p" data-close>完成</span></div></div>`;return}
+  if(e.target.closest('[data-close]')||e.target.id=='sheet'){$('#sheet').classList.add('hidden')}
+});
+$('#q').addEventListener('input',e=>{q=e.target.value.trim();render()});
+$('#themeBtn').onclick=()=>{dark=!dark;win.classList.toggle('dark',dark);$('#themeBtn').textContent=dark?'切换浅色':'切换深色'};
+render();
+</script>
+</body>
+</html>
