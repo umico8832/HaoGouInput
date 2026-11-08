@@ -17,6 +17,27 @@ static NSPopUpButton *Choice(NSView *root,NSString *identifier) {
     return nil;
 }
 static void Change(NSPopUpButton *button,NSInteger index) { [button selectItemAtIndex:index];[button sendAction:button.action to:button.target]; }
+static NSButton *GuardButton(NSView *root) {
+    if ([root isKindOfClass:NSButton.class] && [root.identifier isEqual:@"haogouInputSourceGuard"]) return (NSButton *)root;
+    for (NSView *view in root.subviews) { NSButton *button=GuardButton(view);if (button) return button; }
+    return nil;
+}
+static NSUInteger GuardLaunches;
+static BOOL DelayGuardCompletion;
+static void (^GuardLaunchCompletion)(NSRunningApplication *,NSError *);
+static void CaptureGuardLaunch(id object,SEL selector,NSURL *url,NSWorkspaceOpenConfiguration *configuration,void (^completion)(NSRunningApplication *,NSError *)) {
+    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    Require([url.path isEqual:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouInputGuard.app"]],@"guard launches embedded helper");
+    Require([configuration.arguments isEqual:@[@"--settings-test",host.stringByDeletingLastPathComponent]],@"guard settings use isolated session");
+    Require(!configuration.activates,@"background guard launch does not activate");
+    Require([[NSUUID alloc] initWithUUIDString:configuration.environment[@"HAOGOU_GUARD_SETTINGS_REQUEST"]]!=nil,@"guard launch has unique request");
+    GuardLaunches++;
+    if (DelayGuardCompletion) GuardLaunchCompletion=[completion copy];
+    else if (completion) completion(nil,nil);
+}
+static void WriteReport(NSDictionary *report) {
+    [[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:nil] writeToFile:[NSString stringWithUTF8String:getenv("HAOGOU_WINDOW_REPORT")] atomically:YES];
+}
 __attribute__((constructor)) static void VerifySettingsWindow(void) {
     Method post=class_getInstanceMethod(NSDistributedNotificationCenter.class,@selector(postNotificationName:object:));
     OriginalPost=method_getImplementation(post);
@@ -31,6 +52,15 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
             Require(mode && [mode.itemTitles isEqual:@[@"普通窗口",@"置顶"]],@"two window modes");
             Require(panel.titlebarAccessoryViewControllers.count==0,@"no persistent settings row under toolbar");
             Require(theme.superview==mode.superview && fabs(NSMidY(theme.frame)-NSMidY(mode.frame))>=34,@"theme and window mode occupy separate spaced rows");
+            NSButton *guard=GuardButton(panel.contentView);
+            Require(guard && guard.enabled,@"guard settings entry exists on common page");
+            Require(fabs(NSMidY(guard.frame)-NSMidY(mode.frame))>=30,@"guard entry occupies a separate row");
+            Method launch=class_getInstanceMethod(NSWorkspace.class,@selector(openApplicationAtURL:configuration:completionHandler:));
+            IMP priorLaunch=method_setImplementation(launch,(IMP)CaptureGuardLaunch);
+            @try { [guard sendAction:guard.action to:guard.target]; }
+            @finally { method_setImplementation(launch,priorLaunch); }
+            Require(GuardLaunches==1,@"guard settings action requests exactly one launch");
+            report[@"guard_settings_launch_captured"]=@YES;
             report[@"controls_in_common_page"]=@YES;
             Require((panel.styleMask&NSWindowStyleMaskResizable) && (panel.styleMask&NSWindowStyleMaskMiniaturizable),@"ordinary window controls enabled");
             Require([panel standardWindowButton:NSWindowMiniaturizeButton].enabled && [panel standardWindowButton:NSWindowZoomButton].enabled,@"minimize and zoom buttons enabled");
@@ -74,6 +104,7 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
                         toolbar.selectedItemIdentifier=[toolbar.items[index] itemIdentifier];
                         ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),index);
                         Require((Choice(panel.contentView,@"haogouWindowMode")!=nil)==(index==1) && (Choice(panel.contentView,@"haogouCandidateTheme")!=nil)==(index==1),@"interface controls exist only on common page");
+                        Require((GuardButton(panel.contentView)!=nil)==(index==1),@"guard entry exists only on common page");
                         Require(panel.level==NSNormalWindowLevel,@"normal window mode retained across pages");
                         [panel.contentView layoutSubtreeIfNeeded];
                         Require(fabs(panel.contentView.bounds.size.width-size.sizeValue.width)<1 && fabs(panel.contentView.bounds.size.height-size.sizeValue.height)<1,@"manual size retained across pages");
@@ -98,8 +129,30 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
             Require(hidden && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=getpid(),@"background only");
             Require(UnscopedStatisticsRequests==0,@"statistics requests stay in the isolated input-source namespace");
             report[@"unscoped_statistics_requests"]=@(UnscopedStatisticsRequests);
+            NSToolbar *toolbar=Object(controller,"m_toolbar");
+            toolbar.selectedItemIdentifier=[toolbar.items[1] itemIdentifier];
+            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
+            Method launchMethod=class_getInstanceMethod(NSWorkspace.class,@selector(openApplicationAtURL:configuration:completionHandler:));
+            IMP launchBefore=method_setImplementation(launchMethod,(IMP)CaptureGuardLaunch);
+            DelayGuardCompletion=YES;
+            @try { NSButton *button=GuardButton(panel.contentView);[button sendAction:button.action to:button.target]; }
+            @finally { DelayGuardCompletion=NO;method_setImplementation(launchMethod,launchBefore); }
+            Require(GuardLaunchCompletion!=nil,@"delayed launch completion captured");
+            toolbar.selectedItemIdentifier=[toolbar.items[2] itemIdentifier];
+            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),2);
+            NSView *document=[(NSScrollView *)panel.contentView documentView];
+            GuardLaunchCompletion(nil,[NSError errorWithDomain:@"GuardLaunchFixture" code:1 userInfo:nil]);
+            GuardLaunchCompletion=nil;
+            dispatch_async(dispatch_get_main_queue(),^{
+                @try {
+                    Require([toolbar.selectedItemIdentifier isEqual:[toolbar.items[2] itemIdentifier]] && [(NSScrollView *)panel.contentView documentView]==document && GuardButton(panel.contentView)==nil,@"delayed launch failure preserves current page");
+                    report[@"guard_launch_failure_preserves_page"]=@YES;report[@"passed"]=@YES;
+                } @catch(NSException *exception) { report[@"passed"]=@NO;report[@"error"]=exception.reason ?: @"exception"; }
+                WriteReport(report);
+            });
             report[@"passed"]=@YES;
+            return;
         } @catch(NSException *exception) {report[@"passed"]=@NO;report[@"error"]=exception.reason ?: @"exception";}
-        [[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:nil] writeToFile:[NSString stringWithUTF8String:getenv("HAOGOU_WINDOW_REPORT")] atomically:YES];
+        WriteReport(report);
     });
 }

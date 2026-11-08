@@ -1,0 +1,59 @@
+// 新设置界面（SwiftUI）与原生设置页之间的桥接接口。
+// 新界面不直接写配置：每个设置项都对应一个隐藏的原生控件，修改时设置原生控件的值并发送它原来的 action，
+// 由原生代码负责保存和通知输入进程。
+#import <AppKit/AppKit.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
+    HaoGouSettingKindToggle = 0,
+    HaoGouSettingKindChoice = 1,
+    HaoGouSettingKindAction = 2,
+};
+
+@interface HaoGouSettingState : NSObject
+@property(copy) NSString *key;
+@property HaoGouSettingKind kind;
+/// 开关为 0/1，选项为当前序号（没有选中时为 -1）。
+@property NSInteger value;
+@property(copy) NSArray<NSString *> *options;
+@property BOOL enabled;
+/// 找到了对应的原生控件。找不到时界面显示为不可用，而不是崩溃。
+@property BOOL available;
+@end
+
+@protocol HaoGouSettingsBackend <NSObject>
+- (NSDictionary<NSString *, HaoGouSettingState *> *)settingStates;
+- (void)setSettingValue:(NSInteger)value forKey:(NSString *)key;
+- (void)performSettingAction:(NSString *)key;
+/// 0 浅色，1 深色。保存失败返回 NO，界面恢复原值。
+- (NSInteger)themeIndex;
+- (BOOL)setThemeIndex:(NSInteger)index;
+- (NSView *)statisticsView;
+- (CGFloat)statisticsHeightForWidth:(CGFloat)width;
+- (void)refreshStatistics;
+- (void)openInputSourceGuard;
+- (void)openBackup;
+- (void)restoreAllDefaults;
+- (void)revealDataFolder;
+- (NSString *)displayName;
+- (NSString *)versionDescription;
+- (NSString *)engineVersion;
+/// 最近一次操作失败的说明；成功后清空。
+- (nullable NSString *)statusMessage;
+@end
+
+/// 原生控件状态可能变化时发出（任何设置修改、原生刷新、窗口重新激活）。
+extern NSNotificationName const HaoGouSettingsStatesDidChangeNotification;
+
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+id<HaoGouSettingsBackend> HaoGouSettingsBackendShared(void);
+void HaoGouSettingsBackendNotifyChanged(void);
+#ifdef __cplusplus
+}
+#endif
+
+NS_ASSUME_NONNULL_END
