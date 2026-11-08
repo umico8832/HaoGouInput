@@ -1,6 +1,9 @@
 #import <Foundation/Foundation.h>
 
 BOOL HaoGouSaveStatistics(NSDictionary *snapshot, NSString *path, NSError **error);
+NSString *HaoGouStatisticsDayKey(NSDate *date);
+BOOL HaoGouStatisticsValidDay(NSString *day);
+NSString *HaoGouStatisticsHistoryPath(NSString *snapshotPath);
 
 @interface HaoGouStatisticsWriter : NSObject
 // Completion runs on the storage queue; native input engine calls must stay on the main thread.

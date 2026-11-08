@@ -1,17 +1,21 @@
 #import "statistics_storage.h"
 #import <objc/runtime.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 static IMP OriginalWrite;
 static NSCondition *Gate;
 static NSString *Target;
-static BOOL BlockNext,Entered,Released,WriteOnMain;
+static BOOL BlockNext,Entered,Released,WriteOnMain,FixtureWrite;
 static NSUInteger Writes,Successes,Failures;
 
 static void Require(BOOL condition,NSString *reason) {
     if (!condition) @throw [NSException exceptionWithName:@"StatisticsWriterFailure" reason:reason userInfo:nil];
 }
 static BOOL WriteWithDelay(id data,SEL selector,NSString *path,NSUInteger options,NSError **error) {
-    if ([path isEqualToString:Target]) {
+    if (!FixtureWrite && [path isEqualToString:Target]) {
         [Gate lock];
         Writes++;
         WriteOnMain |= NSThread.isMainThread;
@@ -31,6 +35,45 @@ static BOOL Started(void) {
 }
 static void Drain(HaoGouStatisticsWriter *writer) {
     Require([writer waitUntilIdleBeforeDate:[NSDate dateWithTimeIntervalSinceNow:3]],@"storage drains before its deadline");
+}
+static void VerifyReadFailures(NSString *directory,NSMutableDictionary *report) {
+    NSDate *installed=[NSDate dateWithTimeIntervalSince1970:1600000000];
+    NSDictionary *history=@{@"schema":@2,@"installedAt":installed,@"daily":@{@"2026-10-01":@100}};
+    NSUInteger cases=0;
+    for (NSString *kind in @[@"unreadable",@"malformed",@"non_dictionary",@"invalid_fields"]) {
+        for (NSNumber *isHistory in @[@NO,@YES]) {
+            Target=[directory stringByAppendingPathComponent:[NSString stringWithFormat:@"read-failure-%@-%@.plist",kind,isHistory]];
+            NSString *historyPath=HaoGouStatisticsHistoryPath(Target);
+            FixtureWrite=YES;
+            Require(HaoGouSaveStatistics(Snapshot(100,@"2026-10-01"),Target,nil) && HaoGouSaveStatistics(history,historyPath,nil),@"read failure fixture initialized");
+            FixtureWrite=NO;
+            NSString *damaged=isHistory.boolValue?historyPath:Target;
+            NSData *good=[NSData dataWithContentsOfFile:damaged];
+            FixtureWrite=YES;
+            if ([kind isEqual:@"malformed"]) Require([[@"invalid plist" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:damaged options:NSDataWritingAtomic error:nil],@"malformed fixture written");
+            if ([kind isEqual:@"non_dictionary"]) Require([[NSPropertyListSerialization dataWithPropertyList:@[@"invalid root"] format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil] writeToFile:damaged options:NSDataWritingAtomic error:nil],@"non-dictionary fixture written");
+            if ([kind isEqual:@"invalid_fields"]) Require(HaoGouSaveStatistics(isHistory.boolValue?@{@"schema":@99,@"installedAt":installed,@"daily":history[@"daily"]}:@{@"day":@"invalid",@"total":@100,@"today":@12},damaged,nil),@"unknown fields fixture written");
+            FixtureWrite=NO;
+            NSData *before=[NSData dataWithContentsOfFile:Target],*historyBefore=[NSData dataWithContentsOfFile:historyPath];
+            if ([kind isEqual:@"unreadable"]) Require(chmod(damaged.fileSystemRepresentation,0000)==0,@"file made unreadable");
+            __block NSUInteger successes=0,failures=0;
+            HaoGouStatisticsWriter *writer=[[HaoGouStatisticsWriter alloc] initWithCompletion:^(BOOL saved){if(saved)successes++;else failures++;}];
+            [writer enqueueSnapshot:Snapshot(101,@"2026-10-02") toPath:Target];Drain(writer);
+            if ([kind isEqual:@"unreadable"]) Require(chmod(damaged.fileSystemRepresentation,0600)==0,@"file permission restored");
+            Require(failures==1 && successes==0,@"existing unreadable or invalid statistics report failure");
+            Require([[NSData dataWithContentsOfFile:Target] isEqual:before] && [[NSData dataWithContentsOfFile:historyPath] isEqual:historyBefore],@"read failure preserves both statistics files exactly");
+            FixtureWrite=YES;
+            Require([good writeToFile:damaged options:NSDataWritingAtomic error:nil],@"known-good fixture restored");
+            FixtureWrite=NO;
+            [writer enqueueSnapshot:Snapshot(102,@"2026-10-03") toPath:Target];Drain(writer);
+            NSDictionary *saved=[NSDictionary dictionaryWithContentsOfFile:historyPath];
+            Require(successes==1 && [saved[@"installedAt"] isEqual:installed] && [saved[@"daily"][@"2026-10-01"] isEqual:@100] &&
+                saved[@"daily"][@"2026-10-02"] && saved[@"daily"][@"2026-10-03"],@"read failure retry keeps original history and every pending day");
+            cases++;
+        }
+    }
+    report[@"existing_unreadable_or_invalid_files_preserved"]=@(cases);
+    report[@"read_failure_recovery_preserves_history_and_pending_days"]=@YES;
 }
 
 int main(int argc,const char **argv) {
@@ -97,6 +140,71 @@ int main(int argc,const char **argv) {
             [restarted enqueueSnapshot:Snapshot(211,@"2026-10-17") toPath:Target];Drain(restarted);
             Require(Writes==before && Successes==4,@"existing snapshot deduplicated after writer restart");
             report[@"existing_snapshot_preserved_on_restart"]=@YES;
+            NSDictionary *saved=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)];
+            Require([saved[@"daily"][@"2026-10-16"] integerValue]==12 && [saved[@"daily"][@"2026-10-17"] integerValue]==12,@"daily history survives rollover and restart");
+            NSDate *installed=saved[@"installedAt"];
+            Require([installed isKindOfClass:NSDate.class],@"installation metadata recorded");
+            [restarted enqueueSnapshot:@{@"total":@220,@"today":@0,@"day":@"2026-10-18",@"updated":NSDate.date} toPath:Target];Drain(restarted);
+            saved=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)];
+            Require([saved[@"daily"][@"2026-10-18"] isEqual:@0] && !saved[@"daily"][@"2026-10-15"],@"observed zero is distinct from missing history");
+            Require([saved[@"installedAt"] isEqual:installed],@"installation metadata unchanged after restart");
+            int locked=open([[Target stringByAppendingString:@".lock"] fileSystemRepresentation],O_RDWR);
+            Require(locked>=0 && flock(locked,LOCK_EX|LOCK_NB)==0,@"external writer lock fixture ready");
+            [restarted enqueueSnapshot:Snapshot(221,@"2026-10-19") toPath:Target];Drain(restarted);
+            Require([[[NSDictionary dictionaryWithContentsOfFile:Target] objectForKey:@"day"] isEqual:@"2026-10-18"],@"busy writer preserves disk state");
+            close(locked);
+            [restarted enqueueSnapshot:Snapshot(222,@"2026-10-20") toPath:Target];Drain(restarted);
+            saved=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)];
+            Require([saved[@"daily"][@"2026-10-19"] integerValue]==12 && [saved[@"daily"][@"2026-10-20"] integerValue]==12,@"failed previous day carried into later retry");
+            report[@"daily_history_zero_unknown_and_retry"]=@YES;
+            report[@"installation_date_preserved"]=@YES;
+            report[@"nonblocking_writer_lock"]=@YES;
+            NSString *migration=[directory stringByAppendingPathComponent:@"migration.plist"];
+            Require(HaoGouSaveStatistics(Snapshot(1000,@"2026-10-01"),migration,nil),@"legacy snapshot fixture ready");
+            HaoGouStatisticsWriter *migrated=[[HaoGouStatisticsWriter alloc] initWithCompletion:nil];
+            [migrated enqueueSnapshot:Snapshot(1000,@"2026-10-02") toPath:migration];Drain(migrated);
+            NSDictionary *converted=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(migration)];
+            Require([converted[@"schema"] integerValue]==2 && [[[NSDictionary dictionaryWithContentsOfFile:migration] objectForKey:@"total"] integerValue]==1000 && [converted[@"daily"] count]==2,@"migration retains old total and known daily count");
+            report[@"legacy_snapshot_migrated"]=@YES;
+            BlockNext=YES;Entered=NO;Released=NO;
+            [restarted enqueueSnapshot:Snapshot(230,@"2026-10-21") toPath:Target];
+            deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+            while(!Started() && deadline.timeIntervalSinceNow>0)[[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.005]];
+            Require(Started(),@"cross-day slow write entered");
+            [restarted enqueueSnapshot:Snapshot(231,@"2026-10-22") toPath:Target];
+            [restarted enqueueSnapshot:Snapshot(232,@"2026-10-23") toPath:Target];
+            [Gate lock];Released=YES;[Gate broadcast];[Gate unlock];Drain(restarted);
+            saved=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)];
+            Require(saved[@"daily"][@"2026-10-21"] && saved[@"daily"][@"2026-10-22"] && saved[@"daily"][@"2026-10-23"],@"pending coalescing retains every observed day");
+            report[@"coalesced_day_rollovers_preserved"]=@YES;
+            NSUInteger invalidBefore=Writes;
+            [restarted enqueueSnapshot:Snapshot(233,@"2026-02-30") toPath:Target];Drain(restarted);
+            Require(Writes==invalidBefore && HaoGouStatisticsValidDay(@"2024-02-29") && !HaoGouStatisticsValidDay(@"2025-02-29"),@"invalid dates rejected");
+            report[@"calendar_dates_validated"]=@YES;
+            NSData *historyBefore=[NSData dataWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)];
+            FixtureWrite=YES;
+            BOOL legacyWrite=HaoGouSaveStatistics(Snapshot(250,@"2026-10-24"),Target,nil);
+            FixtureWrite=NO;
+            Require(legacyWrite,@"older-version snapshot write simulated");
+            Require([[NSData dataWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)] isEqual:historyBefore],@"older writer leaves separate history intact");
+            HaoGouStatisticsWriter *other=[[HaoGouStatisticsWriter alloc] initWithCompletion:nil];
+            [other enqueueSnapshot:Snapshot(251,@"2026-10-25") toPath:Target];Drain(other);
+            [restarted enqueueSnapshot:Snapshot(252,@"2026-10-26") toPath:Target];Drain(restarted);
+            saved=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(Target)];
+            Require(saved[@"daily"][@"2026-10-24"] && saved[@"daily"][@"2026-10-25"] && saved[@"daily"][@"2026-10-26"],@"independent writers merge disk history instead of stale cache");
+            report[@"rollback_and_independent_writer_history"]=@YES;
+            locked=open([[Target stringByAppendingString:@".lock"] fileSystemRepresentation],O_RDWR);
+            Require(locked>=0 && flock(locked,LOCK_EX|LOCK_NB)==0,@"same-snapshot contention fixture ready");
+            [restarted enqueueSnapshot:Snapshot(253,@"2026-10-27") toPath:Target];Drain(restarted);close(locked);
+            [other enqueueSnapshot:Snapshot(253,@"2026-10-27") toPath:Target];Drain(other);
+            NSUInteger recovered=Successes;
+            [restarted enqueueSnapshot:Snapshot(253,@"2026-10-27") toPath:Target];Drain(restarted);
+            Require(Successes==recovered+1,@"existing durable snapshot clears a previous save error once");
+            [restarted enqueueSnapshot:Snapshot(253,@"2026-10-27") toPath:Target];Drain(restarted);
+            Require(Successes==recovered+1,@"recovery confirmation does not feed back repeatedly");
+            report[@"concurrent_recovery_notification_converges"]=@YES;
+            VerifyReadFailures(directory,report);
+            Require(!WriteOnMain,@"all writer scenarios stay off the main thread");
             report[@"writes_on_main_thread"]=@(WriteOnMain);
             report[@"passed"]=@YES;
         } @catch(NSException *exception) {
