@@ -21,6 +21,11 @@ static NSWindow *NewWindow(void) {
         if ([window.identifier isEqual:@"HaoGouSettingsUI"]) return window;
     return nil;
 }
+static NSUInteger HostingViews(NSView *view) {
+    NSUInteger count=[NSStringFromClass(view.class) containsString:@"NSHostingView"]?1:0;
+    for (NSView *child in view.subviews) count+=HostingViews(child);
+    return count;
+}
 static void Reopen(void) {
     ((BOOL(*)(id,SEL,id,BOOL))objc_msgSend)(NSApp.delegate,sel_registerName("applicationShouldHandleReopen:hasVisibleWindows:"),NSApp,NO);
 }
@@ -74,12 +79,13 @@ __attribute__((constructor)) static void CheckBridge(void) {
             NSWindow *window=NewWindow();
             Require((window!=nil)==expectedNew,@"startup selects the requested interface");
             if (expectedNew) {
-                Require([NSStringFromClass(window.contentView.class) containsString:@"NSHostingView"],@"new window hosts SwiftUI");
+                Require([window.contentViewController isKindOfClass:NSSplitViewController.class],@"new window uses a split view shell");
+                Require(HostingViews(window.contentView)>=2,@"sidebar and content host SwiftUI");
                 Require(window.level==NSNormalWindowLevel,@"new window uses normal window level");
                 [window close];
                 Reopen();
                 Require(NewWindow()==window,@"reopen reuses the new window");
-                report[@"hosting_class"]=NSStringFromClass(window.contentView.class);
+                report[@"hosting_views"]=@(HostingViews(window.contentView));
             } else {
                 Reopen();
                 Require(NewWindow()==nil,@"reopen preserves native interface");
