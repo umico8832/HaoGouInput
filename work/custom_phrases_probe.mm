@@ -56,6 +56,20 @@ __attribute__((constructor)) static void VerifyPhrases(void) {
                 }];
                 return;
             }
+            if ([phase isEqual:@"read-startup-numeric"]) {
+                Require([[Candidates(@"vv") firstObject] isEqual:@"qa@example.invalid"],@"existing phrase survives recovery");
+                NSString *expected=@"12345678901234567890",*display=Candidates(@"nv").firstObject;
+                BOOL abbreviated=[display hasSuffix:@"…"] && display.length>1 &&
+                    [expected hasPrefix:[display substringToIndex:display.length-1]];
+                Require([display isEqual:expected] || abbreviated,@"recovered numeric phrase is displayed as the first candidate");
+                id py=Object(Object((id)objc_getClass("ConversionEngine"),"sharedConversionEngine"),"pyEngine");
+                Require(((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(py,sel_registerName("selectCandidateAtIndex:"),0) &&
+                    [Object(py,"committedText") isEqual:expected],@"numeric phrase commits its complete original text");
+                Require([Candidates(@"nal") containsObject:@"好狗位置验收"],@"other existing phrase survives recovery");
+                Report(@{@"passed":@YES,@"existing_phrase_retained":@YES,@"numeric_first_candidate":@YES,
+                    @"numeric_native_commit_matches":@YES,@"candidate_display_abbreviated":@(abbreviated),@"other_phrase_retained":@YES});
+                return;
+            }
             if ([phase hasPrefix:@"read-"]) {
                 NSArray *vv=Candidates(@"vv"),*nal=Candidates(@"nal");
                 BOOL present=[@[@"read-enabled",@"read-retried",@"read-reenabled"] containsObject:phase];
