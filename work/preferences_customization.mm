@@ -5,7 +5,10 @@
 #include <initializer_list>
 #include <unistd.h>
 #import "ui_helpers.h"
+#import "statistics_storage.h"
+#import "statistics_heatmap.h"
 #import "local_settings.h"
+#import "input_source_guard_client.h"
 
 static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
 static IMP OriginalAnimationRect;
@@ -24,7 +27,9 @@ static thread_local NSUInteger PhrasePathScope;
 static thread_local NSUInteger PhraseSaveScope;
 static thread_local BOOL PhraseWriteSucceeded;
 static const char PhraseSaveResultKey=20;
+static const char PhraseLoadedKey=21;
 static BOOL SettingsEngineReady,SettingsResourceAvailable,PhraseSaveAttempted;
+static NSArray *SettingsEngineParameters;
 static NSUInteger SettingsEngineInitCalls,PhraseSaveStage;
 static NSInteger PhraseSystemError;
 struct PhraseInitDiagnostics {int first,second,third;long long elapsed;};
@@ -56,16 +61,61 @@ static id LocalPhrasePath(id object,SEL selector) {
     return PhrasePathScope?ProfileRoot():((id(*)(id,SEL))OriginalSynUserPath)(object,selector);
 }
 static BOOL SettingsEngineInit(id object,SEL selector,id version,id compile,id platform,id system,id user,void *diagnostics) {
+    if (SettingsEngineReady) {
+        if (diagnostics) *(PhraseInitDiagnostics *)diagnostics=SettingsEngineDiagnostics;
+        return YES;
+    }
+    if (version && compile && platform) SettingsEngineParameters=@[version,compile,platform];
     SettingsEngineInitCalls++;
+    SettingsEngineDiagnostics={};
+    if (diagnostics) *(PhraseInitDiagnostics *)diagnostics=SettingsEngineDiagnostics;
     NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
     NSString *resources=[host stringByAppendingPathComponent:@"Contents/Resources/SogouImeKernelResources.bundle/SogouInput"];
     SettingsResourceAvailable=[host.pathExtension isEqual:@"app"] && [NSFileManager.defaultManager fileExistsAtPath:resources];
-    if (!SettingsResourceAvailable) return NO;
+    if (!SettingsResourceAvailable || !ProfileRoot().length) return NO;
     SettingsEngineReady=((BOOL(*)(id,SEL,id,id,id,id,id,void *))OriginalSettingsEngineInit)(object,selector,version,compile,platform,resources,ProfileRoot(),diagnostics ?: &SettingsEngineDiagnostics);
     if (diagnostics) SettingsEngineDiagnostics=*(PhraseInitDiagnostics *)diagnostics;
     return SettingsEngineReady;
 }
+static BOOL EnsureSettingsEngine(void) {
+    if (!NSThread.isMainThread) return NO;
+    if (SettingsEngineReady) return YES;
+    if (!SettingsEngineParameters) {
+        // Sandboxed system launches can omit the arguments used by native initialization.
+        NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+        NSDictionary *info=[NSBundle bundleWithPath:host].infoDictionary;
+        NSString *version=info[@"CFBundleFullVersion"],*compile=info[@"SGBuildDate"];
+        NSString *platform=NSProcessInfo.processInfo.operatingSystemVersionString;
+        if (!version.length || !compile.length || !platform.length) return NO;
+        SettingsEngineParameters=@[version,compile,platform];
+    }
+    return ((BOOL(*)(id,SEL,id,id,id,id,id,void *))objc_msgSend)((id)objc_getClass("SGEngineLifecycle"),
+        sel_registerName("initWithImeVersion:compileTime:osVersion:sysPath:usrPath:initDiagnostics:"),
+        SettingsEngineParameters[0],SettingsEngineParameters[1],SettingsEngineParameters[2],nil,nil,nullptr);
+}
 static BOOL PhraseFailure(NSUInteger stage,NSError *error) {PhraseSaveStage=stage;PhraseSystemError=error.code;return NO;}
+static id PhraseField(id object,const char *name) {
+    Ivar field=class_getInstanceVariable([object class],name);
+    return field?object_getIvar(object,field):nil;
+}
+static void PreparePhraseDraft(id object) {
+    for (const char *name : {"m_abbrSetArrayAll","m_abbrSetArray","m_abbrDictSort"}) {
+        Ivar field=class_getInstanceVariable([object class],name);
+        if (field && !object_getIvar(object,field)) object_setIvarWithStrongDefault(object,field,
+            strcmp(name,"m_abbrDictSort")==0?(id)[NSMutableDictionary dictionary]:(id)[NSMutableArray array]);
+    }
+}
+static void ShowPhraseFailure(id object,NSUInteger stage,BOOL loading) {
+    NSWindow *window=PhraseField(object,"m_win");
+    dispatch_async(dispatch_get_main_queue(),^{if (window.isVisible && !window.attachedSheet) {
+        NSAlert *alert=[NSAlert new];
+        alert.messageText=loading?@"自定义短语暂未加载（P08）":[NSString stringWithFormat:@"自定义短语未保存（P%02lu）",(unsigned long)stage];
+        alert.informativeText=loading?@"已有短语暂时无法读取，列表可能不完整。请保留窗口，稍后重试；当前修改尚未保存。":
+            @"刚才的修改还在当前列表中。请保留窗口，重试保存或手动备份这些修改。";
+        [alert addButtonWithTitle:@"好"];
+        [alert beginSheetModalForWindow:window completionHandler:nil];
+    }});
+}
 static void PublishPhraseStatus(NSString *request) {
     NSDictionary *status=@{@"request":request ?: @"",@"version":NSBundle.mainBundle.infoDictionary[@"HaoGouProjectVersion"] ?: @"",@"engine_ready":@(SettingsEngineReady),@"engine_init_calls":@(SettingsEngineInitCalls),@"resources_available":@(SettingsResourceAvailable),@"engine_codes":@[@(SettingsEngineDiagnostics.first),@(SettingsEngineDiagnostics.second),@(SettingsEngineDiagnostics.third)],@"save_attempted":@(PhraseSaveAttempted),@"save_stage":@(PhraseSaveStage),@"system_error":@(PhraseSystemError)};
     [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".customPhraseStatus"] object:HAOGOU_SETTINGS_IDENTIFIER userInfo:status deliverImmediately:YES];
@@ -98,40 +148,63 @@ static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSStri
 }
 static BOOL PhraseSaveSucceeded(id object,SEL selector) {return [objc_getAssociatedObject(object,&PhraseSaveResultKey) boolValue];}
 static void LoadLocalPhrases(id object,SEL selector,BOOL reload) {
+    if (!EnsureSettingsEngine()) {PreparePhraseDraft(object);ShowPhraseFailure(object,8,YES);return;}
+    BOOL loaded=[objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue];
+    NSArray *pending=loaded?@[]:[PhraseField(object,"m_abbrSetArrayAll") copy];
+    for (NSDictionary *row in pending) if (![row[@"type"] isEqual:@"add"]) {
+        ShowPhraseFailure(object,8,YES);
+        return;
+    }
     PhrasePathScope++;
-    @try {((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,selector,reload);}
+    @try {
+        ((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,selector,reload);
+        NSMutableArray *rows=PhraseField(object,"m_abbrSetArrayAll");
+        if (![rows isKindOfClass:NSMutableArray.class]) {ShowPhraseFailure(object,8,YES);return;}
+        for (NSDictionary *row in pending) {
+            BOOL exists=((BOOL(*)(id,SEL,id,id))objc_msgSend)(object,sel_registerName("isAbbrExist:abbrPhrase:"),row[@"abbrPy"],row[@"abbrPhrase"]);
+            if (exists) continue;
+            NSMutableDictionary *restored=[row mutableCopy];
+            [rows addObject:restored];
+            ((void(*)(id,SEL,id))objc_msgSend)(object,sel_registerName("addShowAbbrSetArray:"),restored);
+        }
+        [PhraseField(object,"m_abbrSetTableView") reloadData];
+        objc_setAssociatedObject(object,&PhraseLoadedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     @finally {PhrasePathScope--;}
+}
+static void LoadLocalPhraseEditor(id object,SEL selector) {
+    if (![objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue]) LoadLocalPhrases(object,sel_registerName("loadData:"),NO);
 }
 static void SaveLocalPhrases(id object,SEL selector) {
     PhraseSaveAttempted=YES;PhraseSaveStage=0;PhraseSystemError=0;
     PhrasePathScope++;PhraseSaveScope++;PhraseWriteSucceeded=NO;
     @try {
-        if (!SettingsEngineReady) PhraseFailure(1,nil);
-        else ((void(*)(id,SEL))OriginalPhraseSave)(object,selector);
+        if (!EnsureSettingsEngine()) PhraseFailure(1,nil);
+        else {
+            if (![objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue]) LoadLocalPhrases(object,sel_registerName("loadData:"),NO);
+            if (![objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue]) PhraseFailure(8,nil);
+            else ((void(*)(id,SEL))OriginalPhraseSave)(object,selector);
+        }
     }
     @finally {PhrasePathScope--;PhraseSaveScope--;}
     objc_setAssociatedObject(object,&PhraseSaveResultKey,@(PhraseWriteSucceeded),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!PhraseWriteSucceeded) {
-        Ivar ivar=class_getInstanceVariable([object class],"m_win");
-        NSWindow *window=ivar?object_getIvar(object,ivar):nil;
-        dispatch_async(dispatch_get_main_queue(),^{if (window.isVisible && !window.attachedSheet) {
-            NSAlert *alert=[NSAlert new];alert.messageText=[NSString stringWithFormat:@"自定义短语未保存（P%02lu）",(unsigned long)PhraseSaveStage];
-            alert.informativeText=@"刚才的修改还在当前列表中。请保留窗口，重试保存或手动备份这些修改。";
-            [alert addButtonWithTitle:@"好"];
-            [alert beginSheetModalForWindow:window completionHandler:nil];
-        }});
-    }
+    if (!PhraseWriteSucceeded) ShowPhraseFailure(object,PhraseSaveStage,NO);
 }
 static void InstallLocalPhrases(void) {
     Class manager=objc_getClass("SGAbbrManager");
     Method load=class_getInstanceMethod(manager,sel_registerName("loadData:"));
+    Method localLoad=class_getInstanceMethod(manager,sel_registerName("loadAbbrLocalData"));
+    Method exists=class_getInstanceMethod(manager,sel_registerName("isAbbrExist:abbrPhrase:"));
+    Method add=class_getInstanceMethod(manager,sel_registerName("addShowAbbrSetArray:"));
     Method save=class_getInstanceMethod(manager,sel_registerName("saveAbbrSetToFile"));
     Method path=class_getClassMethod(objc_getClass("SGAccsStatistician"),sel_registerName("getSynUserPath"));
     Method engine=class_getClassMethod(objc_getClass("SGEngineLifecycle"),sel_registerName("initWithImeVersion:compileTime:osVersion:sysPath:usrPath:initDiagnostics:"));
     Method write=class_getClassMethod(objc_getClass("SGAbbrSync"),sel_registerName("writeAbbrFromArray:toPath:"));
     Method change=class_getClassMethod(objc_getClass("SGInputCore"),sel_registerName("changeAbbr"));
-    if (!load || strcmp(method_getTypeEncoding(load),"v20@0:8B16") || !save || strcmp(method_getTypeEncoding(save),"v16@0:8") || !path || strcmp(method_getTypeEncoding(path),"@16@0:8")) _exit(79);
+    if (!load || strcmp(method_getTypeEncoding(load),"v20@0:8B16") || !localLoad || strcmp(method_getTypeEncoding(localLoad),"v16@0:8") || !save || strcmp(method_getTypeEncoding(save),"v16@0:8") || !path || strcmp(method_getTypeEncoding(path),"@16@0:8")) _exit(79);
+    if (!exists || strcmp(method_getTypeEncoding(exists),"B32@0:8@16@24") || !add || strcmp(method_getTypeEncoding(add),"v24@0:8@16")) _exit(79);
     OriginalPhraseLoad=method_setImplementation(load,(IMP)LoadLocalPhrases);
+    method_setImplementation(localLoad,(IMP)LoadLocalPhraseEditor);
     OriginalPhraseSave=method_setImplementation(save,(IMP)SaveLocalPhrases);
     OriginalSynUserPath=method_setImplementation(path,(IMP)LocalPhrasePath);
     if (!engine || strcmp(method_getTypeEncoding(engine),"B64@0:8@16@24@32@40@48^{?=iiiq}56")) _exit(79);
@@ -237,8 +310,14 @@ static void PruneAppearance(id controller) {
 @property(strong) NSTextField *windowLabel;
 @property BOOL pinned;
 @property(strong) NSTextField *status;
+@property(strong) NSTextField *guardHeading;
+@property(strong) NSButton *guardButton;
+@property(strong) NSTextField *backupHeading;
+@property(strong) NSButton *backupButton;
 - (void)changeTheme:(id)sender;
 - (void)changeWindowMode:(id)sender;
+- (void)openGuardSettings:(id)sender;
+- (void)openBackup:(id)sender;
 @end
 static NSDictionary *WindowPreferences(void) {
     return [NSDictionary dictionaryWithContentsOfFile:[ProfileRoot() stringByAppendingPathComponent:@"LocalWindowPreferences.plist"]] ?: @{};
@@ -283,8 +362,48 @@ static void ApplySettingsAppearance(void) {
         self.status.frame=NSMakeRect(0,0,300,18); self.status.font=self.themeLabel.font;
         self.status.identifier=@"haogouInterfaceSaveStatus";self.status.hidden=YES;
         self.status.textColor=NSColor.systemRedColor;
+        self.guardHeading=[NSTextField labelWithString:@"输入源保持"];
+        self.guardHeading.frame=NSMakeRect(0,0,104,18);self.guardHeading.font=self.heading.font;
+        self.guardButton=[NSButton buttonWithTitle:@"按应用设置…" target:self action:@selector(openGuardSettings:)];
+        self.guardButton.frame=NSMakeRect(0,0,156,26);self.guardButton.identifier=@"haogouInputSourceGuard";
+        self.backupHeading=[NSTextField labelWithString:@"用户数据"];
+        self.backupHeading.frame=NSMakeRect(0,0,104,18);self.backupHeading.font=self.heading.font;
+        self.backupButton=[NSButton buttonWithTitle:@"备份与恢复…" target:self action:@selector(openBackup:)];
+        self.backupButton.frame=NSMakeRect(0,0,156,26);self.backupButton.identifier=@"haogouDataBackup";
     }
     return self;
+}
+- (void)openGuardSettings:(id)sender {
+    __weak HaoGouInterfaceSettings *weakSelf=self;
+    HaoGouOpenGuardSettings(^(NSError *error){
+        if (!error) return;
+        HaoGouInterfaceSettings *settings=weakSelf;
+        if (!settings) return;
+        settings.status.stringValue=@"无法打开输入源保持设置";settings.status.hidden=NO;
+        NSNumber *page=objc_getAssociatedObject(Object(ActiveSettingsController,"m_panel"),&CurrentPageKey);
+        if (page.integerValue==1 && objc_getAssociatedObject(ActiveSettingsController,&InterfaceSettingsKey)==settings) ArrangePage(ActiveSettingsController,1,NO);
+    });
+}
+- (void)openBackup:(id)sender {
+    NSWindow *panel=Object(ActiveSettingsController,"m_panel");
+    for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && window.canBecomeKeyWindow) {
+        self.status.stringValue=@"请先保存并关闭其他编辑窗口";self.status.hidden=NO;
+        ArrangePage(ActiveSettingsController,1,NO);return;
+    }
+    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    NSURL *url=[NSURL fileURLWithPath:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
+    NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
+#ifdef HAOGOU_TEST_SANDBOX
+    configuration.activates=NO;
+#endif
+    self.backupButton.enabled=NO;
+    __weak HaoGouInterfaceSettings *weakSelf=self;
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
+        dispatch_async(dispatch_get_main_queue(),^{
+            HaoGouInterfaceSettings *settings=weakSelf;settings.backupButton.enabled=YES;
+            if (error) {settings.status.stringValue=@"无法打开备份与恢复";settings.status.hidden=NO;ArrangePage(ActiveSettingsController,1,NO);}
+        });
+    }];
 }
 - (void)changeTheme:(id)sender {
     NSError *error=nil;
@@ -322,6 +441,7 @@ static void ApplySettingsAppearance(void) {
 @property(strong) NSTextField *todayLabel;
 @property(strong) NSTextField *totalLabel;
 @property(strong) NSTextField *footnote;
+@property(strong) HaoGouStatisticsHeatmap *heatmap;
 - (void)refresh;
 @end
 @implementation SGOfflineStatisticsView
@@ -341,13 +461,16 @@ static void ApplySettingsAppearance(void) {
         self.total=[self label:@"—" frame:NSZeroRect size:40];
         self.today.font=[NSFont monospacedDigitSystemFontOfSize:40 weight:NSFontWeightMedium];
         self.total.font=self.today.font;
-        self.footnote=[self label:@"沿用输入法的计字规则，记录保存在本机。" frame:NSZeroRect size:12];
+        self.footnote=[self label:@"安装于：—" frame:NSZeroRect size:11];
+        self.footnote.textColor=NSColor.secondaryLabelColor;
+        self.heatmap=[[HaoGouStatisticsHeatmap alloc] initWithFrame:NSZeroRect];
+        [self addSubview:self.heatmap];
         self.status=[self label:@"切换到好狗输入法后更新。" frame:NSZeroRect size:12];
         self.status.textColor=NSColor.secondaryLabelColor;
         __weak SGOfflineStatisticsView *weakSelf=self;
         id observer=[[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             weakSelf.saveFailed=![note.userInfo[@"saved"] boolValue];
-            if (weakSelf.saveFailed) weakSelf.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
+            if (weakSelf.saveFailed) {weakSelf.status.hidden=NO;weakSelf.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";}
             else [weakSelf refresh];
         }];
         objc_setAssociatedObject(self,&SaveStatusObserverKey,observer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -365,8 +488,10 @@ static void ApplySettingsAppearance(void) {
     self.totalLabel.frame=NSMakeRect(right,height-100,column,22);
     self.today.frame=NSMakeRect(margin,height-151,column,48);
     self.total.frame=NSMakeRect(right,height-151,column,48);
-    self.footnote.frame=NSMakeRect(margin,height-201,width-2*margin,20);
-    self.status.frame=NSMakeRect(margin,height-225,width-2*margin,20);
+    CGFloat chartHeight=HaoGouStatisticsHeatmapHeight(width-2*margin);
+    self.heatmap.frame=NSMakeRect(margin,height-160-chartHeight,width-2*margin,chartHeight);
+    self.footnote.frame=NSMakeRect(margin,height-186-chartHeight,width-2*margin,20);
+    self.status.frame=NSMakeRect(margin,height-208-chartHeight,width-2*margin,20);
     HaoGouFitNumber(self.today,self.today.stringValue);
     HaoGouFitNumber(self.total,self.total.stringValue);
 }
@@ -380,18 +505,28 @@ static void ApplySettingsAppearance(void) {
     NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
     NSNumber *total=snapshot[@"total"], *today=snapshot[@"today"];
     if (![total isKindOfClass:[NSNumber class]] || ![today isKindOfClass:[NSNumber class]]) return;
-    NSDateFormatter *day=[NSDateFormatter new]; day.dateFormat=@"yyyy-MM-dd";
-    NSString *currentDay=[day stringFromDate:NSDate.date];
+    NSDate *now=NSDate.date;
+    NSString *currentDay=HaoGouStatisticsDayKey(now);
     if (![snapshot[@"day"] isEqualToString:currentDay]) today=@0;
     NSNumberFormatter *number=[NSNumberFormatter new]; number.numberStyle=NSNumberFormatterDecimalStyle;
     HaoGouFitNumber(self.today,[number stringFromNumber:today]);
     HaoGouFitNumber(self.total,[number stringFromNumber:total]);
-    NSDate *updated=snapshot[@"updated"];
-    if ([updated isKindOfClass:[NSDate class]]) {
-        NSDateFormatter *clock=[NSDateFormatter new]; clock.dateFormat=@"HH:mm:ss";
-        self.status.stringValue=[NSString stringWithFormat:@"最近更新：%@",[clock stringFromDate:updated]];
+    NSDictionary *history=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(path)];
+    NSDate *installed=[history[@"installedAt"] isKindOfClass:NSDate.class]?history[@"installedAt"]:nil;
+    if(installed){
+        NSDateFormatter *format=[NSDateFormatter new];format.locale=[[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"];
+        format.calendar=[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];format.dateFormat=@"yyyy年M月d日";
+        self.footnote.stringValue=[NSString stringWithFormat:@"安装于：%@",[format stringFromDate:installed]];
     }
-    if (self.saveFailed) self.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
+    NSMutableDictionary *daily=[history[@"daily"] isKindOfClass:NSDictionary.class]?[history[@"daily"] mutableCopy]:[NSMutableDictionary dictionary];
+    NSString *snapshotDay=snapshot[@"day"];
+    NSNumber *historicalCount=HaoGouStatisticsValidDay(snapshotDay)?daily[snapshotDay]:nil;
+    if(HaoGouStatisticsValidDay(snapshotDay) &&
+       (![historicalCount isKindOfClass:NSNumber.class] || [snapshot[@"today"] compare:historicalCount]==NSOrderedDescending))
+        daily[snapshotDay]=snapshot[@"today"];
+    [self.heatmap updateDaily:daily installationDate:installed now:now];
+    self.status.hidden=!self.saveFailed;
+    if(self.saveFailed)self.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
 }
 @end
 
@@ -445,6 +580,8 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
         if (settings) {
             Row(rows,settings.heading,{settings.themeLabel,settings.choices},NO,34);
             Row(rows,nil,{settings.windowLabel,settings.windowChoices},NO,34);
+            Row(rows,settings.guardHeading,{settings.guardButton},YES,34);
+            Row(rows,settings.backupHeading,{settings.backupButton},YES,34);
             if (!settings.status.hidden) Row(rows,nil,{settings.status});
         }
         Row(rows,Label(root,@"默认状态"),{Label(root,@"中英文"),Popup(root,@"中英文")},settings!=nil);
@@ -529,6 +666,24 @@ static NSView *NativePage(id controller,NSInteger index) {
     if (index==3) return Object(controller,"m_viewadvance");
     return Object(Object(controller,"commonViewViewController"),"view");
 }
+static NSImage *StatisticsToolbarImage(BOOL selected) {
+    NSImage *image=[NSImage imageWithSystemSymbolName:@"chart.bar" accessibilityDescription:@"字数统计"];
+    NSColor *color=[(selected?NSColor.controlAccentColor:NSColor.secondaryLabelColor) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    NSImageSymbolConfiguration *configuration=[NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightRegular];
+    configuration=[configuration configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
+    image=[image imageWithSymbolConfiguration:configuration];
+    [image setTemplate:NO];
+    return image;
+}
+static void SyncToolbarSelection(id controller,NSInteger index) {
+    NSToolbar *toolbar=Object(controller,"m_toolbar");
+    if (index<0 || index>3 || index>=toolbar.items.count) return;
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("refreshToolbaritemWillSwitchToIndex:"),index);
+    NSToolbarItem *statistics=Object(controller,"itemUser");
+    NSWindow *panel=Object(controller,"m_panel");
+    [panel.effectiveAppearance performAsCurrentDrawingAppearance:^{statistics.image=StatisticsToolbarImage(index==0);}];
+    toolbar.selectedItemIdentifier=toolbar.items[index].itemIdentifier;
+}
 static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
     NSWindow *panel=Object(controller,"m_panel");
     if (!panel) return;
@@ -544,7 +699,7 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
         objc_setAssociatedObject(panel,&ViewportKey,scroll,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     CGFloat width=MAX(SettingsContentWidth,panel.contentView.bounds.size.width);
-    CGFloat natural=index==0?240:CompactNativePage(document,index,width,0);
+    CGFloat natural=index==0?216+HaoGouStatisticsHeatmapHeight(width-56):CompactNativePage(document,index,width,0);
     NSValue *userSize=objc_getAssociatedObject(panel,&UserWindowSizeKey);
     if (resizeWindow) {
         NSSize size=userSize?userSize.sizeValue:NSMakeSize(width,natural);
@@ -554,13 +709,13 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
     }
     if (panel.contentView!=scroll) {scroll.documentView=nil;panel.contentView=scroll;}
     width=MAX(1,scroll.contentSize.width);
-    if (index==0) document.frame=NSMakeRect(0,0,width,MAX(240,scroll.contentSize.height));
+    if (index==0) document.frame=NSMakeRect(0,0,width,MAX(216+HaoGouStatisticsHeatmapHeight(width-56),scroll.contentSize.height));
     else CompactNativePage(document,index,width,scroll.contentSize.height);
     scroll.documentView=document;document.hidden=NO;document.needsLayout=YES;
     [scroll tile];
     CGFloat tiledWidth=scroll.contentSize.width;
     if (tiledWidth>0 && fabs(document.frame.size.width-tiledWidth)>.5) {
-        if (index==0) document.frame=NSMakeRect(0,0,tiledWidth,MAX(240,scroll.contentSize.height));
+        if (index==0) document.frame=NSMakeRect(0,0,tiledWidth,MAX(216+HaoGouStatisticsHeatmapHeight(tiledWidth-56),scroll.contentSize.height));
         else CompactNativePage(document,index,tiledWidth,scroll.contentSize.height);
     }
     objc_setAssociatedObject(panel,&CurrentPageKey,@(index),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -576,6 +731,7 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
         panel.level=pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
         panel.hidesOnDeactivate=NO;
     }
+    SyncToolbarSelection(controller,index);
     ArrangingWindow=previous;
 }
 static void ShowStatistics(id controller) {
@@ -584,13 +740,16 @@ static void ShowStatistics(id controller) {
     ArrangingWindow=before;
     SGOfflineStatisticsView *view=objc_getAssociatedObject(controller,&StatisticsViewKey);
     if (!view) {
-        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,240)];
+        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,410)];
         objc_setAssociatedObject(controller,&StatisticsViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [view refresh];PruneWindows();ArrangePage(controller,0,YES);
 }
 static void SwitchTab(id self, SEL selector, NSInteger index) {
     if (index<0 || index>3) return;
+    NSToolbar *toolbar=Object(self,"m_toolbar");
+    if (index>=toolbar.items.count) return;
+    toolbar.selectedItemIdentifier=toolbar.items[index].itemIdentifier;
     if (index==0) { ShowStatistics(self); return; }
     BOOL before=ArrangingWindow;ArrangingWindow=YES;
     ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(self,selector,index);
@@ -598,6 +757,22 @@ static void SwitchTab(id self, SEL selector, NSInteger index) {
     PruneAppearance(self);
     PruneWindows();
     ArrangePage(self,index,YES);
+}
+static void SwitchToolbarItem(id self,SEL selector,id sender) {
+    NSToolbar *toolbar=Object(self,"m_toolbar");
+    NSUInteger index=[toolbar.items indexOfObjectIdenticalTo:sender];
+    if (index>=4) return;
+    NSWindow *panel=Object(self,"m_panel");
+    NSNumber *page=objc_getAssociatedObject(panel,&CurrentPageKey);
+    NSScrollView *viewport=objc_getAssociatedObject(panel,&ViewportKey);
+    NSView *document=index==0?objc_getAssociatedObject(self,&StatisticsViewKey):NativePage(self,index);
+    // Statistics uses the native common page for preparation, so its native index can remain 1.
+    if (page && page.unsignedIntegerValue==index && document && !document.hidden &&
+        panel.contentView==viewport && viewport.documentView==document) {
+        SyncToolbarSelection(self,index);
+        return;
+    }
+    SwitchTab(self,sel_registerName("toolbarWillSwitchToIndex:"),index);
 }
 static void RefreshTab(id self, SEL selector, int index) {
     if (index==4 || index==5) return;
@@ -619,10 +794,7 @@ static void InitPage(id self, SEL selector) {
     NSToolbarItem *statistics=Object(self,"itemUser");
     if ([statistics isKindOfClass:[NSToolbarItem class]]) {
         statistics.label=@"字数统计"; statistics.paletteLabel=@"字数统计"; statistics.toolTip=@"查看本地每日和累计字数";
-        NSImage *icon=[NSImage imageWithSystemSymbolName:@"chart.bar" accessibilityDescription:@"字数统计"];
-        icon=[icon imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightRegular]];
-        [icon setTemplate:YES];
-        statistics.image=icon;
+        statistics.image=StatisticsToolbarImage(NO);
     }
     NSToolbarItem *cross=Object(self,"itemCrossDevice");
     NSToolbarItem *appearance=Object(self,"itemFacade");
@@ -635,7 +807,7 @@ static void InitPage(id self, SEL selector) {
     if (!objc_getAssociatedObject(self,&InterfaceSettingsKey)) {
         HaoGouInterfaceSettings *settings=[HaoGouInterfaceSettings new];
         NSView *common=NativePage(self,1);
-        for (NSView *view in @[settings.heading,settings.themeLabel,settings.choices,settings.windowLabel,settings.windowChoices,settings.status]) [common addSubview:view];
+        for (NSView *view in @[settings.heading,settings.themeLabel,settings.choices,settings.windowLabel,settings.windowChoices,settings.guardHeading,settings.guardButton,settings.backupHeading,settings.backupButton,settings.status]) [common addSubview:view];
         objc_setAssociatedObject(self,&InterfaceSettingsKey,settings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     ApplyWindowMode(panel,[WindowPreferences()[@"pinned"] boolValue]);
@@ -667,14 +839,14 @@ static void InitPage(id self, SEL selector) {
     objc_setAssociatedObject(self,&StatisticsTimerKey,timer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PruneWindows();
     if ([[NSProcessInfo processInfo].environment[@"SGOFF_SETTINGS_TAB"] isEqualToString:@"0"]) {
-        toolbar.selectedItemIdentifier=statistics.itemIdentifier;
-        ShowStatistics(self);
+        SwitchTab(self,sel_registerName("toolbarWillSwitchToIndex:"),0);
     }
     NSInteger initial=[[NSProcessInfo processInfo].environment[@"SGOFF_SETTINGS_TAB"] isEqualToString:@"0"]?0:1;
     dispatch_async(dispatch_get_main_queue(),^{OpenRequestedTab(HasExplicitOpenRequest?RequestedTab:initial);});
 }
 static BOOL OpenRequestedTab(NSInteger index) {
     RequestedTab=index==0?0:1;
+    EnsureSettingsEngine();
     id controller=ActiveSettingsController;
     if (!controller) {
         id delegate=NSApp.delegate;
@@ -685,8 +857,6 @@ static BOOL OpenRequestedTab(NSInteger index) {
         controller=ActiveSettingsController;
     }
     if (!controller) return NO;
-    NSToolbar *toolbar=Object(controller,"m_toolbar");
-    if (toolbar.items.count>RequestedTab) toolbar.selectedItemIdentifier=toolbar.items[RequestedTab].itemIdentifier;
     SwitchTab(controller,sel_registerName("toolbarWillSwitchToIndex:"),RequestedTab);
     NSWindow *panel=Object(controller,"m_panel");
     [NSApp activateIgnoringOtherApps:YES];
@@ -732,9 +902,56 @@ __attribute__((constructor)) static void CustomizePreferences(void) {
     Method animation=class_getInstanceMethod(cls,sel_registerName("getAnimationRc:"));
     if (!animation || strcmp(method_getTypeEncoding(animation),"{CGRect={CGPoint=dd}{CGSize=dd}}48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")!=0) _exit(75);
     OriginalAnimationRect=method_setImplementation(animation,(IMP)FixedAnimationRect);
+    Method toolbarAction=class_getInstanceMethod(cls,sel_registerName("toolBarSwitch:"));
+    if (!toolbarAction || strcmp(method_getTypeEncoding(toolbarAction),"v24@0:8@16")!=0) _exit(75);
+    class_replaceMethod(cls,sel_registerName("toolBarSwitch:"),(IMP)SwitchToolbarItem,method_getTypeEncoding(toolbarAction));
     OriginalSwitchTab=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("toolbarWillSwitchToIndex:")),(IMP)SwitchTab);
     OriginalInitPage=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("initLoadPage")),(IMP)InitPage);
     OriginalRefreshTab=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("refreshTab:")),(IMP)RefreshTab);
     Class service=objc_getClass("SGKernelService");
     OriginalRegisterProviders=method_setImplementation(class_getInstanceMethod(service,sel_registerName("registerAllHostProviders")),(IMP)RegisterLocalProviders);
+}
+
+// ---- 新设置界面使用的运行时入口（见 preferences_runtime.h） ----
+#import "preferences_runtime.h"
+extern "C" {
+id HaoGouPrefsController(void) { return ActiveSettingsController; }
+static SGOfflineStatisticsView *NewStatisticsView(void) {
+    id controller=ActiveSettingsController;
+    SGOfflineStatisticsView *view=controller?objc_getAssociatedObject(controller,&StatisticsViewKey):nil;
+    if (!view && controller) {
+        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,410)];
+        objc_setAssociatedObject(controller,&StatisticsViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return view;
+}
+NSView *HaoGouPrefsStatisticsView(void) { return NewStatisticsView(); }
+CGFloat HaoGouPrefsStatisticsHeight(CGFloat width) { return 216+HaoGouStatisticsHeatmapHeight(width-56); }
+void HaoGouPrefsRefreshStatistics(void) { [NewStatisticsView() refresh]; }
+BOOL HaoGouPrefsDarkTheme(void) { return [HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"]; }
+BOOL HaoGouPrefsSetDarkTheme(BOOL dark) {
+    NSError *error=nil;
+    BOOL saved=HaoGouApplyLocalSettings(@{@"theme":dark?@"2":@"1"},&error);
+    if (saved) ApplySettingsAppearance();
+    return saved;
+}
+void HaoGouPrefsOpenGuard(void (^completion)(NSString *)) {
+    HaoGouOpenGuardSettings(^(NSError *error){ completion(error?@"无法打开输入源保持设置":nil); });
+}
+void HaoGouPrefsOpenBackup(void (^completion)(NSString *)) {
+    NSWindow *panel=Object(ActiveSettingsController,"m_panel");
+    for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && window.canBecomeKeyWindow) {
+        completion(@"请先保存并关闭其他编辑窗口");return;
+    }
+    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    NSURL *url=[NSURL fileURLWithPath:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
+    NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
+#ifdef HAOGOU_TEST_SANDBOX
+    configuration.activates=NO;
+#endif
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
+        dispatch_async(dispatch_get_main_queue(),^{ completion(error?@"无法打开备份与恢复":nil); });
+    }];
+}
+NSString *HaoGouPrefsProfileRoot(void) { return ProfileRoot(); }
 }

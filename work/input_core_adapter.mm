@@ -2,6 +2,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "local_settings.h"
+#include <dlfcn.h>
 
 NSString *const HaoGouCoreErrorDomain=@"dev.haogou.core";
 
@@ -140,7 +141,7 @@ static void Action(id receiver,const char *selector) {
     }
     self.selectionAvailable=NO;
     if (!((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(self.nativeEngine,sel_registerName("selectCandidateAtIndex:"),index)) {
-        Fail(error,HaoGouCoreInputRejected,@"The native engine could not select this candidate.");
+        Fail(error,HaoGouCoreCommitNotReady,@"The native engine has not requested a commit. Composition may have advanced; query candidates or continue input.");
         return nil;
     }
     id committed=Object(self.nativeEngine,"committedText");
@@ -162,7 +163,18 @@ static void Action(id receiver,const char *selector) {
 }
 - (BOOL)saveLearningWithError:(NSError **)error {
     if (!MainThread(error)) return NO;
+    auto begin=reinterpret_cast<void(*)()>(dlsym(RTLD_DEFAULT,"HaoGouSaveGuardBegin"));
+    auto failure=reinterpret_cast<int(*)()>(dlsym(RTLD_DEFAULT,"HaoGouSaveGuardTakeFailure"));
+    if (!begin || !failure) return Fail(error,HaoGouCoreUnavailable,@"The native persistence guard is unavailable.");
+    begin();
     Action(self.nativeEngine,"syncSaveUsrDict");
+    int code=failure();
+    if (code) {
+        if (error) *error=[NSError errorWithDomain:HaoGouCoreErrorDomain code:HaoGouCorePersistenceFailed userInfo:@{
+            NSLocalizedDescriptionKey:@"A protected local dictionary replacement failed. The save can be retried.",
+            NSUnderlyingErrorKey:[NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil]}];
+        return NO;
+    }
     return YES;
 }
 - (NSDictionary<NSString *,NSString *> *)inputConfigurationWithError:(NSError **)error {

@@ -44,12 +44,19 @@ def remove_settings_resource(name):
 def verify(app=project.APP):
     import network_policy
     app = Path(app)
-    settings = app / "Contents" / (project.CONFIG["settings_name"] + ".app")
+    settings = project.settings_bundle(app)
     contents, resources = app / "Contents", app / "Contents/Resources"
     if any((contents / name).exists() for name in REMOVED_ROOT_COMPONENTS):
         raise RuntimeError("A removed auxiliary program is bundled again")
     if {p.name for p in contents.glob("*.app")} != {settings.name}:
         raise RuntimeError("Unexpected nested application in the offline bundle")
+    metadata=plistlib.loads((contents/"Info.plist").read_bytes())
+    if tuple(map(int,metadata["HaoGouProjectVersion"].split('.'))) >= (0,5,26):
+        if {p.name for p in (contents/"Helpers").iterdir()} != {"HaoGouInputGuard.app","HaoGouBackup.app"}:
+            raise RuntimeError("Unexpected helper in the offline bundle")
+        backup=plistlib.loads((contents/"Helpers/HaoGouBackup.app/Contents/Info.plist").read_bytes())
+        if metadata.get("HaoGouDataBackupProtocol") != 1 or backup.get("HaoGouBackupSource") != project.CONFIG["input_source_identifier"]:
+            raise RuntimeError("Backup helper identity or data protocol does not match the host")
     if any((resources / name).exists() for name in REMOVED_MAIN_RESOURCES | network_policy.REMOVED_RESOURCES):
         raise RuntimeError("A removed resource is bundled again")
     if {p.name for p in (resources / "Skins").iterdir()} != RETAINED_SKINS:
@@ -59,8 +66,8 @@ def verify(app=project.APP):
             raise RuntimeError("A retained local theme variant is missing")
     if any(remove_settings_resource(p.name) for p in (settings / "Contents/Resources").iterdir()):
         raise RuntimeError("An account or sync resource is bundled again")
-    for bundle, executable, library in [(app, project.CONFIG["name"], "HaoGou.dylib"),
-                                      (settings, project.CONFIG["settings_name"], "HaoGouPrefs.dylib")]:
+    for bundle, executable, library in [(app, project.executable(app).name, "HaoGou.dylib"),
+                                      (settings, project.executable(settings).name, "HaoGouPrefs.dylib")]:
         required={library}
         version=plistlib.loads((app/"Contents/Info.plist").read_bytes())["HaoGouProjectVersion"]
         if bundle==app and tuple(map(int,version.split('.'))) >= (0,5,4): required.add("HaoGouCoreBridge.dylib")

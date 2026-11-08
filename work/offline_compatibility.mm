@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include <memory>
+#include <atomic>
 #include <initializer_list>
 #include <pwd.h>
 #include <sandbox.h>
@@ -10,6 +11,11 @@
 #import <objc/message.h>
 #import "statistics_storage.h"
 #import "offline_network.h"
+#import "input_source_guard_client.h"
+#import "data_access_lock.h"
+#ifndef SG_OFF_PREFERENCES
+#import "input_core_adapter.h"
+#endif
 #ifdef HAOGOU_TEST_SANDBOX
 #import "test_isolation.h"
 #endif
@@ -18,6 +24,22 @@ static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
 static IMP OriginalDeactivateServer;
 static HaoGouStatisticsWriter *StatisticsWriter;
+static std::atomic_bool StatisticsSaveFailed(false);
+static int DataAccessDescriptor=-1;
+static pid_t BackupPreparedHelperPID;
+static CFAbsoluteTime BackupPreparedAt;
+static BOOL ValidBackupRequest(NSNotification *note) {
+    NSString *request=note.userInfo[@"request"];
+    NSNumber *pid=note.userInfo[@"pid"];
+    if (![request isKindOfClass:NSString.class] || ![[NSUUID alloc] initWithUUIDString:request] ||
+        ![pid isKindOfClass:NSNumber.class] || pid.intValue<=1 || ![note.userInfo[@"source"] isEqual:HAOGOU_INPUT_SOURCE]) return NO;
+    NSString *host=NSBundle.mainBundle.bundlePath;
+#ifdef SG_OFF_PREFERENCES
+    host=host.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+#endif
+    NSRunningApplication *helper=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+    return [helper.bundleURL.path isEqual:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
+}
 static IMP OriginalStatisticsPopoverLoad;
 static NSUInteger SettingsRequestGeneration;
 static NSString *SettingsRequestID;
@@ -234,16 +256,16 @@ static void InstallStatisticsPopover(void) {
 static void QueueLocalStatistics(void) {
     Class stats=objc_getClass("SGEngineStats");
     if (!stats) return;
+    NSDate *now=NSDate.date;
     NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)((id)stats,sel_registerName("totalInput"));
-    NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)((id)stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
+    NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)((id)stats,sel_registerName("wordCountByDay:"),(long)now.timeIntervalSince1970);
     if (total<0 || today<0) return;
     id config=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputConfig"),sel_registerName("sharedInstance"));
     NSString *prefs=((id(*)(id,SEL))objc_msgSend)(config,sel_registerName("preferencefilePath"));
     NSString *path=[[prefs stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
     if (!path) return;
-    NSDateFormatter *format=[NSDateFormatter new]; format.dateFormat=@"yyyy-MM-dd";
-    NSString *day=[format stringFromDate:NSDate.date];
-    [StatisticsWriter enqueueSnapshot:@{@"total":@(total),@"today":@(today),@"day":day,@"updated":NSDate.date} toPath:path];
+    NSString *day=HaoGouStatisticsDayKey(now);
+    [StatisticsWriter enqueueSnapshot:@{@"total":@(total),@"today":@(today),@"day":day,@"updated":now} toPath:path];
 }
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
     ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
@@ -318,6 +340,14 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         struct passwd *owner = getpwuid(getuid());
         if (!owner || !owner->pw_dir) _exit(70);
         NSString *home = [NSString stringWithUTF8String:owner->pw_dir];
+#ifdef HAOGOU_TEST_SANDBOX
+        NSString *dataRoot=[home stringByAppendingPathComponent:@"Library/Application Support/" HAOGOU_TEST_NAMESPACE];
+#else
+        NSString *dataRoot=[home stringByAppendingPathComponent:@"Library/Application Support/HaoGouInput"];
+#endif
+        if (![NSFileManager.defaultManager createDirectoryAtPath:dataRoot withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil]) _exit(79);
+        DataAccessDescriptor=HaoGouOpenDataLock(dataRoot.fileSystemRepresentation,0);
+        if (DataAccessDescriptor<0) _exit(79);
         NSString *support = [home stringByAppendingPathComponent:@"Library/Application Support/Sogou"];
         NSString *appData = [home stringByAppendingPathComponent:@"Library/Application Support/com.sogou.inputmethod.sogou"];
         NSString *prefs = [home stringByAppendingPathComponent:@"Library/Preferences/com.sogou"];
@@ -356,6 +386,21 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         HaoGouTestSandboxReady();
 #endif
         DisableSystemAddressBook();
+        [NSDistributedNotificationCenter.defaultCenter addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".quitForDataBackup"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            NSNumber *target=note.userInfo[@"target"];
+            if (!ValidBackupRequest(note) || ![target isKindOfClass:NSNumber.class] || target.intValue!=getpid()) return;
+#ifndef SG_OFF_PREFERENCES
+            if (BackupPreparedHelperPID!=[note.userInfo[@"pid"] intValue] || CFAbsoluteTimeGetCurrent()-BackupPreparedAt>10) return;
+#ifndef HAOGOU_TEST_SANDBOX
+            TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
+            NSString *identifier=source?(__bridge NSString *)TISGetInputSourceProperty(source,kTISPropertyInputSourceID):nil;
+            BOOL inactive=identifier && ![identifier isEqual:HAOGOU_INPUT_SOURCE];
+            if (source) CFRelease(source);
+            if (!inactive) return;
+#endif
+#endif
+            [NSApp terminate:nil];
+        }];
         Class settings = objc_getClass("SGInputConfig");
         Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));
         if (!getter) _exit(71);
@@ -364,12 +409,36 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         InstallCountOnlyStatusView();
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){HaoGouResumeInputGuard();}];
         StatisticsWriter=[[HaoGouStatisticsWriter alloc] initWithCompletion:^(BOOL saved){
+            StatisticsSaveFailed.store(!saved);
             [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil
                 userInfo:@{@"saved":@(saved)} deliverImmediately:YES];
         }];
         [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationWillTerminateNotification object:nil queue:nil usingBlock:^(NSNotification *notification){
             [StatisticsWriter waitUntilIdleBeforeDate:[NSDate dateWithTimeIntervalSinceNow:2]];
+        }];
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".prepareDataBackup"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            NSString *request=note.userInfo[@"request"];
+            if (!ValidBackupRequest(note)) return;
+            TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
+            NSString *identifier=source?(__bridge NSString *)TISGetInputSourceProperty(source,kTISPropertyInputSourceID):nil;
+            BOOL inactive=identifier && ![identifier isEqual:HAOGOU_INPUT_SOURCE];
+            if (source) CFRelease(source);
+#ifdef HAOGOU_TEST_SANDBOX
+            inactive=YES;
+#endif
+            BOOL saved=NO;
+            if (inactive) {
+                HaoGouInputCore *core=[HaoGouInputCore attachWithError:nil];
+                saved=core && [core saveLearningWithError:nil];
+                QueueLocalStatistics();
+                saved=[StatisticsWriter waitUntilIdleBeforeDate:[NSDate dateWithTimeIntervalSinceNow:2]] && saved && !StatisticsSaveFailed.load();
+            }
+            BackupPreparedHelperPID=saved?[note.userInfo[@"pid"] intValue]:0;
+            BackupPreparedAt=CFAbsoluteTimeGetCurrent();
+            [NSDistributedNotificationCenter.defaultCenter postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".dataBackupPrepared"] object:nil
+                userInfo:@{@"request":request,@"saved":@(saved),@"pid":@(getpid())} deliverImmediately:YES];
         }];
         InstallStatisticsPopover();
         Method taskRegistration=class_getInstanceMethod(objc_getClass("SGNotificationListenerManager"),sel_registerName("checkSogouTaskManagerPlist"));

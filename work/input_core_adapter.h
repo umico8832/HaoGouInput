@@ -11,6 +11,8 @@ typedef NS_ENUM(NSInteger, HaoGouCoreError) {
     HaoGouCoreInputRejected,
     HaoGouCoreCandidateOutOfRange,
     HaoGouCoreInvalidResult,
+    HaoGouCorePersistenceFailed,
+    HaoGouCoreCommitNotReady = 8,
 };
 
 // The native runtime owns composition and learning state. Use this facade in that
@@ -22,10 +24,12 @@ typedef NS_ENUM(NSInteger, HaoGouCoreError) {
 - (BOOL)appendInput:(NSString *)input error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)deleteBackwardWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSArray<NSString *> *)candidatesWithError:(NSError * _Nullable * _Nullable)error;
+// CommitNotReady means no host commit was requested. Native composition may have
+// advanced; query candidates and continue selecting without learning yet.
 - (nullable NSString *)selectCandidateAtIndex:(NSUInteger)index error:(NSError * _Nullable * _Nullable)error;
 - (BOOL)learnSelectionWithError:(NSError * _Nullable * _Nullable)error;
-// A successful return means the native synchronous save was invoked; disk
-// persistence is verified separately by restarting an isolated test process.
+// Reports protected dictionary replacement failures. A successful return does
+// not certify persistence paths for which the native engine exposes no result.
 - (BOOL)saveLearningWithError:(NSError * _Nullable * _Nullable)error;
 - (nullable NSDictionary<NSString *, NSString *> *)inputConfigurationWithError:(NSError * _Nullable * _Nullable)error;
 - (BOOL)applyLocalSettings:(NSDictionary<NSString *,NSString *> *)changes error:(NSError * _Nullable * _Nullable)error;

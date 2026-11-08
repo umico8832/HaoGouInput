@@ -275,7 +275,7 @@ def main():
     frameworks.mkdir()
     from run_core_adapter_tests import build_bridge
     bridge=build_bridge(frameworks/"HaoGouCoreBridge.dylib")
-    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib","-Wl,-needed_library,"+str(bridge),"-Wl,-rpath,@loader_path",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),str(ROOT/"local_settings.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
+    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib","-Wl,-needed_library,"+str(bridge),"-Wl,-rpath,@loader_path",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),str(ROOT/"dictionary_save_guard.mm"),str(ROOT/"local_settings.mm"),str(ROOT/"input_source_guard_client.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
     removed = []
     for p in list((DEST / "Contents").iterdir()):
         if p.suffix==".app" or p.name in component_policy.REMOVED_ROOT_COMPONENTS | {"CodeResources", "_CodeSignature"}:
@@ -309,6 +309,7 @@ def main():
     # Preserve native version metadata while versioning the wrapper separately.
     data["HaoGouProjectVersion"] = project.CONFIG["version"]
     data["HaoGouProjectBuild"] = project.CONFIG["build_number"]
+    data["HaoGouDataBackupProtocol"] = 1
     data["LSMinimumSystemVersion"] = project.CONFIG["minimum_macos"]
     data["CFBundleIconFile"] = "HaoGou.icns"
     data["InputMethodConnectionName"] = project.CONFIG["connection_name"]
@@ -335,6 +336,12 @@ def main():
     shutil.copy2(assets/"HaoGouMenu.pdf",resources/"menubarpinyin.pdf")
     import build_preferences
     build_preferences.build(project.SETTINGS,"SGOff")
+    import build_input_source_guard
+    guard=build_input_source_guard.compile_app(DEST/"Contents/Helpers/HaoGouInputGuard.app",project.CONFIG["input_source_identifier"])
+    import build_backup
+    build_backup.compile_app(DEST/"Contents/Helpers/HaoGouBackup.app",project.CONFIG["input_source_identifier"])
+    data=plistlib.loads(info.read_bytes());data["HaoGouGuardValidated"]=guard["validated"]
+    info.write_bytes(plistlib.dumps(data,sort_keys=False))
     component_policy.verify(DEST)
     if "SogouPreference.app" in removed: removed.remove("SogouPreference.app")
     subprocess.run(["codesign","--force","--sign","-","--options","0","--timestamp=none",str(frameworks/"HaoGou.dylib")],check=True)
