@@ -44,7 +44,7 @@
 | `upgrade-plan`、`upgrade`、`rollback` | 安装计划、更新与回退，见[安装与清理](install-and-cleanup.md) |
 | `source-package`、`git-setup`、`check-docs` | 源码归档、Git 钩子配置与文档静态检查 |
 
-构建、测试、打包和更新入口通过开发清理包装器收尾；直接运行脚本后的清理规则见[安装与清理](install-and-cleanup.md#开发产物保留与清理)。
+使用 `DEV_RUN` 的构建、测试、打包和更新入口通过开发清理包装器收尾，`verify-tools` 在目标末尾显式清理；直接运行开发脚本后的清理规则见[安装与清理](install-and-cleanup.md#开发产物保留与清理)。
 
 ## 显示名称验收
 

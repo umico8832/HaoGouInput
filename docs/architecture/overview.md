@@ -28,7 +28,7 @@
 
 `project.PROFILE` 为 `~/Library/Application Support/HaoGouInput/InputMethod/HaoGouPY`。原引擎仍使用 SGOff 路径逻辑：`~/Library/Application Support/SGOff` 指向 `HaoGouInput`。兼容层和备份程序使用好狗数据根；安装器只替换程序，不执行数据迁移。路径约束可在 `offline_compatibility.mm`、`backup_application.swift` 及 `status.py` 的 `legacy_data_alias_matches` 检查中核对。
 
-统计由 `statistics_storage.mm` 后台写入，设置热力图由 `statistics_heatmap.mm` 展示；保持配置在独立 `InputSourceGuard` 子目录。数据内容属于个人数据，文档与静态审查不读取。
+统计由 `statistics_storage.mm` 后台写入，设置热力图由 `statistics_heatmap.mm` 展示；保持配置在 `project.PROFILE` 内的独立 `InputSourceGuard` 子目录。数据内容属于个人数据，文档与静态审查不读取。
 
 ## work 源码归属
 
