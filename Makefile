@@ -11,7 +11,10 @@ verify:
 package:
 	$(DEV_RUN) python3 work/release.py package
 
-release: build verify package
+release:
+	$(MAKE) build
+	$(MAKE) verify
+	$(MAKE) package
 
 accept:
 	$(DEV_RUN) python3 work/accept_keyboard.py

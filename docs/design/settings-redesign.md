@@ -1,6 +1,10 @@
 # 设置界面重设计
 
-交互原型：[settings-redesign-prototype.html](settings-redesign-prototype.html)（示意数据，支持点击、搜索和缩放）。
+交互原型：[settings-redesign-prototype.html](settings-redesign-prototype.html)（示意数据，支持点击、搜索和缩放）。原型只作布局和视觉参考，与本文冲突时以本文为准。已知差异：
+
+- 输入源保持是把 ABC 恢复为好狗，原型里写反了。
+- 快捷键保留固定选项的下拉菜单，不做按键录制。
+- 应用规则合并表、自定义短语行内编辑和窗口内 sheet 属于 1.0 之后（见[路线图](../project/roadmap.md)），1.0 先打开原生二级窗口。
 
 技术与保存链路的决定见[重大决定 D7](../architecture/decisions.md#d7-设置重设计appkit-外壳加-swiftui-正文保存走原生链路)。
 
