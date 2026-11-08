@@ -98,3 +98,7 @@ source-package:
 
 verify-delivery:
 	cd work && python3 development_hygiene.py run -- python3 -B -m unittest -v delivery_regressions test_dictionary_guard_harness test_development_hygiene test_single_installation
+
+.PHONY: check-docs
+check-docs:
+	python3 work/check_docs.py
