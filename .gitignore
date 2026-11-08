@@ -11,6 +11,10 @@
 !/docs/
 /docs/*
 !/docs/*.md
+!/docs/*/
+/docs/*/*
+!/docs/*/*.md
+!/docs/design/*.html
 !/work/
 /work/*
 !/work/*.py
