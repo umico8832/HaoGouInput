@@ -22,7 +22,6 @@
 !/work/*.m
 !/work/*.swift
 !/work/*.h
-/work/local_unlock.m
 !/work/objc_original.txt
 !/work/preferences-objc.txt
 !/work/preferences-symbols.txt
