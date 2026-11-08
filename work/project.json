@@ -1,14 +1,14 @@
 {
-  "name": "HaoGouInput",
+  "name": "SGOffInput",
   "display_name": "好狗输入法",
-  "version": "0.5.13",
-  "build_number": "18",
+  "version": "0.5.26",
+  "build_number": "31",
   "base_version": "6.25.1.11973",
-  "bundle_identifier": "dev.haogou.inputmethod",
-  "input_source_identifier": "dev.haogou.inputmethod.pinyin",
-  "mode_identifier": "dev.haogou.inputmethod.pinyin",
-  "connection_name": "HaoGouInput_Connection",
-  "settings_name": "HaoGouSettings",
-  "settings_identifier": "dev.haogou.preferences",
+  "bundle_identifier": "dev.sgoff.inputmethod.sogou",
+  "input_source_identifier": "dev.sgoff.inputmethod.sogou.pinyin",
+  "mode_identifier": "dev.sgoff.inputmethod.pinyin",
+  "connection_name": "SGOff_InputMethod_Connection",
+  "settings_name": "SGOffPreference",
+  "settings_identifier": "dev.sgoff.SGOffPreference",
   "minimum_macos": "13.0"
 }

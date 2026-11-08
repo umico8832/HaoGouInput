@@ -5,7 +5,26 @@ ROOT = Path(__file__).resolve().parent
 CONFIG = json.loads((ROOT / "project.json").read_text(encoding="utf-8"))
 APP = ROOT / "build" / (CONFIG["name"] + ".app")
 SETTINGS = APP / "Contents" / (CONFIG["settings_name"] + ".app")
+INSTALL = Path("/Library/Input Methods/SGOffInput.app")
+UPDATES = ROOT / "private/installation-updates"
 PROFILE = Path.home() / "Library/Application Support/HaoGouInput/InputMethod/HaoGouPY"
+
+
+def executable(app):
+    import plistlib
+    metadata = plistlib.loads((Path(app) / "Contents/Info.plist").read_bytes())
+    name = metadata["CFBundleExecutable"]
+    if Path(name).name != name:
+        raise ValueError("Application executable must be a bundle-local name")
+    return Path(app) / "Contents/MacOS" / name
+
+
+def settings_bundle(app):
+    candidates = [Path(app) / "Contents" / name for name in ("SGOffPreference.app", "HaoGouSettings.app")]
+    present = [path for path in candidates if path.is_dir() and not path.is_symlink()]
+    if len(present) != 1:
+        raise ValueError("Expected exactly one settings application")
+    return present[0]
 
 
 def source_hashes():
@@ -13,9 +32,17 @@ def source_hashes():
     names=["project.json","base_program.json","project.py","build_offline.py","build_preferences.py",
            "component_policy.py","network_policy.py","device_grade_policy.py","native_network_policy.py","native_network_guards.json",
            "network_audit.py","network_review.json","run_native_network_tests.py","native_network_probe.mm","run_core_adapter_tests.py",
-           "offline_compatibility.mm","offline_network.mm","offline_network.h",
-           "statistics_storage.mm","statistics_storage.h","local_settings.mm","local_settings.h",
+           "offline_compatibility.mm","offline_network.mm","offline_network.h","dictionary_save_guard.mm","dictionary_save_guard.h",
+           "statistics_storage.mm","statistics_storage.h","statistics_heatmap.mm","statistics_heatmap.h","local_settings.mm","local_settings.h",
            "input_core_adapter.mm","input_core_adapter.h","preferences_customization.mm",
+           "input_source_guard_client.mm","input_source_guard_client.h","build_input_source_guard.py",
+           "input_source_guard_policy.swift","input_source_guard_coordinator.swift","input_source_guard_mac.swift",
+           "input_source_guard_storage.swift","input_source_guard_service.swift","input_source_guard_settings.swift",
+           "input_source_guard_production_context.swift","input_source_guard_production_main.swift",
+           "input_source_guard_launch.swift",
+           "data_access_lock.h","backup_storage.swift","backup_application.swift","backup_main.swift",
+           "backup_platform.h","backup_platform.m","build_backup.py",
+           "input_source_guard_test_context.swift","input_source_guard_platform.h","input_source_guard_platform.m",
            "ui_helpers.mm","ui_helpers.h","build_assets.swift","assets/haogou-letter-h.svg",
            "objc_original.txt","preferences-symbols.txt","preferences-objc.txt"]
     return {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}

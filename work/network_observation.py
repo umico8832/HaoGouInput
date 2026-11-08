@@ -42,7 +42,7 @@ def main():
             rows=subprocess.check_output(["ps","-axo","pid=,comm="],text=True).splitlines()
             return [int(v[0]) for row in rows if len(v:=row.strip().split(None,1))==2 and v[1] in paths]
     else:
-        identifiers=["dev.haogou.inputmethod","dev.haogou.preferences","dev.sgoff.inputmethod.sogou","dev.sgoff.SGOffPreference"]
+        identifiers=[project.CONFIG["bundle_identifier"],project.CONFIG["settings_identifier"]]
         def target_pids():return pids(identifiers)
     path=project.ROOT/"private"/("network-observation-"+str(time.time_ns())+".json")
     rows=[];deadline=time.monotonic()+args.duration

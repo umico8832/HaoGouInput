@@ -62,8 +62,8 @@ def verify_product(app=project.APP):
         raise RuntimeError("An offline network entry guard is missing")
     result = {
         "baseline": baseline,
-        "main": verify_text(SOURCE / "Contents/MacOS/SogouInput", app / "Contents/MacOS/HaoGouInput", main["method_patches"]),
-        "settings": verify_text(SOURCE / "Contents/SogouPreference.app/Contents/MacOS/SogouPreference", app / "Contents/HaoGouSettings.app/Contents/MacOS/HaoGouSettings", settings["patches"]),
+        "main": verify_text(SOURCE / "Contents/MacOS/SogouInput", project.executable(app), main["method_patches"]),
+        "settings": verify_text(SOURCE / "Contents/SogouPreference.app/Contents/MacOS/SogouPreference", project.executable(project.settings_bundle(app)), settings["patches"]),
     }
     result["device_grade"] = {"main": device_grade_policy.verify(main["method_patches"]),
                               "settings": device_grade_policy.verify(settings["patches"])}

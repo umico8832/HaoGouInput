@@ -26,12 +26,12 @@ def run(root):
         app = Path(temporary) / "HaoGouInput.app"
         subprocess.run(["ditto", str(root / "HaoGouInput.app"), str(app)], check=True)
         checks = {"baseline_matches": core_capsule.verify_core(root, app)["passed"]}
-        info = app / "Contents/HaoGouSettings.app/Contents/Info.plist"
+        info = project.settings_bundle(app) / "Contents/Info.plist"
         before = info.read_bytes()
         values = plistlib.loads(before)
         values["CFBundleDisplayName"] = "Boundary test settings"
         info.write_bytes(plistlib.dumps(values))
-        for bundle in [app / "Contents/HaoGouSettings.app", app]:
+        for bundle in [project.settings_bundle(app), app]:
             subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)], check=True, capture_output=True)
         checks["outer_settings_can_change"] = core_capsule.verify_core(root, app)["passed"]
         info.write_bytes(before)
@@ -51,7 +51,7 @@ def run(root):
         checks["external_resource_link_rejected"] = rejected(lambda: core_capsule.verify_core(root, app))
         resource.unlink()
         resource.write_bytes(original_resource)
-        executable = app / "Contents/MacOS/HaoGouInput"
+        executable = project.executable(app)
         original_executable = executable.read_bytes()
         owner, native = core_integrity.native(executable)
         offset = native.get_section("__text").offset
