@@ -1,6 +1,6 @@
 # 开发隔离与升级
 
-当前工程为 0.5.6，保留 6.25.1.11973 原引擎。构建与后台验证不自动替换安装版；部署是独立步骤。拼音解析、候选排序、词库格式和学习算法保持原有实现。设置窗口变化见 [0.5.6 说明](release-0.5.6.md)，统计弹窗变化见 [0.5.5 说明](release-0.5.5.md)，主题、配置和开发残留修复见 [0.5.4 说明](release-0.5.4.md)。
+当前工程版本见 `work/project.json`，保留 6.25.1.11973 原引擎。构建与后台验证不自动替换安装版；部署是独立步骤。拼音解析、候选排序、词库格式和学习算法保持原有实现。设置窗口变化见 [0.5.6 说明](release-0.5.6.md)，统计弹窗变化见 [0.5.5 说明](release-0.5.5.md)，主题、配置和开发残留修复见 [0.5.4 说明](release-0.5.4.md)。
 
 ## 测试隔离
 
@@ -27,12 +27,14 @@ make status          # 只读状态检查
 ```sh
 python3 work/app_update.py plan
 python3 work/app_update.py apply
-python3 work/app_update.py rollback --backup work/private/program-updates/<快照目录>
+python3 work/app_update.py rollback --backup work/private/installation-updates/<快照目录>
 ```
 
-默认仅显示计划。实际替换要求好狗进程已经停止，且构建签名、底包版本、核心完整性和验收哈希正确。程序先复制到同卷暂存位置、校验并备份，再切换；安装后校验失败会恢复旧程序。快照目录不重复使用，回退只替换程序，不覆盖新增学习和统计。事务回归使用合成目录执行真实文件替换和故障注入，实际安装版回退另行验收。
+唯一正式安装目标为 `/Library/Input Methods/SGOffInput.app`。`app_update.py` 默认只显示计划；显式 `apply` 时校验构建验收、签名、底包版本、核心完整性和输入源身份，将同一构建复制到受管暂存区，正常切离并退出好狗进程后只替换 `Contents`。替换失败恢复原程序；结束时仅在当前仍是安装器选择的临时输入源时恢复之前的输入源。设置程序打开时拒绝更新，避免丢失未保存编辑。
 
-0.5.3 另提供 `legacy_update.py`，保留已注册的旧输入源身份部署新逻辑，不刷新整个登录会话。原生指令来自已验证新构建，兼容库按旧标识单独编译。更新与回退只替换程序；失败会恢复原 Contents。详见 [0.5.3 校验说明](offline-network-0.5.3.md)。
+回退使用 `work/private/installation-updates/` 下记录哈希的程序快照；兼容此前 `legacy-program-updates/` 的有效回退。回退只替换程序，现有词库、学习与统计数据保持在原目录。`legacy_update.py` 和 `deploy.py` 只转交同一个更新实现，不再转换第二份程序或重新执行数据迁移。
+
+`make upgrade` 更新唯一安装目标，`make rollback BACKUP=work/private/installation-updates/<快照目录>` 回退程序。构建、验收、打包和更新收尾自动清理过期开发产物；保留最近两份测试、一份有效回退和最近两份已交付安装包，具体规则见项目 `AGENTS.md`。
 
 ## 官方升级
 
