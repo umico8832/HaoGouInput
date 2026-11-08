@@ -54,6 +54,27 @@ __attribute__((constructor)) static void BeginCoreAdapterProbe(void) {
                     Require([actual isEqual:expected]); checked++;
                 }
                 report[@"native_comparison_cases"]=@(checked);
+                stage=@"partial-selection";
+                Require([core resetWithError:&error] && [core appendInput:@"jintiantianqihenhao" error:&error]);
+                NSUInteger partialIndex=[[core candidatesWithError:&error] indexOfObject:@"今天天气"];
+                Require(partialIndex!=NSNotFound);
+                Require(!((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(py,sel_registerName("selectCandidateAtIndex:"),partialIndex));
+                NSArray *nativeRemainder=[Object(py,"candidates") copy];
+                NSString *nativeRaw=[Object(py,"rawInput") copy];
+                Require([core resetWithError:&error] && [core appendInput:@"jintiantianqihenhao" error:&error]);
+                Require(![core selectCandidateAtIndex:partialIndex error:&error] && error.code==HaoGouCoreCommitNotReady);
+                Require([Object(py,"rawInput") isEqual:nativeRaw]);
+                Require([[core candidatesWithError:&error] isEqual:nativeRemainder] && nativeRemainder.count>0);
+                Require(![core learnSelectionWithError:&error] && error.code==HaoGouCoreInputRejected);
+                NSString *completed=nil;
+                for (NSUInteger attempt=0;attempt<8 && !completed;attempt++) {
+                    completed=[core selectCandidateAtIndex:0 error:&error];
+                    Require(completed || error.code==HaoGouCoreCommitNotReady);
+                    if (!completed) Require([core candidatesWithError:&error].count>0);
+                }
+                Require(completed.length>0 && [completed hasPrefix:@"今天天气"]);
+                report[@"partial_selection"]=@{@"pending_error":@(HaoGouCoreCommitNotReady),
+                    @"native_remainder_preserved":@YES,@"early_learning_rejected":@YES,@"completed_text":completed};
                 stage=@"backspace";
                 for (NSString *input in @[@"nihaoa",@"beijingx",@"xi'an"]) {
                     NSDictionary *expected=RawCase(py,input,YES);
