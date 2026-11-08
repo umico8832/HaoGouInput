@@ -1,0 +1,34 @@
+import json
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+import project
+import build_input_source_guard
+
+
+def run():
+    checks = {}
+    with tempfile.TemporaryDirectory(prefix="guard-proof-",dir=project.ROOT/"private") as temporary:
+        root=Path(temporary).resolve()
+        report=root/"build/input-source-guard/frontend-verification.json"
+        report.parent.mkdir(parents=True)
+        with patch.object(build_input_source_guard.project,"ROOT",root), \
+             patch.object(build_input_source_guard,"source_hashes",return_value={"fixture":"known"}), \
+             patch.object(build_input_source_guard,"validation_os",return_value="27.0.1"):
+            checks["missing_proof_disables_feature"]=not build_input_source_guard.frontend_validated()
+            good={"passed":True,"formal_profile_used":False,"test_source":"dev.ht999t.inputmethod.test.pinyin",
+                  "restore_chinese_committed":True,"application_switch_verified":True,
+                  "source_hashes":{"fixture":"known"},"macos_version":"27.0.1"}
+            report.write_text(json.dumps(good))
+            checks["validator_accepts_matching_synthetic_contract"]=build_input_source_guard.frontend_validated()
+            for key,value in [("passed",False),("formal_profile_used",True),("test_source","dev.sgoff.inputmethod.sogou.pinyin"),
+                              ("restore_chinese_committed",False),("application_switch_verified",False),
+                              ("source_hashes",{}),("macos_version","27.0.2"),("test_source",[] )]:
+                fixture=dict(good);fixture[key]=value
+                report.write_text(json.dumps(fixture))
+                checks["invalid_"+key+"_rejected"]=not build_input_source_guard.frontend_validated()
+            report.write_text("not json")
+            checks["malformed_proof_rejected"]=not build_input_source_guard.frontend_validated()
+    if not all(checks.values()):raise RuntimeError("Proof validation guards failed")
+    return {"passed":True,"checks":checks,"scope":"validator fixtures only; no production proof created or feature enabled"}
