@@ -262,7 +262,7 @@ class TestSession:
         sign(output)
         return output
 
-    def launch(self, reports, probe=None, preferences=False, environment=None, ready=None, arguments=None):
+    def launch(self, reports, probe=None, preferences=False, environment=None, ready=None, arguments=None, timeout=25):
         self.lease()
         executable = (self.settings if preferences else self.app) / "Contents/MacOS" / ("HaoGouSettings" if preferences else "HaoGouInput")
         env = os.environ.copy()
@@ -272,7 +272,7 @@ class TestSession:
         with (self.root / ("runtime-" + str(time.time_ns()) + ".log")).open("wb") as log:
             process = subprocess.Popen(args, env=env, cwd=executable.parent, stdout=log, stderr=log, start_new_session=True)
             try:
-                deadline = time.monotonic() + 25
+                deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         raise RuntimeError("Test process exited before reports: " + str(process.returncode))

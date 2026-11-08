@@ -82,6 +82,17 @@ id OwnerObject(Owner owner) {
     id controller=HaoGouPrefsController();
     return IvarValue(controller,owner==Common?"_commonViewViewController":owner==KeyPress?"m_controllerKeyPress":"m_controllerAdvance");
 }
+void PrepareNativePages(void) {
+    static const char PreparedKey=0;
+    for (Owner owner:{Common,KeyPress,Advance}) {
+        id object=OwnerObject(owner);
+        SEL reload=sel_registerName("reloadPreSet");
+        if (!object || objc_getAssociatedObject(object,&PreparedKey) || ![object respondsToSelector:reload]) continue;
+        // 原生切页才会读取配置并填充键盘菜单；SwiftUI 外壳不经过原工具栏。
+        ((void(*)(id,SEL))objc_msgSend)(object,reload);
+        objc_setAssociatedObject(object,&PreparedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
 NSControl *Control(const Entry &entry) {
     id value=IvarValue(OwnerObject(entry.owner),entry.ivar);
     return [value isKindOfClass:NSControl.class]?value:nil;
@@ -142,6 +153,7 @@ NSControl *ControlWithAction(NSView *root,SEL action) {
     });
 }
 - (NSDictionary<NSString *,HaoGouSettingState *> *)settingStates {
+    PrepareNativePages();
     NSMutableDictionary *states=[NSMutableDictionary dictionary];
     for (const Entry &entry:Entries) {
         HaoGouSettingState *state=[HaoGouSettingState new];
@@ -176,6 +188,7 @@ NSControl *ControlWithAction(NSView *root,SEL action) {
     return states;
 }
 - (void)setSettingValue:(NSInteger)value forKey:(NSString *)key {
+    PrepareNativePages();
     const Entry *entry=Find(key);
     NSControl *control=entry?Control(*entry):nil;
     if (!control || !control.enabled) { [self notifyChanged];return; }
@@ -196,15 +209,44 @@ NSControl *ControlWithAction(NSView *root,SEL action) {
         [matrix sendAction:matrix.action to:matrix.target];
     } else if ([control isKindOfClass:NSButton.class]) {
         NSButton *button=(NSButton *)control;
+        if (value && ([key isEqual:@"menubar.total"] || [key isEqual:@"menubar.today"])) {
+            NSButton *peer=(NSButton *)Control(*Find([key isEqual:@"menubar.total"]?@"menubar.today":@"menubar.total"));
+            // 原 action 只改 sender 对应的位，不会清掉另一个字数来源。
+            if (peer.state==NSControlStateValueOn) {
+                peer.state=NSControlStateValueOff;
+                [peer sendAction:peer.action to:peer.target];
+            }
+        }
         button.state=value?NSControlStateValueOn:NSControlStateValueOff;
         [button sendAction:button.action to:button.target];
     }
     [self notifyChanged];
 }
 - (void)performSettingAction:(NSString *)key {
+    PrepareNativePages();
     const Entry *entry=Find(key);
     NSControl *control=entry?Control(*entry):nil;
-    if (control.enabled && control.action) [control sendAction:control.action to:control.target];
+    if (control.enabled && control.action) {
+        NSWindow *host=nil;
+        for (NSWindow *window in NSApp.windows) if ([window.identifier isEqual:@"HaoGouSettingsUI"]) { host=window;break; }
+        NSView *root=entry?NativePageRoot(entry->owner):nil;
+        NSView *parent=root.superview;
+        NSUInteger index=parent?[parent.subviews indexOfObjectIdenticalTo:root]:NSNotFound;
+        NSRect frame=root.frame;BOOL hidden=root.hidden;
+        // 二级 action 从原页面或 sender.window 找 sheet 父窗口。
+        if (host && root) { root.hidden=YES;[host.contentView addSubview:root]; }
+        @try { [control sendAction:control.action to:control.target]; }
+        @finally {
+            if (host && root) {
+                [root removeFromSuperview];
+                if (parent) {
+                    NSView *next=index<parent.subviews.count?parent.subviews[index]:nil;
+                    [parent addSubview:root positioned:next?NSWindowBelow:NSWindowAbove relativeTo:next];
+                }
+                root.frame=frame;root.hidden=hidden;
+            }
+        }
+    }
     [self notifyChanged];
 }
 - (NSInteger)themeIndex { return HaoGouPrefsDarkTheme()?1:0; }

@@ -37,6 +37,7 @@
 | `verify-tools`、`verify-delivery` | 更新事务、窗口几何与交付工具回归 |
 | `verify-adapter`、`components`、`core-capsule` | 核心对接、组件清单与私有核心归档 |
 | `verify-settings`、`verify-popover`、`verify-window`、`verify-navigation` | 设置、统计弹窗、窗口及页面导航专项 |
+| `verify-settings-ui` | 新设置桥接的状态、写入、输入进程通知、落盘、键盘布局与原生二级窗口请求对照（L1） |
 | `verify-phrases`、`verify-statistics`、`verify-backup` | 短语、统计及备份恢复专项 |
 | `verify-device-grade`、`verify-native-network`、`audit-network` | 设备评分保护、原生网络失败路径及静态网络清单 |
 | `verify-input-guard` | 输入源保持策略、保存、沙盒与生命周期专项 |

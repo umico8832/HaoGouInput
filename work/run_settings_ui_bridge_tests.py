@@ -6,6 +6,7 @@ import subprocess
 
 import project
 from test_session import TestSession, sign
+from run_settings_ui_write_tests import run as run_writes
 
 
 def run(session=None):
@@ -56,10 +57,23 @@ def run(session=None):
         sign(session.settings)
         sign(session.app)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)], check=True)
+    results["write_comparison"] = run_writes(session, entries)
+    for phase, flag in (("legacy_saved", "0"), ("new_saved", "1")):
+        path = session.root / ("settings-ui-bridge-" + phase + ".json")
+        path.unlink(missing_ok=True)
+        results[phase] = session.launch([path], probe=probe, preferences=True, environment={
+            "HAOGOU_NEW_SETTINGS": flag, "HAOGOU_EXPECT_NEW_SETTINGS": flag,
+            "HAOGOU_BRIDGE_REPORT": str(path), "HAOGOU_BRIDGE_ENTRIES": json.dumps(entries),
+            "SGOFF_SETTINGS_TAB": "1",
+        })[0]
+        if not results[phase].get("passed"):
+            raise RuntimeError("Saved settings readback failed: " + str(path))
+    if results["legacy_saved"]["settings"] != results["new_saved"]["settings"]:
+        raise RuntimeError("Saved native and bridge settings readbacks differ")
     summary = {
         "passed": all(report.get("passed") for report in results.values()), "level": "L1",
         "session": str(session.root), "personal_data_used": False, "results": results,
-        "limitations": ["Windows remain hidden by HT isolation", "Setting writes and native secondary actions are not exercised"],
+        "limitations": ["Windows remain hidden by HT isolation", "Native sheet presentation requests are intercepted; foreground presentation is pending"],
     }
     path = session.root / "settings-ui-bridge-summary.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
@@ -71,6 +85,7 @@ def run(session=None):
         "available": [state["key"] for state in states if state["available"]],
         "unavailable": [state["key"] for state in states if not state["available"]],
         "disabled": [state["key"] for state in states if state["available"] and not state["enabled"]],
+        "write_comparison": results["write_comparison"],
     }
 
 
