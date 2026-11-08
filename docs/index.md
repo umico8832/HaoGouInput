@@ -7,7 +7,7 @@
 | 目录 | 内容 | 维护方式 |
 |---|---|---|
 | `project/` | 当前状态、1.0 路线、版本里程碑 | status 只放当前快照，history 每版一行 |
-| `releases/` | 各版本发布说明 | 发布时写一份，之后不再修改 |
+| `releases/` | 各版本发布说明 | 发布时写一份，之后只修断链和路径 |
 | `architecture/` | 组件、核心边界、离线、重大决定和各功能的设计 | 只写稳定事实和约束 |
 | `design/` | 界面规格与原型 | 只写规格，不写进度 |
 | `development/` | 协作、测试与验收、安装与清理、Git、源码工程 | 写执行方式 |
@@ -31,7 +31,7 @@
 | 安装、更新、回退、开发产物保留 | [development/install-and-cleanup.md](development/install-and-cleanup.md) |
 | Claude 与 Codex 分工、任务单、调用 Codex | [development/collaboration.md](development/collaboration.md) |
 | 提交格式与 GitHub 同步范围 | [development/git-rules.md](development/git-rules.md) |
-| 版本号与系统身份的具体值 | `work/project.json` |
+| 版本号，主程序与设置程序的系统身份 | `work/project.json`；辅助程序身份见各自构建脚本 |
 
 文档与实现不一致时，以代码和 `work/project.json` 为准，并修正文档。
 
