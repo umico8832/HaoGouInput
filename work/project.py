@@ -45,6 +45,9 @@ def source_hashes():
            "input_source_guard_test_context.swift","input_source_guard_platform.h","input_source_guard_platform.m",
            "ui_helpers.mm","ui_helpers.h","build_assets.swift","assets/haogou-letter-h.svg",
            "objc_original.txt","preferences-symbols.txt","preferences-objc.txt"]
+    import build_settings_ui
+    names += ["build_settings_ui.py", "settings_ui_bridge.h", "settings_ui_bridge.mm", "preferences_runtime.h"]
+    names += [path.name for path in build_settings_ui.sources()]
     return {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
 
 

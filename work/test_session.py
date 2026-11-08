@@ -10,6 +10,7 @@ import time
 
 import lief
 import project
+import build_settings_ui
 
 
 def sign(path):
@@ -126,7 +127,7 @@ class TestSession:
 
     def compile_shim(self, destination, preferences=False):
         sources = ["offline_compatibility.mm", "statistics_storage.mm", "offline_network.mm", "dictionary_save_guard.mm", "local_settings.mm", "input_source_guard_client.mm", "test_isolation.mm"]
-        if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm", "statistics_heatmap.mm"]
+        if preferences: sources += ["ui_helpers.mm", "preferences_customization.mm", "statistics_heatmap.mm", "settings_ui_bridge.mm"]
         command = ["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min=" + project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-DHAOGOU_TEST_SANDBOX=1", "-DHAOGOU_SAVE_GUARD_TEST=1", "-include", str(self.root / "runtime.h")]
         if preferences: command.append("-DSG_OFF_PREFERENCES=1")
         if not preferences:
@@ -139,6 +140,8 @@ class TestSession:
             raise RuntimeError("Test compatibility library compilation failed; diagnostic saved in its private session")
         self.patch(destination)
         sign(destination)
+        if preferences:
+            build_settings_ui.build(destination.parent)
 
     def prepare(self, source=None, bridge=None):
         source = Path(source) if source is not None else project.APP

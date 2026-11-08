@@ -146,6 +146,7 @@ def _verify(dictionary_save_report=None):
     import run_network_tests
     import run_core_adapter_tests
     import run_settings_tests
+    import run_settings_ui_bridge_tests
     import development_hygiene
     import test_process_lifecycle
     import run_statistics_popover_tests
@@ -189,6 +190,7 @@ def _verify(dictionary_save_report=None):
         "native_network": run_native_network_tests.run(),
         "core_adapter": run_core_adapter_tests.run(),
         "local_settings": run_settings_tests.run(),
+        "settings_ui_bridge":run_settings_ui_bridge_tests.run(run_contacts_tests.SESSION),
         "test_process_lifecycle":test_process_lifecycle.run(),
         "statistics_popover":run_statistics_popover_tests.run(),
         "settings_window":run_settings_window_tests.run(),

@@ -80,6 +80,8 @@ WORK_FILES = frozenset({
     "work/settings_ui_bridge.h", "work/settings_ui_bridge.mm", "work/settings_inventory_probe.mm",
     "work/run_settings_inventory.py", "work/settings_ui_spike.swift", "work/settings_ui_spike_probe.mm",
     "work/run_settings_ui_spike.py",
+    "work/build_settings_ui.py", "work/settings_ui_main.swift",
+    "work/run_settings_ui_bridge_tests.py", "work/settings_ui_bridge_probe.mm",
     "work/accept_keyboard.py", "work/app_update.py", "work/audit_binary.py",
     "work/base_program.json", "work/build_assets.swift",
     "work/build_input_source_guard.py", "work/build_offline.py",

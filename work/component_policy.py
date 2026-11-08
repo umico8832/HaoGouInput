@@ -69,6 +69,8 @@ def verify(app=project.APP):
     for bundle, executable, library in [(app, project.executable(app).name, "HaoGou.dylib"),
                                       (settings, project.executable(settings).name, "HaoGouPrefs.dylib")]:
         required={library}
+        if bundle==settings and plistlib.loads((settings/"Contents/Info.plist").read_bytes()).get("HaoGouSettingsUIProtocol")==1:
+            required.add("HaoGouSettingsUI.dylib")
         version=plistlib.loads((app/"Contents/Info.plist").read_bytes())["HaoGouProjectVersion"]
         if bundle==app and tuple(map(int,version.split('.'))) >= (0,5,4): required.add("HaoGouCoreBridge.dylib")
         if {p.name for p in (bundle / "Contents/Frameworks").iterdir()} != required:

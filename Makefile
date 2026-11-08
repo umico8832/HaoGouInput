@@ -86,6 +86,10 @@ verify-popover:
 verify-settings:
 	$(DEV_RUN) python3 work/run_settings_tests.py
 
+.PHONY: verify-settings-ui
+verify-settings-ui:
+	$(DEV_RUN) python3 work/run_settings_ui_bridge_tests.py
+
 dev-audit:
 	python3 work/development_hygiene.py audit
 

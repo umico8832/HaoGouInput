@@ -18,6 +18,7 @@ import core_integrity
 import component_policy
 import device_grade_policy
 import native_network_policy
+import build_settings_ui
 
 ROOT = pathlib.Path(__file__).resolve().parent
 SOURCE = ROOT / "private/backup-6.25.1.11973/SogouInput.app/Contents/SogouPreference.app"
@@ -158,11 +159,13 @@ def build(destination, namespace):
         elif p.exists(): p.unlink()
     frameworks = destination / "Contents/Frameworks"
     frameworks.mkdir(exist_ok=True)
-    subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min="+project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-include",str(project.write_runtime_header()), "-DSG_OFF_PREFERENCES=1", "-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon", "-install_name", "@rpath/HaoGouPrefs.dylib", str(ROOT/"offline_compatibility.mm"), str(ROOT/"statistics_storage.mm"), str(ROOT/"offline_network.mm"),str(ROOT/"dictionary_save_guard.mm"), str(ROOT/"local_settings.mm"), str(ROOT/"ui_helpers.mm"), str(ROOT/"preferences_customization.mm"),str(ROOT/"statistics_heatmap.mm"), str(ROOT/"input_source_guard_client.mm"), "-o", str(frameworks/"HaoGouPrefs.dylib")], check=True)
+    subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-mmacosx-version-min="+project.CONFIG["minimum_macos"], "-std=c++17", "-fobjc-arc", "-dynamiclib", "-include",str(project.write_runtime_header()), "-DSG_OFF_PREFERENCES=1", "-framework", "Foundation", "-framework", "AppKit", "-framework", "Carbon", "-install_name", "@rpath/HaoGouPrefs.dylib", str(ROOT/"offline_compatibility.mm"), str(ROOT/"statistics_storage.mm"), str(ROOT/"offline_network.mm"),str(ROOT/"dictionary_save_guard.mm"), str(ROOT/"local_settings.mm"), str(ROOT/"ui_helpers.mm"), str(ROOT/"preferences_customization.mm"), str(ROOT/"settings_ui_bridge.mm"),str(ROOT/"statistics_heatmap.mm"), str(ROOT/"input_source_guard_client.mm"), "-o", str(frameworks/"HaoGouPrefs.dylib")], check=True)
+    build_settings_ui.build(frameworks)
     info = destination / "Contents/Info.plist"
     d = plistlib.loads(info.read_bytes())
     identifier=project.CONFIG["settings_identifier"] if namespace=="SGOff" else "dev.sgtry.SogouPreference"
     d.update(CFBundleIdentifier=identifier, CFBundleExecutable=executable, CFBundleName=executable, CFBundleDisplayName="好狗输入法设置",HaoGouProjectVersion=project.CONFIG["version"],HaoGouProjectBuild=project.CONFIG["build_number"],LSMinimumSystemVersion=project.CONFIG["minimum_macos"],CFBundleIconFile="HaoGou.icns")
+    d["HaoGouSettingsUIProtocol"] = 1
     for key in ["NSContactsUsageDescription","NSMicrophoneUsageDescription","NSAppleEventsUsageDescription"]: d.pop(key,None)
     info.write_bytes(plistlib.dumps(d, sort_keys=False))
     resources = destination / "Contents/Resources"

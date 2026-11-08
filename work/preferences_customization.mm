@@ -4,11 +4,13 @@
 #import <objc/runtime.h>
 #include <initializer_list>
 #include <unistd.h>
+#include <dlfcn.h>
 #import "ui_helpers.h"
 #import "statistics_storage.h"
 #import "statistics_heatmap.h"
 #import "local_settings.h"
 #import "input_source_guard_client.h"
+#import "settings_ui_bridge.h"
 
 static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
 static IMP OriginalAnimationRect;
@@ -22,6 +24,7 @@ static BOOL ArrangingWindow;
 static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
+static BOOL NewSettingsFailed;
 static IMP OriginalPhraseLoad,OriginalPhraseSave,OriginalSynUserPath,OriginalSettingsEngineInit,OriginalPhraseWrite;
 static thread_local NSUInteger PhrasePathScope;
 static thread_local NSUInteger PhraseSaveScope;
@@ -47,6 +50,34 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow);
 static id Object(id receiver, const char *selector) {
     SEL sel=sel_registerName(selector);
     return [receiver respondsToSelector:sel]?((id(*)(id,SEL))objc_msgSend)(receiver,sel):nil;
+}
+static BOOL NewSettingsEnabled(void) {
+    return !NewSettingsFailed && [NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqualToString:@"1"];
+}
+static void OrderSettingsWindow(id object,SEL selector,NSWindowOrderingMode mode,NSInteger relative) {
+    if (NewSettingsEnabled() && object==Object(ActiveSettingsController,"m_panel") && mode!=NSWindowOut) return;
+    struct objc_super parent={object,class_getSuperclass(objc_getClass("SGDragPanel"))};
+    ((void(*)(struct objc_super *,SEL,NSWindowOrderingMode,NSInteger))objc_msgSendSuper)(&parent,selector,mode,relative);
+}
+static BOOL ShowNewSettings(void) {
+    static void *library;
+    typedef void *(*ShowFunction)(void);
+    static ShowFunction show;
+    if (!library) {
+        NSString *path=[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"HaoGouSettingsUI.dylib"];
+        library=dlopen(path.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
+        if (library) show=(ShowFunction)dlsym(library,"HaoGouSettingsUIShow");
+    }
+    NSWindow *window=show?(__bridge NSWindow *)show():nil;
+    if (!window) {
+        NewSettingsFailed=YES;
+        NSLog(@"HaoGouSettingsUI could not open, using native settings");
+        return NO;
+    }
+    [Object(ActiveSettingsController,"m_panel") orderOut:nil];
+    HaoGouSettingsBackendNotifyChanged();
+    [NSApp activateIgnoringOtherApps:YES];
+    return YES;
 }
 static void Void(id receiver, const char *selector, id value) {
     SEL sel=sel_registerName(selector);
@@ -857,6 +888,7 @@ static BOOL OpenRequestedTab(NSInteger index) {
         controller=ActiveSettingsController;
     }
     if (!controller) return NO;
+    if (NewSettingsEnabled() && ShowNewSettings()) return YES;
     SwitchTab(controller,sel_registerName("toolbarWillSwitchToIndex:"),RequestedTab);
     NSWindow *panel=Object(controller,"m_panel");
     [NSApp activateIgnoringOtherApps:YES];
@@ -889,6 +921,8 @@ __attribute__((constructor)) static void CustomizePreferences(void) {
     OriginalPrefGetter=method_setImplementation(class_getInstanceMethod(config,sel_registerName("objectForKey:")),(IMP)PreferenceGetter);
     Class cls=objc_getClass("SGPreferenceController");
     Class panelClass=objc_getClass("SGDragPanel");
+    Method order=class_getInstanceMethod(panelClass,@selector(orderWindow:relativeTo:));
+    if (!order || !class_addMethod(panelClass,@selector(orderWindow:relativeTo:),(IMP)OrderSettingsWindow,method_getTypeEncoding(order))) _exit(75);
     Method animated=class_getInstanceMethod(panelClass,@selector(setFrame:display:animate:));
     Method zoom=class_getInstanceMethod(panelClass,@selector(zoom:));
     Method level=class_getInstanceMethod(panelClass,@selector(setLevel:));
