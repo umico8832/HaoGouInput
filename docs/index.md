@@ -28,6 +28,7 @@
 | 原生补丁、冻结边界、对接接口 | [architecture/core-boundary.md](architecture/core-boundary.md) |
 | 离线范围与网络审查 | [architecture/offline-network.md](architecture/offline-network.md) |
 | 验收分级、测试隔离、make 入口、窗口与焦点 | [development/testing.md](development/testing.md) |
+| 1.0 手动验收清单 | [development/acceptance-checklist.md](development/acceptance-checklist.md) |
 | 安装、更新、回退、开发产物保留 | [development/install-and-cleanup.md](development/install-and-cleanup.md) |
 | Claude 与 Codex 分工、任务单、调用 Codex | [development/collaboration.md](development/collaboration.md) |
 | 提交格式与 GitHub 同步范围 | [development/git-rules.md](development/git-rules.md) |
