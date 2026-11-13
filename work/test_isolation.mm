@@ -101,6 +101,10 @@ NSString *HaoGouTestSandboxProfile(NSString *base) {
     [profile appendString:@")(deny process-exec"];
     for (NSString *root in Session[@"production_apps"]) [profile appendFormat:@" (subpath %@)",Literal(root)];
     [profile appendString:@")"];
+    // 前台激活时系统要读当前输入法的程序包，读不到会退回 ABC；只放开读取，资源与内嵌设置程序仍不可读，代码不可加载。
+    for (NSString *root in Session[@"production_apps"])
+        [profile appendFormat:@"(allow file-read* (subpath %@))(deny file-read-data (subpath %@) (subpath %@))(deny file-map-executable (subpath %@))",Literal(root),
+            Literal([root stringByAppendingPathComponent:@"Contents/Resources"]),Literal([root stringByAppendingPathComponent:@"Contents/SGOffPreference.app"]),Literal(root)];
     [profile appendFormat:@"(deny file-read* file-write* (subpath %@))",Literal([NSHomeDirectory() stringByAppendingPathComponent:@".sogouinput"])];
     if ([Session[@"foreground"] boolValue] && [identifier hasSuffix:@".preferences"]) {
         Method method=class_getInstanceMethod(NSWindow.class,@selector(makeKeyAndOrderFront:));
