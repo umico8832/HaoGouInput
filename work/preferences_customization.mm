@@ -156,7 +156,12 @@ static void PublishPhraseStatus(NSString *request) {
 static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSString *path) {
     if (!PhraseSaveScope) return ((BOOL(*)(id,SEL,id,id))OriginalPhraseWrite)(object,selector,rows,path);
     NSMutableArray *pending=[NSMutableArray arrayWithCapacity:rows.count];
-    for (NSDictionary *row in rows) [pending addObject:[row mutableCopy]];
+    NSMapTable *originals=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+    for (NSDictionary *row in rows) {
+        NSMutableDictionary *copy=[row mutableCopy];
+        [pending addObject:copy];
+        [originals setObject:row forKey:copy];
+    }
     NSFileManager *files=NSFileManager.defaultManager;
     NSDictionary *attributes=[files attributesOfItemAtPath:path error:nil];
     if (attributes && ![attributes[NSFileType] isEqual:NSFileTypeRegular]) return PhraseFailure(2,nil);
@@ -171,7 +176,14 @@ static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSStri
         PhraseWriteSucceeded=[data writeToFile:path options:NSDataWritingAtomic error:&error];
         if (!PhraseWriteSucceeded) PhraseFailure(7,error);
         if (PhraseWriteSucceeded) {
-            [rows setArray:pending];
+            // 写入结果放回原来的行对象：列表显示的数组和完整数组共用这些对象，换成副本后编辑结果不再显示。
+            NSMutableArray *written=[NSMutableArray arrayWithCapacity:pending.count];
+            for (NSMutableDictionary *row in pending) {
+                id original=[originals objectForKey:row];
+                if ([original isKindOfClass:NSMutableDictionary.class]) {[original setDictionary:row];[written addObject:original];}
+                else [written addObject:row];
+            }
+            [rows setArray:written];
             ((void(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputCore"),sel_registerName("changeAbbr"));
         }
     } @finally {
