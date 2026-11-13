@@ -132,55 +132,79 @@ private struct FormPage: View {
     let page: SettingsPage
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ContentColumn {
-                Form {
-                    ForEach(SettingsCatalog.sections(page)) { section in
-                        let rows = section.rows.filter(model.isVisible)
-                        if !rows.isEmpty {
-                            Section {
-                                ForEach(rows) { row in
-                                    SettingRowView(model: model, row: row)
-                                        .id(row.id)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                                .fill(Color.accentColor.opacity(model.highlightedRow == row.id ? 0.16 : 0))
-                                                .padding(.horizontal, -8)
-                                                .padding(.vertical, -4)
-                                        )
-                                }
-                            } header: {
-                                Text(section.id)
-                            } footer: {
-                                if let footer = section.footer {
-                                    Text(footer)
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
+        ContentColumn {
+            Form {
+                ForEach(SettingsCatalog.sections(page)) { section in
+                    let rows = section.rows.filter(model.isVisible)
+                    if !rows.isEmpty {
+                        Section {
+                            ForEach(rows) { row in
+                                SettingRowView(model: model, row: row)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(Color.accentColor.opacity(model.highlightedRow == row.id ? 0.16 : 0))
+                                            .padding(.horizontal, -8)
+                                            .padding(.vertical, -4)
+                                    )
+                                    .background(RowAnchor(id: row.id, anchors: model.rowAnchors))
+                            }
+                        } header: {
+                            Text(section.id)
+                        } footer: {
+                            if let footer = section.footer {
+                                Text(footer)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }
                 }
-                .formStyle(.grouped)
             }
-            .onAppear { reveal(proxy) }
-            .onChange(of: model.revealedRow) { _ in reveal(proxy) }
+            .formStyle(.grouped)
         }
+        .onAppear { reveal() }
+        .onChange(of: model.revealedRow) { _ in reveal() }
         .id(page)
     }
 
-    private func reveal(_ proxy: ScrollViewProxy) {
+    private func reveal() {
         guard let target = model.revealedRow else { return }
         DispatchQueue.main.async {
-            withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(target, anchor: .center) }
+            scroll(to: target)
             model.highlightedRow = target
+            // 从搜索跳转时新页面可能还没排好版，锚点位置会变，排版后再滚一次。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                if model.revealedRow == target { scroll(to: target) }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                 withAnimation(.easeOut(duration: 0.6)) { if model.highlightedRow == target { model.highlightedRow = nil } }
                 if model.revealedRow == target { model.revealedRow = nil }
             }
         }
     }
+
+    // 把行滚到可见区域中间；靠近顶部或底部的行由 AppKit 收在边界内。
+    private func scroll(to id: String) {
+        guard let anchor = model.rowAnchors.object(forKey: id as NSString),
+              let scrollView = anchor.enclosingScrollView, let document = scrollView.documentView else { return }
+        var rect = anchor.convert(anchor.bounds, to: document)
+        let visible = scrollView.contentView.bounds.height - scrollView.contentView.contentInsets.top
+        rect = rect.insetBy(dx: 0, dy: -max(0, (visible - rect.height) / 2))
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.allowsImplicitAnimation = true
+            document.scrollToVisible(rect)
+        }
+    }
+}
+
+private struct RowAnchor: NSViewRepresentable {
+    let id: String
+    let anchors: NSMapTable<NSString, NSView>
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) { anchors.setObject(view, forKey: id as NSString) }
 }
 
 private struct RowLabel: View {

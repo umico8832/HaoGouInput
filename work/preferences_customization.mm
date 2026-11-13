@@ -893,7 +893,11 @@ static BOOL OpenRequestedTab(NSInteger index) {
         controller=ActiveSettingsController;
     }
     if (!controller) return NO;
-    if (NewSettingsEnabled() && ShowNewSettings(RequestedTab==0)) return YES;
+    if (NewSettingsEnabled() && ShowNewSettings(RequestedTab==0)) {
+        // 统计请求只作用一次，之后重开新窗口停在用户最后看的页面。
+        RequestedTab=1;
+        return YES;
+    }
     SwitchTab(controller,sel_registerName("toolbarWillSwitchToIndex:"),RequestedTab);
     NSWindow *panel=Object(controller,"m_panel");
     [NSApp activateIgnoringOtherApps:YES];

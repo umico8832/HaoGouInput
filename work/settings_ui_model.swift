@@ -271,6 +271,8 @@ final class SettingsModel: ObservableObject {
     // 命令行工具链没有 SwiftUI 宏插件，视图不用 @State，临时界面状态放在这里。
     @Published var confirmingRestore = false
     weak var searchField: NSSearchField?
+    // 每行背后的 AppKit 锚点。分组表单会重新包装行视图，ScrollViewReader 找不到行，搜索跳转靠锚点滚动。
+    let rowAnchors = NSMapTable<NSString, NSView>.strongToWeakObjects()
     private var observer: AnyCancellable?
 
     // 只记住窗口停留的页面，属于窗口状态，不进输入法配置。
