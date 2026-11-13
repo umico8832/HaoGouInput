@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "settings_semantic_probe.h"
 
 static id Object(id receiver,const char *name) {
     return ((id(*)(id,SEL))objc_msgSend)(receiver,sel_registerName(name));
@@ -179,10 +180,13 @@ static void RunNextStep(void) {
     }
 }
 __attribute__((constructor)) static void VerifyNavigation(void) {
+    SeedSettingsPage();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if (RunSemanticSettingsProbe("navigation")) return;
         Report=[NSMutableDictionary dictionary];
         Steps=[NSMutableArray array];
         @try {
+            RequireLegacySettingsWindow();
             id controller=Object((id)NSClassFromString(@"SGOfflinePreferencesRuntime"),"currentController");
             Controller=controller;
             Require(controller!=nil,@"settings controller exists");

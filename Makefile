@@ -69,12 +69,14 @@ verify-statistics:
 verify-phrases:
 	$(DEV_RUN) python3 work/run_custom_phrases_tests.py
 
+SETTINGS_UI ?= both
+
 verify-window:
-	$(DEV_RUN) python3 work/run_settings_window_tests.py
+	$(DEV_RUN) python3 work/run_settings_window_tests.py --interface $(SETTINGS_UI)
 
 .PHONY: verify-navigation
 verify-navigation:
-	$(DEV_RUN) python3 work/run_settings_navigation_tests.py
+	$(DEV_RUN) python3 work/run_settings_navigation_tests.py --interface $(SETTINGS_UI)
 
 .PHONY: verify-backup
 verify-backup:

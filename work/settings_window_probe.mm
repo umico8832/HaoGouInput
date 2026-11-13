@@ -2,6 +2,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "local_settings.h"
+#import "settings_semantic_probe.h"
 
 static id Object(id receiver,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(receiver,sel_registerName(name)); }
 static NSUInteger UnscopedStatisticsRequests;
@@ -39,12 +40,15 @@ static void WriteReport(NSDictionary *report) {
     [[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:nil] writeToFile:[NSString stringWithUTF8String:getenv("HAOGOU_WINDOW_REPORT")] atomically:YES];
 }
 __attribute__((constructor)) static void VerifySettingsWindow(void) {
+    SeedSettingsPage();
     Method post=class_getInstanceMethod(NSDistributedNotificationCenter.class,@selector(postNotificationName:object:));
     OriginalPost=method_getImplementation(post);
     class_replaceMethod(NSDistributedNotificationCenter.class,@selector(postNotificationName:object:),(IMP)Post,method_getTypeEncoding(post));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if (RunSemanticSettingsProbe("window")) return;
         NSMutableDictionary *report=[NSMutableDictionary dictionary];
         @try {
+            RequireLegacySettingsWindow();
             id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
             NSWindow *panel=Object(controller,"m_panel");
             Require(panel!=nil,@"settings window exists");

@@ -1,0 +1,27 @@
+#import <AppKit/AppKit.h>
+#include <dlfcn.h>
+
+static void SeedSettingsPage(void) {
+    NSString *page=NSProcessInfo.processInfo.environment[@"HAOGOU_SEED_PAGE"];
+    if (page) [NSUserDefaults.standardUserDefaults setObject:page forKey:@"HaoGouSettingsUIPage"];
+}
+
+static BOOL RunSemanticSettingsProbe(const char *suite) {
+    if (!getenv("HAOGOU_SEMANTIC_PROBE")) return NO;
+    NSString *path=[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"HaoGouSettingsUI.dylib"];
+    void *library=dlopen(path.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
+    void (*run)(const char *)=library?(void(*)(const char *))dlsym(library,"HaoGouRunSettingsProbe"):nullptr;
+    if (run) run(suite);
+    else {
+        NSString *report=NSProcessInfo.processInfo.environment[@"HAOGOU_SEMANTIC_REPORT"];
+        NSDictionary *failure=@{@"passed":@NO,@"level":@"L1",@"failure":@"semantic probe entry is missing"};
+        [[NSJSONSerialization dataWithJSONObject:failure options:0 error:nil] writeToFile:report atomically:YES];
+    }
+    return YES;
+}
+
+static void RequireLegacySettingsWindow(void) {
+    for (NSWindow *window in NSApp.windows)
+        if ([window.identifier isEqual:@"HaoGouSettingsUI"])
+            @throw [NSException exceptionWithName:@"UnexpectedSettingsInterface" reason:@"legacy path created a new settings window" userInfo:nil];
+}
