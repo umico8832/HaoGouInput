@@ -988,7 +988,8 @@ void HaoGouPrefsOpenGuard(void (^completion)(NSString *)) {
 }
 void HaoGouPrefsOpenBackup(void (^completion)(NSString *)) {
     NSWindow *panel=Object(ActiveSettingsController,"m_panel");
-    for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && window.canBecomeKeyWindow) {
+    // 新界面的主窗口本身不算其他编辑窗口。
+    for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && ![window.identifier isEqual:@"HaoGouSettingsUI"] && window.canBecomeKeyWindow) {
         completion(@"请先保存并关闭其他编辑窗口");return;
     }
     NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;

@@ -41,12 +41,25 @@ __attribute__((constructor)) static void Start(void) {
         }
         BOOL background=!panel.isVisible && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=getpid();
         for(NSWindow *window in NSApp.windows)background &= !window.isVisible;
+        BOOL simulatedVisible=NO;NSString *message=nil;
         if(passed){
-            if(newInterface)[HaoGouSettingsBackendShared() openBackup];
+            if(newInterface){
+                // 后台窗口始终隐藏且不能成为主窗口；让它按前台状态自报，覆盖用户在前台打开设置后点备份的情形。
+                Class visible=objc_allocateClassPair(object_getClass(panel),"HaoGouBackupProbeVisibleWindow",0);
+                for(NSString *name in @[@"isVisible",@"canBecomeKeyWindow"])
+                    class_addMethod(visible,NSSelectorFromString(name),imp_implementationWithBlock(^BOOL(id self){return YES;}),"c@:");
+                objc_registerClassPair(visible);
+                object_setClass(panel,visible);
+                [HaoGouSettingsBackendShared() openBackup];
+                simulatedVisible=panel.isVisible;
+                // 被拦截时提示同步写回；正常启动的回调是异步的，此刻仍为空。
+                message=[(NSObject *)HaoGouSettingsBackendShared() valueForKey:@"message"];
+                passed=simulatedVisible && !message;
+            }
             else passed=[NSApp sendAction:button.action to:button.target from:button];
         }
         NSDictionary *report=@{@"passed":@(passed && background),@"background":@(background),@"interface":newInterface?@"new":@"legacy",
-            @"action_path":newInterface?@"settings backend openBackup":@"native button target/action"};
+            @"simulated_visible":@(simulatedVisible),@"message":message?:NSNull.null,@"action_path":newInterface?@"settings backend openBackup":@"native button target/action"};
         [[NSJSONSerialization dataWithJSONObject:report options:0 error:nil] writeToFile:[root stringByAppendingPathComponent:@"backup-ui.json"] atomically:YES];
     });
 }
