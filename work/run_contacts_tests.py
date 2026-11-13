@@ -23,7 +23,7 @@ def phase(name, train=False, settings=False):
     paths = {"contacts": TEST / (name + "-contacts.json"), "secondary": TEST / (name + ("-ui.json" if settings else "-engine.json"))}
     environment = {"SGOFF_CONTACTS_REPORT": str(paths["contacts"])}
     if settings:
-        environment.update(SGOFF_CONTACTS_PREFS="1", SGOFF_UI_TEST_REPORT=str(paths["secondary"]), SGOFF_SETTINGS_TAB="1")
+        environment.update(HAOGOU_NEW_SETTINGS="0", SGOFF_CONTACTS_PREFS="1", SGOFF_UI_TEST_REPORT=str(paths["secondary"]), SGOFF_SETTINGS_TAB="1")
     else:
         environment["SGOFF_TEST_REPORT"] = str(paths["secondary"])
         if train: environment["SGOFF_TRAIN_LEARNING"] = "1"

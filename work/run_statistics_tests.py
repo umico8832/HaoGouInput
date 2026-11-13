@@ -28,11 +28,16 @@ def run(session=None):
     integration = session.launch([path], probe=probe, environment={"HAOGOU_STATISTICS_REPORT": str(path)})[0]
     page_probe=session.compile_probe("statistics-page-probe.dylib",["statistics_page_probe.mm"],preferences=True)
     page_report=session.root/"statistics-page.json"
-    page=session.launch([page_report],probe=page_probe,preferences=True,environment={"SGOFF_SETTINGS_TAB":"0","HAOGOU_STATISTICS_PAGE_ROOT":str(session.root)})[0]
-    if not page.get("passed"):raise RuntimeError("Statistics page regression failed: "+json.dumps(page))
+    pages={}
+    for interface,flag in [("new","1"),("legacy","0")]:
+        page_report.unlink(missing_ok=True)
+        page=session.launch([page_report],probe=page_probe,preferences=True,environment={"HAOGOU_NEW_SETTINGS":flag,"SGOFF_SETTINGS_TAB":"0","HAOGOU_STATISTICS_PAGE_ROOT":str(session.root)})[0]
+        if not page.get("passed") or page.get("interface")!=interface:
+            raise RuntimeError("Statistics page regression failed: "+json.dumps(page))
+        pages[interface]=page
     if not writer.get("passed") or not integration.get("passed") or not calendar.get("passed"):
         raise RuntimeError("Statistics regression failed; isolated reports preserved at " + str(session.root))
-    result = {"passed": True, "writer": writer, "integration": integration, "heatmap":calendar, "page":page,
+    result = {"passed": True, "level":"L1", "writer": writer, "integration": integration, "heatmap":calendar, "page":pages["new"], "pages":pages,
               "session": str(session.root), "personal_data_used": False,
               "scope": "background storage and native input composition; no frontend focus or keyboard injection"}
     (session.root / "statistics-summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")

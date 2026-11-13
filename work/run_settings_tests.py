@@ -17,17 +17,19 @@ def run(session=None):
     preferences.write_bytes(plistlib.dumps(values))
     session.check_isolation()
     main=session.compile_probe("local-settings-probe.dylib",["local_settings_probe.mm"])
-    prefs=session.compile_probe("local-settings-ui-probe.dylib",["local_settings_probe.mm","preferences_ui_probe.mm"],preferences=True)
+    prefs=session.compile_probe("local-settings-ui-probe.dylib",["local_settings_probe.mm"],preferences=True)
+    legacy=session.compile_probe("local-settings-legacy-probe.dylib",["local_settings_probe.mm","preferences_ui_probe.mm"],preferences=True)
     results={}
-    for phase in ["main","restart","preferences"]:
-        path=session.root/(phase+"-settings.json")
+    for name,phase in [("main","main"),("restart","restart"),("preferences_legacy","preferences"),("preferences","preferences")]:
+        path=session.root/(name+"-settings.json")
         path.unlink(missing_ok=True)
         env={"HAOGOU_SETTINGS_PHASE":phase,"HAOGOU_SETTINGS_REPORT":str(path)}
         if phase=="preferences":
-            env.update(SGOFF_UI_TEST_REPORT=str(session.root/"settings-pages.json"),SGOFF_SETTINGS_TAB="1")
-        value=session.launch([path],probe=prefs if phase=="preferences" else main,preferences=phase=="preferences",environment=env)[0]
+            env.update(HAOGOU_NEW_SETTINGS="0" if name=="preferences_legacy" else "1",SGOFF_UI_TEST_REPORT=str(session.root/"settings-pages.json"),SGOFF_SETTINGS_TAB="1")
+        probe=legacy if name=="preferences_legacy" else prefs if phase=="preferences" else main
+        value=session.launch([path],probe=probe,preferences=phase=="preferences",environment=env)[0]
         if not value.get("passed"):raise RuntimeError("Local settings failed: "+json.dumps(value,ensure_ascii=False))
-        results[phase]=value
+        results[name]=value
     pair=session.root/"paired-main.json"
     ready=pair.with_name(pair.name+".ready")
     pair.unlink(missing_ok=True);ready.unlink(missing_ok=True)
@@ -40,7 +42,7 @@ def run(session=None):
                 if process.poll() is not None or time.monotonic()>deadline:raise RuntimeError("Paired settings main process did not initialize")
                 time.sleep(.1)
             ui=session.root/"paired-preferences.json";ui.unlink(missing_ok=True)
-            result=session.launch([ui],probe=prefs,preferences=True,environment={"HAOGOU_SETTINGS_PHASE":"preferences","HAOGOU_SETTINGS_REPORT":str(ui),"SGOFF_UI_TEST_REPORT":str(session.root/"paired-ui.json"),"SGOFF_SETTINGS_TAB":"1"})[0]
+            result=session.launch([ui],probe=prefs,preferences=True,environment={"HAOGOU_NEW_SETTINGS":"1","HAOGOU_SETTINGS_PHASE":"preferences","HAOGOU_SETTINGS_REPORT":str(ui),"SGOFF_SETTINGS_TAB":"1"})[0]
             if not result["passed"]:raise RuntimeError("Paired preference action failed")
             while not pair.exists():
                 if process.poll() is not None or time.monotonic()>deadline:raise RuntimeError("Paired preference update did not arrive")
@@ -48,7 +50,8 @@ def run(session=None):
             results["paired"]=json.loads(pair.read_text())
             if not results["paired"]["passed"]:raise RuntimeError("Preference notification did not update the native candidate theme")
         finally:stop_process(process)
-    result={"passed":True,"results":results,"session":str(session.root),"personal_data_used":False}
+    result={"passed":True,"level":"L1","results":results,"session":str(session.root),"personal_data_used":False,
+            "limitations":["New theme actions use the production backend; physical SwiftUI control interaction is not exercised"]}
     (project.ROOT/"build/settings-verification.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
     return result
 

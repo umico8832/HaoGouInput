@@ -1,6 +1,8 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "settings_ui_bridge.h"
+#include <dlfcn.h>
 #include <initializer_list>
 
 static id Object(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
@@ -76,10 +78,15 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
             report[@"status_speed_removed"]=@YES;
             if (preferences) {
                 id settings=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
-                NSToolbar *toolbar=Object(settings,"m_toolbar");
-                Require(toolbar.items.count==4 && [toolbar.selectedItemIdentifier isEqual:[toolbar.items[0] itemIdentifier]],@"statistics page selected");
-                report[@"selected_page"]=[toolbar.items[0] label];
-                ((void(*)(id,SEL,NSInteger))objc_msgSend)(settings,sel_registerName("toolbarWillSwitchToIndex:"),1);
+                NSWindow *window=nil;
+                for (NSWindow *candidate in NSApp.windows) if ([candidate.identifier isEqual:@"HaoGouSettingsUI"]) window=candidate;
+                Require(window!=nil && [window.title isEqual:@"输入统计"],@"new statistics page selected without fallback");
+                auto shared=(id<HaoGouSettingsBackend>(*)(void))dlsym(RTLD_DEFAULT,"HaoGouSettingsBackendShared");
+                Require(shared!=nullptr && [shared() statisticsView].window==window,@"statistics view is attached to new settings");
+                for (NSWindow *candidate in NSApp.windows) Require(!candidate.isVisible,@"settings request stays hidden");
+                Require(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=getpid(),@"settings request preserves focus");
+                report[@"selected_page"]=window.title;
+                report[@"interface"]=@"new";
                 id common=Object(settings,"commonViewViewController");
                 NSButton *speed=Object(common,"inputStatSpeedButton");
                 Require(speed.hidden && !speed.enabled,@"speed preference removed");

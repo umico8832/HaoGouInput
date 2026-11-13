@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #import "statistics_storage.h"
 #import "statistics_heatmap.h"
+#import "settings_ui_bridge.h"
 
 @interface HaoGouStatisticsHeatmap (HoverPageProbe)
 - (NSString *)hoveredDay;
@@ -20,6 +21,14 @@ __attribute__((constructor)) static void TestPage(void){
         @try{
             id controller=Object((id)NSClassFromString(@"SGOfflinePreferencesRuntime"),"currentController");
             NSWindow *panel=Object(controller,"m_panel");
+            BOOL newInterface=![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqual:@"0"];
+            id<HaoGouSettingsBackend> backend=HaoGouSettingsBackendShared();
+            if(newInterface){
+                panel=nil;
+                for(NSWindow *window in NSApp.windows)if([window.identifier isEqual:@"HaoGouSettingsUI"])panel=window;
+                Require(panel && [panel.title isEqual:@"输入统计"],@"new statistics page selected without fallback");
+            }
+            report[@"interface"]=newInterface?@"new":@"legacy";
             id config=Object((id)NSClassFromString(@"SGInputConfig"),"sharedInstance");
             NSString *path=[Object(config,"preferencefilePath") stringByDeletingLastPathComponent];
             NSString *snapshot=[path stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
@@ -30,9 +39,12 @@ __attribute__((constructor)) static void TestPage(void){
             daily[HaoGouStatisticsDayKey(now)]=@426;
             Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@426,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"synthetic totals ready");
             Require(HaoGouSaveStatistics(@{@"schema":@2,@"daily":daily,@"installedAt":installed},HaoGouStatisticsHistoryPath(snapshot),nil),@"synthetic history ready");
-            NSToolbar *toolbar=Object(controller,"m_toolbar");toolbar.selectedItemIdentifier=[toolbar.items[0] itemIdentifier];
-            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),0);
-            NSView *document=[(NSScrollView *)panel.contentView documentView];
+            if(!newInterface){
+                NSToolbar *toolbar=Object(controller,"m_toolbar");toolbar.selectedItemIdentifier=[toolbar.items[0] itemIdentifier];
+                ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),0);
+            }
+            NSView *document=newInterface?backend.statisticsView:[(NSScrollView *)panel.contentView documentView];
+            Require(document.window==panel,@"statistics document is attached to the tested window");
             ((void(*)(id,SEL))objc_msgSend)(document,sel_registerName("refresh"));
             Require(Chart(document)!=nil,@"heatmap attached to statistics page");
             Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@42,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"lower current snapshot fixture ready");
@@ -44,15 +56,21 @@ __attribute__((constructor)) static void TestPage(void){
             Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@426,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"page fixture restored");
             ((void(*)(id,SEL))objc_msgSend)(document,sel_registerName("refresh"));
             report[@"daily_maximum_preserved_across_snapshot_refresh"]=@YES;
-            for(NSValue *size in @[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]]){
+            NSArray *sizes=newInterface?@[[NSValue valueWithSize:NSMakeSize(680,460)],[NSValue valueWithSize:NSMakeSize(960,700)]]:
+                @[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]];
+            for(NSValue *size in sizes){
                 [panel setContentSize:size.sizeValue];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-                document=[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
+                if(newInterface)[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.15]];
+                document=newInterface?backend.statisticsView:[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
                 for(NSView *child in document.subviews)if(!child.hidden)Require(NSContainsRect(document.bounds,child.frame),@"statistics controls inside scroll document");
-                Require(document.frame.size.height>=216+HaoGouStatisticsHeatmapHeight(document.frame.size.width-56)-1,@"small viewport preserves full chart document");
+                CGFloat minimum=newInterface?[backend statisticsHeightForWidth:document.frame.size.width]:216+HaoGouStatisticsHeatmapHeight(document.frame.size.width-56);
+                Require(document.frame.size.height>=minimum-1,@"small viewport preserves full chart document");
+                Require(document.window==panel && document.frame.size.width>0,@"resized statistics document stays attached");
             }
             report[@"scrolling_and_resizing"]=@YES;
-            [panel setContentSize:NSMakeSize(540,376)];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-            document=[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
+            [panel setContentSize:newInterface?NSMakeSize(760,560):NSMakeSize(540,376)];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
+            if(newInterface)[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.15]];
+            document=newInterface?backend.statisticsView:[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
             for(NSString *mode in @[@"light",@"dark"]){
                 panel.appearance=[NSAppearance appearanceNamed:[mode isEqual:@"dark"]?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
                 [document setNeedsDisplay:YES];
@@ -60,7 +78,7 @@ __attribute__((constructor)) static void TestPage(void){
                 [panel.effectiveAppearance performAsCurrentDrawingAppearance:^{
                     [document cacheDisplayInRect:document.bounds toBitmapImageRep:image];
                 }];
-                [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[root stringByAppendingPathComponent:[@"statistics-page-" stringByAppendingFormat:@"%@.png",mode]] atomically:YES];
+                [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[root stringByAppendingPathComponent:[NSString stringWithFormat:@"statistics-%@-page-%@.png",report[@"interface"],mode]] atomically:YES];
                 HaoGouStatisticsHeatmap *chart=Chart(document);[chart updateTrackingAreas];
                 NSRect cell=[chart rectangleForDay:HaoGouStatisticsDayKey(now)];
                 NSPoint location=[chart convertPoint:NSMakePoint(NSMidX(cell),NSMidY(cell)) toView:nil];
@@ -68,7 +86,7 @@ __attribute__((constructor)) static void TestPage(void){
                 Require([[chart hoveredDay] isEqual:HaoGouStatisticsDayKey(now)] && !NSIsEmptyRect([chart hoverTooltipRect]),@"full settings page displays hovered day");
                 Require([[chart tooltipForDay:[chart hoveredDay]] containsString:@"输入 426 字"],@"full settings hover displays synthetic count");
                 [panel.effectiveAppearance performAsCurrentDrawingAppearance:^{[document cacheDisplayInRect:document.bounds toBitmapImageRep:image];}];
-                [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[root stringByAppendingPathComponent:[@"statistics-hover-" stringByAppendingFormat:@"%@.png",mode]] atomically:YES];
+                [[image representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[root stringByAppendingPathComponent:[NSString stringWithFormat:@"statistics-%@-hover-%@.png",report[@"interface"],mode]] atomically:YES];
                 [chart mouseExited:nil];Require([chart hoveredDay]==nil,@"full settings hover clears on exit");
             }
             report[@"hover_events_and_light_dark_bubbles"]=@YES;

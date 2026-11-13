@@ -40,7 +40,7 @@ def run(test, profile):
     report = test / "layout-ui.json"
     contacts = test / "layout-contacts.json"
     env = os.environ.copy()
-    env.update(DYLD_INSERT_LIBRARIES=str(probe), SGOFF_UI_TEST_REPORT=str(report), SGOFF_CONTACTS_REPORT=str(contacts), SGOFF_CONTACTS_PREFS="1", SGOFF_LAYOUT_TEST="1", SGOFF_SETTINGS_TAB="1")
+    env.update(DYLD_INSERT_LIBRARIES=str(probe), HAOGOU_NEW_SETTINGS="0", SGOFF_UI_TEST_REPORT=str(report), SGOFF_CONTACTS_REPORT=str(contacts), SGOFF_CONTACTS_PREFS="1", SGOFF_LAYOUT_TEST="1", SGOFF_SETTINGS_TAB="1")
     with (test/"settings-runtime.log").open("wb") as log:
         process = subprocess.Popen([str(exe), "-SGPreferences", "-1"], env=env, cwd=str(exe.parent), stdout=log, stderr=log, start_new_session=True)
         try:

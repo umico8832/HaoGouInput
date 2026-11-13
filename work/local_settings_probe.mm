@@ -2,6 +2,8 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "local_settings.h"
+#import "settings_ui_bridge.h"
+#include <dlfcn.h>
 
 static id Object(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
 static IMP OriginalSkinLoad;
@@ -17,6 +19,11 @@ static BOOL ObserveSkinLoad(id object,SEL selector,id path,BOOL dark,NSError **e
     return result;
 }
 static void Require(BOOL ok,NSString *stage) { if (!ok) @throw [NSException exceptionWithName:@"SettingsVerificationFailed" reason:stage userInfo:nil]; }
+static id<HaoGouSettingsBackend> Backend(void) {
+    auto shared=(id<HaoGouSettingsBackend>(*)(void))dlsym(RTLD_DEFAULT,"HaoGouSettingsBackendShared");
+    Require(shared!=nullptr,@"settings backend entry exists");
+    return shared();
+}
 static NSPopUpButton *ThemeChoice(NSView *root) {
     if ([root.identifier isEqual:@"haogouCandidateTheme"]) return (NSPopUpButton *)root;
     for (NSView *child in root.subviews) {NSPopUpButton *choice=ThemeChoice(child);if (choice) return choice;}
@@ -73,36 +80,55 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                 Require(!HaoGouApplyLocalSettings(@{@"language":@"1",@"keyEnableCloudRequest":@"1"},&error),@"reject unknown key");
                 Require([HaoGouReadLocalSettings(nil) isEqual:before],@"invalid request preserves settings");
                 if ([phase isEqual:@"preferences"]) {
-                    id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
-                    NSWindow *panel=Object(controller,"m_panel");
-                    NSToolbar *toolbar=Object(controller,"m_toolbar");
-                    toolbar.selectedItemIdentifier=[toolbar.items[1] itemIdentifier];
-                    ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
-                    NSPopUpButton *choices=ThemeChoice(panel.contentView);
-                    Require(choices && [choices.itemTitles isEqual:@[@"深色",@"浅色"]],@"two local theme choices");
-                    [choices selectItemAtIndex:1]; [choices sendAction:choices.action to:choices.target];
-                    Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"1"],@"light UI action");
-                    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameAqua],@"light settings appearance");
-                    Preview(panel,@"settings-light.png");
-                    [choices selectItemAtIndex:0]; [choices sendAction:choices.action to:choices.target];
-                    Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"],@"dark UI action");
-                    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"dark settings appearance");
-                    Preview(panel,@"settings-dark.png");
-                    report[@"two_theme_ui_actions_passed"]=@YES;
-                    id common=Object(controller,"commonViewViewController");
-                    NSMutableDictionary *tags=[NSMutableDictionary dictionary];
-                    for (NSString *name in @[@"m_cnEnPop",@"m_jianFanPop",@"m_quanBanJiao"]) {
-                        NSPopUpButton *control=Object(common,name.UTF8String);
-                        NSMutableArray *items=[NSMutableArray array];
-                        for (NSMenuItem *item in control.itemArray) [items addObject:@{@"title":item.title,@"tag":@(item.tag)}];
-                        tags[name]=items;
+                    BOOL newInterface=![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqual:@"0"];
+                    if (newInterface) {
+                        NSWindow *panel=nil;
+                        for (NSWindow *window in NSApp.windows) if ([window.identifier isEqual:@"HaoGouSettingsUI"]) panel=window;
+                        Require(panel!=nil,@"new settings window exists without fallback");
+                        id<HaoGouSettingsBackend> backend=Backend();
+                        for (NSNumber *index in @[@0,@1]) {
+                            Require([backend setThemeIndex:index.integerValue],@"new theme action saves");
+                            Require(backend.themeIndex==index.integerValue,@"new theme action reads back");
+                            Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:index.boolValue?@"2":@"1"],@"new theme uses local save chain");
+                            NSString *appearance=index.boolValue?NSAppearanceNameDarkAqua:NSAppearanceNameAqua;
+                            Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:appearance],@"new settings appearance follows theme");
+                        }
+                        report[@"interface"]=@"new";
+                        report[@"theme_action_path"]=@"settings backend";
+                    } else {
+                        id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
+                        NSWindow *panel=Object(controller,"m_panel");
+                        NSToolbar *toolbar=Object(controller,"m_toolbar");
+                        toolbar.selectedItemIdentifier=[toolbar.items[1] itemIdentifier];
+                        ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
+                        NSPopUpButton *choices=ThemeChoice(panel.contentView);
+                        Require(choices && [choices.itemTitles isEqual:@[@"深色",@"浅色"]],@"two local theme choices");
+                        [choices selectItemAtIndex:1]; [choices sendAction:choices.action to:choices.target];
+                        Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"1"],@"light UI action");
+                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameAqua],@"light settings appearance");
+                        Preview(panel,@"settings-light.png");
+                        [choices selectItemAtIndex:0]; [choices sendAction:choices.action to:choices.target];
+                        Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"],@"dark UI action");
+                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"dark settings appearance");
+                        Preview(panel,@"settings-dark.png");
+                        id common=Object(controller,"commonViewViewController");
+                        NSMutableDictionary *tags=[NSMutableDictionary dictionary];
+                        for (NSString *name in @[@"m_cnEnPop",@"m_jianFanPop",@"m_quanBanJiao"]) {
+                            NSPopUpButton *control=Object(common,name.UTF8String);
+                            NSMutableArray *items=[NSMutableArray array];
+                            for (NSMenuItem *item in control.itemArray) [items addObject:@{@"title":item.title,@"tag":@(item.tag)}];
+                            tags[name]=items;
+                        }
+                        report[@"native_default_choices"]=tags;
+                        NSView *frame=panel.contentView.superview;
+                        NSBitmapImageRep *bitmap=[frame bitmapImageRepForCachingDisplayInRect:frame.bounds];
+                        [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
+                        NSString *image=[[[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_REPORT")] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"settings-with-theme.png"];
+                        [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:image atomically:YES];
+                        report[@"interface"]=@"legacy";
+                        report[@"theme_action_path"]=@"native popup target/action";
                     }
-                    report[@"native_default_choices"]=tags;
-                    NSView *frame=panel.contentView.superview;
-                    NSBitmapImageRep *bitmap=[frame bitmapImageRepForCachingDisplayInRect:frame.bounds];
-                    [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
-                    NSString *image=[[[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_REPORT")] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"settings-with-theme.png"];
-                    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:image atomically:YES];
+                    report[@"two_theme_ui_actions_passed"]=@YES;
                 } else {
                     Require(HaoGouApplyLocalSettings(@{@"theme":@"1"},&error),@"apply light");
                     NSNumber *light=Brightness();
@@ -138,6 +164,11 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                     Require([files createDirectoryAtPath:preferences withIntermediateDirectories:NO attributes:nil error:&error],@"block settings destination");
                     Require(!HaoGouApplyLocalSettings(@{@"theme":@"1"},&error),@"report save failure");
                     Require([HaoGouReadLocalSettings(nil) isEqual:prior],@"save failure preserves cache");
+                    if ([phase isEqual:@"preferences"] && ![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqual:@"0"]) {
+                        id<HaoGouSettingsBackend> backend=Backend();
+                        Require(![backend setThemeIndex:0] && backend.themeIndex==1 && backend.statusMessage.length>0,@"new theme save failure preserves value and reports error");
+                        report[@"bridge_save_failure_preserves_settings"]=@YES;
+                    }
                     report[@"save_failure_preserves_settings"]=@YES;
                 } @finally {
                     [files removeItemAtPath:preferences error:nil];

@@ -28,10 +28,10 @@ def run(session=None):
     settings_probe = session.compile_probe("statistics-settings-probe.dylib", ["statistics_popover_probe.mm"], preferences=True)
     settings_report = session.root / "statistics-settings-page.json"
     environment = dict(report["launch_requests"][0]["environment"])
-    environment.update(HAOGOU_POPOVER_REPORT=str(settings_report), HAOGOU_POPOVER_PREFERENCES="1")
+    environment.update(HAOGOU_NEW_SETTINGS="1", HAOGOU_POPOVER_REPORT=str(settings_report), HAOGOU_POPOVER_PREFERENCES="1")
     opened = session.launch([settings_report], probe=settings_probe, preferences=True, environment=environment)[0]
-    assert opened["passed"] and opened["selected_page"] == "字数统计"
-    result = {"passed": True, "report": str(path), "width_points": 308, "height_points": 128,
+    assert opened["passed"] and opened["selected_page"] == "输入统计" and opened["interface"] == "new"
+    result = {"passed": True, "level": "L1", "settings_interface": "new", "report": str(path), "width_points": 308, "height_points": 128,
               "account_and_gear_removed": True, "native_numeric_controls_preserved": True,
               "native_refresh_preserves_layout": True, "settings_page": opened["selected_page"],
               "speed_removed": report["speed_removed"], "speed_reads": report["speed_reads"],

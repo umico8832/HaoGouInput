@@ -19,12 +19,12 @@ def run(session=None):
         (project.ROOT / "settings_ui_bridge.mm").read_text())]
     probe = session.compile_probe("settings-ui-bridge-probe.dylib", ["settings_ui_bridge_probe.mm"], preferences=True)
     results = {}
-    for phase, flag in [("legacy_unset", None), ("legacy_zero", "0"), ("legacy_other", "true"), ("new", "1"), ("new_statistics_start", "1")]:
+    for phase, flag in [("new_unset", None), ("legacy_zero", "0"), ("new_other", "true"), ("new", "1"), ("new_statistics_start", None)]:
         path = session.root / ("settings-ui-bridge-" + phase + ".json")
         path.unlink(missing_ok=True)
         environment = {
             "HAOGOU_BRIDGE_REPORT": str(path), "HAOGOU_BRIDGE_ENTRIES": json.dumps(entries),
-            "HAOGOU_EXPECT_NEW_SETTINGS": "1" if flag == "1" else "0",
+            "HAOGOU_EXPECT_NEW_SETTINGS": "0" if flag == "0" else "1",
             "SGOFF_SETTINGS_TAB": "0" if phase == "new_statistics_start" else "1",
         }
         # An unset flag must stay unset even when the invoking shell enables it.

@@ -1,16 +1,34 @@
 import json
 import os
 import plistlib
+import re
+import signal
 import subprocess
 import time
 import threading
 
 import project
+from development_hygiene import processes
 from test_session import TestSession, sign, stop_process
 
 
-def run():
-    session = TestSession().prepare()
+def backup_processes(session):
+    executable=session.app/"Contents/Helpers/HaoGouBackup.app/Contents/MacOS/HaoGouBackup"
+    return [row for row in processes() if row["program"]==str(executable)]
+
+
+def wait_for_backup_exit(session):
+    deadline=time.monotonic()+10
+    while backup_processes(session):
+        if time.monotonic()>deadline:
+            raise RuntimeError("Isolated backup helper did not exit after its launch report")
+        time.sleep(.1)
+
+
+def run(session=None):
+    session = session or TestSession().prepare()
+    if session.foreground:
+        raise ValueError("Backup regression requires a background test session")
     session.check_isolation()
     binary = session.root / "backup-tests"
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
@@ -20,10 +38,25 @@ def run():
     sign(binary)
     subprocess.run([str(binary), str(session.root), "tests"], check=True, capture_output=True, text=True)
     ui = session.compile_probe("backup-ui.dylib", ["backup_ui_probe.mm"], preferences=True)
-    ui_result, launch = session.launch([session.root / "backup-ui.json", session.root / "backup-launch.json"], probe=ui, preferences=True,
-        environment={"SGOFF_SETTINGS_TAB": "1", "HAOGOU_BACKUP_TEST_ROOT": str(session.root)})
-    if not ui_result.get("passed") or not launch.get("passed"):
-        raise RuntimeError("Backup UI or actual NSWorkspace launch failed")
+    interfaces={}
+    for interface,flag in [("legacy","0"),("new","1")]:
+        for name in ["backup-ui.json","backup-launch.json"]:
+            (session.root/name).unlink(missing_ok=True)
+        try:
+            ui_result, launch = session.launch([session.root / "backup-ui.json", session.root / "backup-launch.json"], probe=ui, preferences=True,
+                environment={"HAOGOU_NEW_SETTINGS":flag,"SGOFF_SETTINGS_TAB": "1", "HAOGOU_BACKUP_TEST_ROOT": str(session.root)})
+        except RuntimeError as error:
+            reports={name:(session.root/name).read_text() if (session.root/name).exists() else None
+                     for name in ["backup-ui.json","backup-launch.json","backup-helper-error.txt"]}
+            for row in backup_processes(session):
+                try:os.kill(row["pid"],signal.SIGTERM)
+                except ProcessLookupError:pass
+            wait_for_backup_exit(session)
+            raise RuntimeError("Backup launch failed in "+interface+": "+json.dumps(reports,ensure_ascii=False)) from error
+        wait_for_backup_exit(session)
+        if not ui_result.get("passed") or ui_result.get("interface")!=interface or not launch.get("passed"):
+            raise RuntimeError("Backup UI or actual NSWorkspace launch failed: "+interface)
+        interfaces[interface]={"ui":ui_result,"launch":launch}
     bridge = session.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"
     core = session.compile_probe("backup-learning.dylib", ["core_adapter_probe.mm"], libraries=[bridge])
     report = session.root / "backup-learning.json"
@@ -70,18 +103,23 @@ def run():
     session.lease()
     ready = session.root / "backup-lifecycle-ready.json"
     settings_ready = session.root / "backup-settings-ready.json"
-    settings_probe = session.compile_probe("backup-settings-ready.dylib", ["preferences_ui_probe.mm"], preferences=True)
+    settings_probe = session.compile_probe("backup-settings-ready.dylib", ["settings_ui_bridge_probe.mm"], preferences=True)
+    entries=[dict(key=key,owner=owner,ivar=ivar) for key,owner,ivar in re.findall(
+        r'\{"([^"]+)",(Common|KeyPress|Advance),"([^"]+)"\}',(project.ROOT/"settings_ui_bridge.mm").read_text())]
     env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(core), HAOGOU_CORE_REPORT=str(ready), HAOGOU_CORE_RESTART="1")
     with (session.root / "backup-lifecycle.log").open("wb") as log:
         process = subprocess.Popen([str(project.executable(session.app))], env=env, stdout=log, stderr=log, start_new_session=True)
         settings_process = subprocess.Popen([str(project.executable(session.settings)), "-SGPreferences", "-1"],
-            env=dict(os.environ, DYLD_INSERT_LIBRARIES=str(settings_probe), SGOFF_UI_TEST_REPORT=str(settings_ready)), stdout=log, stderr=log, start_new_session=True)
+            env=dict(os.environ, DYLD_INSERT_LIBRARIES=str(settings_probe), HAOGOU_NEW_SETTINGS="1", HAOGOU_EXPECT_NEW_SETTINGS="1",
+                     HAOGOU_BRIDGE_REPORT=str(settings_ready), HAOGOU_BRIDGE_ENTRIES=json.dumps(entries)), stdout=log, stderr=log, start_new_session=True)
         try:
             deadline = time.monotonic() + 15
             while not ready.exists() or not settings_ready.exists():
                 if process.poll() is not None or settings_process.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Native runtime did not become ready for backup lifecycle")
                 time.sleep(.1)
+            if not json.loads(settings_ready.read_text()).get("passed"):
+                raise RuntimeError("New settings runtime failed before backup lifecycle")
             reaper = threading.Thread(target=process.wait, daemon=True)
             reaper.start()
             settings_reaper = threading.Thread(target=settings_process.wait, daemon=True)
@@ -100,10 +138,12 @@ def run():
         finally:
             stop_process(process)
             stop_process(settings_process)
-    result = {"passed": True, "session": str(session.root), "storage": json.loads((session.root / "backup-storage-tests.json").read_text()),
+    result = {"passed": True, "level":"L1", "session": str(session.root), "storage": json.loads((session.root / "backup-storage-tests.json").read_text()),
               "ui": ui_result, "launch": launch, "native_learning": restart, "native_phrases": phrase_restart,
+              "interfaces":interfaces,"lifecycle_settings_interface":"new",
               "lifecycle": lifecycle, "interrupted_swap_kept_complete_profile": True,
-              "personal_data_used": False, "system_keyboard_events": False, "installed": False}
+              "personal_data_used": False, "system_keyboard_events": False, "installed": False,
+              "limitations":["New backup action uses the production backend; physical SwiftUI button interaction is not exercised"]}
     (session.root / "backup-summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     output = project.ROOT.parent / "outputs/backup-0.5.26"
     output.mkdir(parents=True, exist_ok=True)
