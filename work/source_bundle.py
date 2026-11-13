@@ -72,8 +72,9 @@ DOC_FILES = frozenset({
 CONDITIONAL_FILES = frozenset({"docs/releases/0.5.18.md", "docs/releases/0.5.19.md"})
 
 # Every file below is source, a build/test dependency, or a reproducibility
-# index. Installer and accessibility-permission helpers are deliberately absent.
+# index. Local accessibility-permission helpers are deliberately absent.
 WORK_FILES = frozenset({
+    "work/first_install.py", "work/first_install_tool.swift", "work/test_first_install.py",
     "work/backup_storage.swift", "work/backup_application.swift", "work/backup_main.swift",
     "work/backup_platform.h", "work/backup_platform.m", "work/data_access_lock.h", "work/build_backup.py",
     "work/backup_tests.swift", "work/backup_ui_probe.mm", "work/run_backup_tests.py",

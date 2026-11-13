@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+import argparse
+import base64
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+
+import app_update
+import project
+import release
+
+RECEIPT_ID = "dev.sgoff.pkg.first-install"
+INSTALL_RELATIVE = project.INSTALL.relative_to("/")
+GUIDE = """好狗输入法首次安装
+
+适用于 Apple Silicon Mac，macOS 13 或更新版本。
+此安装包未做开发者签名和公证。首次打开被拦截时，先尝试打开安装包，再前往“系统设置 → 隐私与安全性”，找到该安装包，点击“仍要打开”，在后续提示中点击“打开”。安装时按系统要求提供管理员授权。
+
+安装完成后，打开“系统设置 → 键盘 → 文字输入 → 编辑”，点击“+”，在“简体中文”中找到好狗输入法，点击“添加”。然后从菜单栏输入菜单切换到好狗输入法，在文本编辑中尝试输入中文。
+如出现第三方输入法确认，确认名称为好狗输入法后选择允许或添加。若另有开发者验证拦截，按“隐私与安全性”中的提示允许对应程序。
+若列表中尚未出现好狗，先关闭并重新打开系统设置。仍未出现时，手动注销并重新登录后重试。具体系统提示取决于 macOS 版本。
+
+安装包只面向首次安装，发现既有 SGOffInput.app 时停止。安装过程保留个人数据。卸载时以当前登录用户运行同版本的“卸载好狗输入法.command”，按提示授权。默认保留个人数据。需要清理当前账户数据时，在终端运行该脚本并加 --trash-data，数据将移入废纸篓。
+"""
+
+
+def run(*arguments):
+    subprocess.run([str(value) for value in arguments], check=True)
+
+
+def trash(path):
+    run("/usr/bin/trash", "-s", path)
+
+
+def compile_tool(destination):
+    run("xcrun", "swiftc", "-target", "arm64-apple-macos" + project.CONFIG["minimum_macos"],
+        project.ROOT / "first_install_tool.swift", "-o", destination)
+    run("/usr/bin/codesign", "--verify", "--strict", destination)
+
+
+def write_uninstaller(tool, destination):
+    encoded = base64.b64encode(tool.read_bytes()).decode("ascii")
+    lines = "\n".join(encoded[index:index + 76] for index in range(0, len(encoded), 76))
+    checksum = release.digest(tool)
+    destination.write_text("""#!/bin/sh
+set -eu
+umask 077
+for argument in "$@"; do
+    if [ "$argument" = "--help" ]; then
+        printf '%s\\n' '用法 ./卸载好狗输入法.command [--trash-data]' '默认保留个人数据。--trash-data 将当前账户的好狗数据移入废纸篓。' '请以当前登录用户运行，程序移除时会请求管理员授权。'
+        exit 0
+    fi
+done
+temporary=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/haogou-uninstall.XXXXXXXX")
+temporary=$(CDPATH= cd -- "$temporary" && pwd -P)
+tool="$temporary/tool"
+cleanup() {
+    if [ -x "$tool" ]; then "$tool" trash-temporary "$temporary" || printf '%s\\n' "临时工具保留于 $temporary" >&2; fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+/usr/bin/base64 -D > "$tool" <<'HAOGOU_TOOL'
+""" + lines + "\nHAOGOU_TOOL\n" +
+        'actual=$(/usr/bin/shasum -a 256 "$tool")\n' +
+        'if [ "${actual%% *}" != "' + checksum + '" ]; then\n' +
+        '    printf \'%s\\n\' "卸载工具校验失败，临时目录保留于 $temporary" >&2\n    exit 1\nfi\n' +
+        '/bin/chmod 700 "$tool"\n"$tool" uninstall "$@"\n', encoding="utf-8")
+    destination.chmod(0o755)
+
+
+def normalize_payload(root):
+    for path in [root, *root.rglob("*")]:
+        if path.is_symlink():
+            continue
+        mode = path.stat().st_mode
+        path.chmod(0o755 if path.is_dir() or mode & 0o111 else 0o644)
+
+
+def disable_relocation(components):
+    for component in components:
+        component["BundleIsRelocatable"] = False
+        component["BundleIsVersionChecked"] = False
+        component["BundleHasStrictIdentifier"] = True
+        component["BundleOverwriteAction"] = "upgrade"
+        disable_relocation(component.get("ChildBundles", []))
+
+
+def distribution(component, resources, destination):
+    root = ET.Element("installer-gui-script", {"minSpecVersion": "2"})
+    ET.SubElement(root, "title").text = project.CONFIG["display_name"]
+    ET.SubElement(root, "options", {"customize": "never", "require-scripts": "true", "hostArchitectures": "arm64"})
+    ET.SubElement(root, "domains", {"enable_anywhere": "false", "enable_currentUserHome": "false", "enable_localSystem": "true"})
+    volume = ET.SubElement(root, "volume-check")
+    allowed = ET.SubElement(volume, "allowed-os-versions")
+    ET.SubElement(allowed, "os-version", {"min": project.CONFIG["minimum_macos"]})
+    ET.SubElement(root, "welcome", {"file": "首次启用.txt", "mime-type": "text/plain"})
+    ET.SubElement(root, "conclusion", {"file": "首次启用.txt", "mime-type": "text/plain"})
+    choices = ET.SubElement(root, "choices-outline")
+    ET.SubElement(choices, "line", {"choice": "install"})
+    choice = ET.SubElement(root, "choice", {"id": "install", "visible": "false"})
+    ET.SubElement(choice, "pkg-ref", {"id": RECEIPT_ID})
+    ref = ET.SubElement(root, "pkg-ref", {"id": RECEIPT_ID, "version": project.CONFIG["version"], "onConclusion": "none"})
+    ref.text = component.name
+    ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
+    (resources / "首次启用.txt").write_text(GUIDE, encoding="utf-8")
+
+
+def inspect_package(package, stage, expected, tool):
+    expanded = stage / "expanded"
+    run("/usr/sbin/pkgutil", "--expand-full", package, expanded)
+    packages = list(expanded.rglob("PackageInfo"))
+    if len(packages) != 1:
+        raise RuntimeError("Expected exactly one component package")
+    info = ET.parse(packages[0]).getroot()
+    if info.get("identifier") != RECEIPT_ID or info.get("install-location") != "/":
+        raise RuntimeError("Package identity or install location differs")
+    component = packages[0].parent
+    payload = component / "Payload"
+    extracted = payload / INSTALL_RELATIVE
+    if release.build_inventory(extracted) != expected:
+        raise RuntimeError("Expanded payload differs from staged application")
+    allowed = {"Library", "Library/Input Methods", INSTALL_RELATIVE.as_posix()}
+    for path in payload.rglob("*"):
+        relative = path.relative_to(payload).as_posix()
+        if relative not in allowed and not relative.startswith(INSTALL_RELATIVE.as_posix() + "/"):
+            raise RuntimeError("Unexpected package payload path")
+    scripts = component / "Scripts"
+    if {path.name for path in scripts.iterdir()} != {"preinstall", "postinstall", "installer-tool"}:
+        raise RuntimeError("Unexpected package scripts")
+    for name in ("preinstall", "postinstall", "installer-tool"):
+        if name != "installer-tool":
+            run("/bin/sh", "-n", scripts / name)
+        if (scripts / name).stat().st_mode & 0o777 != 0o755:
+            raise RuntimeError("Installer script is not mode 0755")
+    if release.digest(scripts / "installer-tool") != release.digest(tool):
+        raise RuntimeError("Packaged installer helper differs")
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", extracted)
+    bom = subprocess.check_output(["/usr/bin/lsbom", "-p", "mug", str(component / "Bom")], text=True)
+    for line in bom.splitlines():
+        mode, uid, gid = line.split()
+        permissions = int(mode, 8)
+        if (uid, gid) != ("0", "0") or (permissions & 0o170000 != 0o120000 and permissions & 0o022):
+            raise RuntimeError("Payload has unexpected ownership or writable permissions")
+    return {"level": "L1", "payload_matches_staging": True, "root_wheel_ownership": True,
+            "group_other_writable": False, "scripts_syntax_and_modes_checked": True,
+            "application_signature_verified": True, "bom_entries": len(bom.splitlines())}
+
+
+def build():
+    outputs = project.ROOT.parent / "outputs"
+    outputs.mkdir(exist_ok=True)
+    stem = "HaoGouInput-" + project.CONFIG["version"] + "-arm64"
+    destinations = [outputs / (stem + ".pkg"), outputs / "卸载好狗输入法.command",
+                    outputs / (stem + "-首次安装检查.json")]
+    if any(path.is_symlink() or (path.exists() and not path.is_file()) for path in destinations):
+        raise RuntimeError("Output paths must be ordinary files")
+    app_update.verify_app(project.APP)
+    metadata = plistlib.loads((project.APP / "Contents/Info.plist").read_bytes())
+    if metadata.get("HaoGouProjectVersion") != project.CONFIG["version"]:
+        raise RuntimeError("Build product version differs from project.json. Run make build first.")
+    original = release.build_inventory(project.APP)
+    tool_sources = {name: release.digest(project.ROOT / name) for name in ("first_install.py", "first_install_tool.swift")}
+    stage = Path(tempfile.mkdtemp(prefix="haogou-first-install-"))
+    published = []
+    try:
+        payload = stage / "root"
+        app = payload / INSTALL_RELATIVE
+        app.parent.mkdir(parents=True)
+        run("/usr/bin/ditto", "--norsrc", "--noextattr", project.APP, app)
+        normalize_payload(payload)
+        staged_inventory = release.build_inventory(app)
+        if staged_inventory[0] != original[0]:
+            raise RuntimeError("Staging changed application files")
+        scripts = stage / "scripts"
+        scripts.mkdir()
+        tool = scripts / "installer-tool"
+        compile_tool(tool)
+        for name, action in (("preinstall", "preflight"), ("postinstall", "postinstall")):
+            script = scripts / name
+            script.write_text('#!/bin/sh\nset -eu\nscript_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$script_dir/installer-tool" ' + action + ' "${3:?Installer target root required}"\n')
+            script.chmod(0o755)
+        components = stage / "components.plist"
+        run("/usr/bin/pkgbuild", "--analyze", "--root", payload, components)
+        component_data = plistlib.loads(components.read_bytes())
+        disable_relocation(component_data)
+        components.write_bytes(plistlib.dumps(component_data))
+        component = stage / "HaoGouInput-component.pkg"
+        package_result = subprocess.run(
+            ["/usr/bin/pkgbuild", "--root", str(payload), "--install-location", "/", "--identifier", RECEIPT_ID,
+             "--version", project.CONFIG["version"], "--ownership", "recommended",
+             "--component-plist", str(components), "--scripts", str(scripts), str(component)],
+            check=True, text=True, stderr=subprocess.PIPE)
+        if package_result.stderr:
+            print(package_result.stderr, end="", file=sys.stderr)
+        resources = stage / "resources"
+        resources.mkdir()
+        dist = stage / "Distribution"
+        distribution(component, resources, dist)
+        package = stage / destinations[0].name
+        run("/usr/bin/productbuild", "--distribution", dist, "--resources", resources,
+            "--package-path", stage, package)
+        report = inspect_package(package, stage, staged_inventory, tool)
+        uninstaller = stage / destinations[1].name
+        write_uninstaller(tool, uninstaller)
+        run("/bin/sh", "-n", uninstaller)
+        if tool_sources != {name: release.digest(project.ROOT / name) for name in tool_sources}:
+            raise RuntimeError("Installer sources changed during packaging")
+        if release.build_inventory(project.APP) != original:
+            raise RuntimeError("Build changed during packaging, retry after the other build completes")
+        report.update({"version": project.CONFIG["version"], "package": package.name,
+                       "package_sha256": release.digest(package), "uninstaller_sha256": release.digest(uninstaller),
+                       "developer_signed": False, "notarized": False, "installer_sources": tool_sources,
+                       "acceptance": "pending_user_L3_clean_account_install_enable_type_uninstall",
+                       "application_backend_regression": "not_run_by_this_target",
+                       "pkgbuild_diagnostics": package_result.stderr.splitlines()})
+        (stage / destinations[2].name).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        for destination in destinations:
+            if destination.exists():
+                trash(destination)
+            os.link(stage / destination.name, destination)
+            published.append(destination)
+        print(json.dumps({"outputs": [str(path) for path in destinations], "level": "L1"}, ensure_ascii=False))
+    except BaseException:
+        for path in published:
+            trash(path)
+        raise
+    finally:
+        trash(stage)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["build"])
+    parser.parse_args()
+    with release.release_lock():
+        build()

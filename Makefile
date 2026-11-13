@@ -109,3 +109,10 @@ verify-delivery:
 .PHONY: check-docs
 check-docs:
 	python3 work/check_docs.py
+
+.PHONY: installer-package verify-installer
+installer-package:
+	python3 -B work/first_install.py build
+
+verify-installer:
+	cd work && python3 -B -m unittest -v test_first_install
