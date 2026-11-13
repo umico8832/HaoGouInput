@@ -16,6 +16,7 @@ static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPref
 static IMP OriginalAnimationRect;
 static IMP OriginalAnimatedFrame,OriginalZoom,OriginalWindowLevel;
 static const CGFloat SettingsContentWidth=540;
+static const CGFloat StatisticsHeadingHeight=50;
 static const char StatisticsViewKey=1, StatisticsTimerKey=2;
 static const char SaveStatusObserverKey=5;
 static const char InterfaceSettingsKey=6;
@@ -59,16 +60,16 @@ static void OrderSettingsWindow(id object,SEL selector,NSWindowOrderingMode mode
     struct objc_super parent={object,class_getSuperclass(objc_getClass("SGDragPanel"))};
     ((void(*)(struct objc_super *,SEL,NSWindowOrderingMode,NSInteger))objc_msgSendSuper)(&parent,selector,mode,relative);
 }
-static BOOL ShowNewSettings(void) {
+static BOOL ShowNewSettings(BOOL statistics) {
     static void *library;
-    typedef void *(*ShowFunction)(void);
+    typedef void *(*ShowFunction)(bool);
     static ShowFunction show;
     if (!library) {
         NSString *path=[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"HaoGouSettingsUI.dylib"];
         library=dlopen(path.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
         if (library) show=(ShowFunction)dlsym(library,"HaoGouSettingsUIShow");
     }
-    NSWindow *window=show?(__bridge NSWindow *)show():nil;
+    NSWindow *window=show?(__bridge NSWindow *)show(statistics):nil;
     if (!window) {
         NewSettingsFailed=YES;
         NSLog(@"HaoGouSettingsUI could not open, using native settings");
@@ -516,6 +517,8 @@ static void ApplySettingsAppearance(void) {
     [super layout];
     CGFloat width=self.bounds.size.width,height=self.bounds.size.height;
     CGFloat margin=28,column=(width-2*margin-28)/2,right=margin+column+28;
+    // 新设置窗口的标题栏已显示页名，隐藏标题后内容整体上移。
+    if (self.heading.hidden) height+=StatisticsHeadingHeight;
     self.heading.frame=NSMakeRect(margin,height-50,width-2*margin,30);
     self.todayLabel.frame=NSMakeRect(margin,height-100,column,22);
     self.totalLabel.frame=NSMakeRect(right,height-100,column,22);
@@ -890,7 +893,7 @@ static BOOL OpenRequestedTab(NSInteger index) {
         controller=ActiveSettingsController;
     }
     if (!controller) return NO;
-    if (NewSettingsEnabled() && ShowNewSettings()) return YES;
+    if (NewSettingsEnabled() && ShowNewSettings(RequestedTab==0)) return YES;
     SwitchTab(controller,sel_registerName("toolbarWillSwitchToIndex:"),RequestedTab);
     NSWindow *panel=Object(controller,"m_panel");
     [NSApp activateIgnoringOtherApps:YES];
@@ -961,8 +964,12 @@ static SGOfflineStatisticsView *NewStatisticsView(void) {
     }
     return view;
 }
-NSView *HaoGouPrefsStatisticsView(void) { return NewStatisticsView(); }
-CGFloat HaoGouPrefsStatisticsHeight(CGFloat width) { return 216+HaoGouStatisticsHeatmapHeight(width-56); }
+NSView *HaoGouPrefsStatisticsView(void) {
+    SGOfflineStatisticsView *view=NewStatisticsView();
+    view.heading.hidden=YES;
+    return view;
+}
+CGFloat HaoGouPrefsStatisticsHeight(CGFloat width) { return 216-StatisticsHeadingHeight+HaoGouStatisticsHeatmapHeight(width-56); }
 void HaoGouPrefsRefreshStatistics(void) { [NewStatisticsView() refresh]; }
 BOOL HaoGouPrefsDarkTheme(void) { return [HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"]; }
 BOOL HaoGouPrefsSetDarkTheme(BOOL dark) {

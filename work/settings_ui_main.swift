@@ -90,13 +90,17 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
 
 @MainActor
 @_cdecl("HaoGouSettingsUIShow")
-// 返回借用指针，窗口由动态库持有，调用方不释放。
-public func HaoGouSettingsUIShow() -> UnsafeMutableRawPointer? {
+// 返回借用指针，窗口由动态库持有，调用方不释放。statistics 为真时直达输入统计页，否则停在上次的页面。
+public func HaoGouSettingsUIShow(_ statistics: Bool) -> UnsafeMutableRawPointer? {
     if settingsController == nil {
         settingsController = SettingsWindowController(backend: HaoGouSettingsBackendShared())
     }
-    guard let window = settingsController?.window else { return nil }
-    settingsController?.model.reload()
+    guard let controller = settingsController, let window = controller.window else { return nil }
+    controller.model.reload()
+    if statistics {
+        controller.model.query = ""
+        controller.model.page = .statistics
+    }
     window.makeKeyAndOrderFront(nil)
     // 打开时不让搜索框抢焦点，⌘F 再进入搜索。
     if window.firstResponder is NSText { window.makeFirstResponder(nil) }
