@@ -52,8 +52,9 @@ static id Object(id receiver, const char *selector) {
     SEL sel=sel_registerName(selector);
     return [receiver respondsToSelector:sel]?((id(*)(id,SEL))objc_msgSend)(receiver,sel):nil;
 }
+// 新设置界面是默认；HAOGOU_NEW_SETTINGS=0 退回旧界面，动态库加载失败时也自动退回。
 static BOOL NewSettingsEnabled(void) {
-    return !NewSettingsFailed && [NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqualToString:@"1"];
+    return !NewSettingsFailed && ![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqualToString:@"0"];
 }
 static void OrderSettingsWindow(id object,SEL selector,NSWindowOrderingMode mode,NSInteger relative) {
     if (NewSettingsEnabled() && object==Object(ActiveSettingsController,"m_panel") && mode!=NSWindowOut) return;
