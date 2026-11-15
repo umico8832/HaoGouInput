@@ -16,16 +16,41 @@ import release
 
 RECEIPT_ID = "dev.sgoff.pkg.first-install"
 INSTALL_RELATIVE = project.INSTALL.relative_to("/")
-GUIDE = """好狗输入法首次安装
+# 安装器的欢迎页和结束页。安装器用系统外观渲染 HTML，颜色随深浅色自适应。
+PAGE_STYLE = """<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark">
+<style>
+body{font:13px -apple-system,"PingFang SC",sans-serif;line-height:1.6;margin:0 4px}
+h1{font-size:15px;font-weight:600;margin:0 0 10px}
+h2{font-size:13px;font-weight:600;margin:16px 0 4px}
+ol,ul{padding-left:20px;margin:4px 0}
+li{margin:2px 0}
+p{margin:6px 0}
+.note{color:#808080}
+</style>
+"""
 
-适用于 Apple Silicon Mac，macOS 13 或更新版本。
-此安装包未做开发者签名和公证。首次打开被拦截时，先尝试打开安装包，再前往“系统设置 → 隐私与安全性”，找到该安装包，点击“仍要打开”，在后续提示中点击“打开”。安装时按系统要求提供管理员授权。
+WELCOME = PAGE_STYLE + """<h1>好狗输入法 {version}</h1>
+<p>基于搜狗输入法 Mac 版精简的离线拼音输入法。不联网，词库、学习记录和输入统计只保存在这台 Mac 上。</p>
+<h2>安装前</h2>
+<ul>
+<li>需要 Apple Silicon Mac，macOS {minimum} 或更新版本。</li>
+<li>安装包只用于首次安装，发现已经装了好狗时会停止。要重装，请先运行同版本的“卸载好狗输入法.command”；个人数据默认保留。</li>
+<li>安装时按系统要求输入管理员密码。</li>
+</ul>
+"""
 
-安装完成后，打开“系统设置 → 键盘 → 文字输入 → 编辑”，点击“+”，在“简体中文”中找到好狗输入法，点击“添加”。然后从菜单栏输入菜单切换到好狗输入法，在文本编辑中尝试输入中文。
-如出现第三方输入法确认，确认名称为好狗输入法后选择允许或添加。若另有开发者验证拦截，按“隐私与安全性”中的提示允许对应程序。
-若列表中尚未出现好狗，先关闭并重新打开系统设置。仍未出现时，手动注销并重新登录后重试。具体系统提示取决于 macOS 版本。
-
-安装包只面向首次安装，发现既有 SGOffInput.app 时停止。安装过程保留个人数据。卸载时以当前登录用户运行同版本的“卸载好狗输入法.command”，按提示授权。默认保留个人数据。需要清理当前账户数据时，在终端运行该脚本并加 --trash-data，数据将移入废纸篓。
+CONCLUSION = PAGE_STYLE + """<h1>还差一步：把好狗添加到输入法</h1>
+<ol>
+<li>打开“系统设置 → 键盘”，在“文字输入”一栏点“编辑…”。</li>
+<li>点左下角“+”，在左侧选“简体中文”，找到“好狗输入法”，点“添加”。</li>
+<li>从菜单栏的输入法菜单切到好狗输入法，打几个字试试。</li>
+</ol>
+<p class="note">列表里找不到好狗时，先退出并重新打开系统设置；仍然没有就注销后重新登录。系统询问是否允许第三方输入法时，确认名称是好狗输入法后允许。</p>
+<h2>之后</h2>
+<ul>
+<li>设置：切到好狗后，点菜单栏的输入法菜单，选“设置…”。</li>
+<li>卸载：以当前登录用户运行“卸载好狗输入法.command”，按提示授权，默认保留个人数据。要连同当前账户的数据一起清理，在终端运行它并加 <code>--trash-data</code>，数据会移入废纸篓。</li>
+</ul>
 """
 
 
@@ -99,8 +124,8 @@ def distribution(component, resources, destination):
     volume = ET.SubElement(root, "volume-check")
     allowed = ET.SubElement(volume, "allowed-os-versions")
     ET.SubElement(allowed, "os-version", {"min": project.CONFIG["minimum_macos"]})
-    ET.SubElement(root, "welcome", {"file": "首次启用.txt", "mime-type": "text/plain"})
-    ET.SubElement(root, "conclusion", {"file": "首次启用.txt", "mime-type": "text/plain"})
+    ET.SubElement(root, "welcome", {"file": "欢迎.html", "mime-type": "text/html"})
+    ET.SubElement(root, "conclusion", {"file": "首次启用.html", "mime-type": "text/html"})
     choices = ET.SubElement(root, "choices-outline")
     ET.SubElement(choices, "line", {"choice": "install"})
     choice = ET.SubElement(root, "choice", {"id": "install", "visible": "false"})
@@ -108,7 +133,11 @@ def distribution(component, resources, destination):
     ref = ET.SubElement(root, "pkg-ref", {"id": RECEIPT_ID, "version": project.CONFIG["version"], "onConclusion": "none"})
     ref.text = component.name
     ET.ElementTree(root).write(destination, encoding="utf-8", xml_declaration=True)
-    (resources / "首次启用.txt").write_text(GUIDE, encoding="utf-8")
+    # 样式表里有花括号，不能用 format。
+    welcome = WELCOME.replace("{version}", project.CONFIG["version"]).replace(
+        "{minimum}", project.CONFIG["minimum_macos"].removesuffix(".0"))
+    (resources / "欢迎.html").write_text(welcome, encoding="utf-8")
+    (resources / "首次启用.html").write_text(CONCLUSION, encoding="utf-8")
 
 
 def inspect_package(package, stage, expected, tool):
