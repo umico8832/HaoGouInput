@@ -15,7 +15,7 @@
 
 设置程序打开时拒绝更新。更新正常切离输入源、退出好狗进程，在替换前再次确认进程停止与输入源状态；失败恢复原程序。结束时只在用户仍选中安装器所选临时输入源时恢复此前选择。已与当前构建一致时返回 `already_current`，不建立重复更新或覆盖回退。
 
-受管事务位于 `work/private/installation-updates/`；回退兼容有效的旧 `legacy-program-updates/` 事务。回退目录必须为受管目录、包含完整程序及匹配的记录哈希；只剩元数据的历史目录不能作为回退。有效回退的具体位置由[项目状态](../project/status.md)维护。核心归档不能直接作为安装回退事务。
+受管事务位于 `work/private/installation-updates/`；回退兼容有效的旧 `legacy-program-updates/` 事务。回退目录必须为受管目录、包含完整程序及匹配的记录哈希；只剩元数据的历史目录不能作为回退。当前有效回退的版本和命令由 `make status` 给出。核心归档不能直接作为安装回退事务。
 
 `work/legacy_update.py` 与 `work/deploy.py` 只转交统一更新器，不转换第二份程序、不分别编译兼容库、不重跑数据迁移，不恢复用户目录安装或双入口同步。`make upgrade-plan`、`make upgrade` 和 `make rollback BACKUP=<受管目录>` 分别调用计划、更新与回退。
 
