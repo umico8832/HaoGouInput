@@ -68,6 +68,7 @@ DOC_FILES = frozenset({
     "docs/releases/0.5.9.md",
     "docs/releases/0.9.0.md",
     "docs/releases/0.9.1.md",
+    "docs/releases/0.9.2.md",
     "docs/research/engine-host-e2-2026-10-28.md",
     "docs/research/performance-observation-2026-10-27.md",
     "docs/research/reverse-engineering-0.5.17.md",

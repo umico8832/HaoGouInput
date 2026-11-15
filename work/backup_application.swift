@@ -91,6 +91,11 @@ final class BackupCoordinator {
             return path == context.host.path || path.hasPrefix(context.host.path + "/")
         }
     }
+    // 正式环境里别的进程退出后，NSRunningApplication.isTerminated 可能一直不刷新；以内核里进程是否还在为准。
+    static func gone(_ app: NSRunningApplication) -> Bool {
+        app.isTerminated || (kill(app.processIdentifier, 0) != 0 && errno == ESRCH)
+    }
+    func running() -> [NSRunningApplication] { applications().filter { !Self.gone($0) } }
     func wait(until predicate: () -> Bool, seconds: Double = 8) throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !predicate() {
@@ -114,7 +119,7 @@ final class BackupCoordinator {
         let otherApps = applications().filter { $0.bundleURL?.path != context.host.path }
         stage = "closeSettings"
         for app in otherApps { requestQuit(app) }
-        try wait { otherApps.allSatisfy(\.isTerminated) }
+        try wait { otherApps.allSatisfy(Self.gone) }
         let inputs = applications().filter { $0.bundleURL?.path == context.host.path }
         for app in inputs {
             stage = "flushInput"
@@ -128,24 +133,24 @@ final class BackupCoordinator {
             defer { DistributedNotificationCenter.default().removeObserver(observer) }
             DistributedNotificationCenter.default().postNotificationName(Notification.Name(context.source + ".prepareDataBackup"), object: nil,
                 userInfo: ["request": request, "pid": getpid(), "source": context.source], deliverImmediately: true)
-            try wait { acknowledgement != nil || app.isTerminated }
+            try wait { acknowledgement != nil || Self.gone(app) }
             guard acknowledgement == true else { throw BackupError.io }
             stage = "terminateInput"
             requestQuit(app)
         }
         stage = "waitForExit"
-        try wait { self.applications().isEmpty }
+        try wait { self.running().isEmpty }
         stage = "exclusiveLock"
         lease = try BackupLease(root: context.root, exclusive: true)
-        guard applications().isEmpty else { lease = nil; throw BackupError.busy }
+        guard running().isEmpty else { lease = nil; throw BackupError.busy }
         stage = "ready"
     }
     // 失败时给用户看的位置说明：卡在哪一步、哪些好狗程序还没退出、当前输入源。不含数据内容。
     var failureDetail: String {
         let steps = ["switchSource": "切换到英文键盘布局", "closeSettings": "关闭好狗设置等程序", "flushInput": "等待输入法保存数据",
                      "terminateInput": "请求输入法退出", "waitForExit": "等待好狗输入法退出", "exclusiveLock": "独占数据目录"]
-        let running = applications().map { $0.bundleURL?.lastPathComponent ?? String($0.processIdentifier) }
-        return "卡在：" + (steps[stage] ?? stage) + (running.isEmpty ? "" : "\n仍在运行：" + running.joined(separator: "、"))
+        let names = running().map { $0.bundleURL?.lastPathComponent ?? String($0.processIdentifier) }
+        return "卡在：" + (steps[stage] ?? stage) + (names.isEmpty ? "" : "\n仍在运行：" + names.joined(separator: "、"))
             + "\n当前输入源：" + (Self.currentSource() ?? "未知")
     }
     @discardableResult func finish() -> Bool {
