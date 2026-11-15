@@ -63,15 +63,13 @@ static NSString *SourceID(TISInputSourceRef source) {
         return;
     }
     NSDictionary *item=self.events[self.position++];
-    CGKeyCode code=[item[@"keyCode"] unsignedShortValue];
-    CGEventRef down=CGEventCreateKeyboardEvent(NULL,code,true);
-    CGEventRef up=CGEventCreateKeyboardEvent(NULL,code,false);
-    CGEventSetFlags(down,0);
-    CGEventSetFlags(up,0);
-    CGEventPost(kCGHIDEventTap,down);
-    CGEventPost(kCGHIDEventTap,up);
-    CFRelease(down);
-    CFRelease(up);
+    // 按键投进本进程的事件队列：经系统输入法框架送到测试输入法，不需要辅助功能权限，也到不了别的应用。
+    for (NSNumber *down in @[@YES,@NO]) {
+        CGEventRef event=CGEventCreateKeyboardEvent(NULL,[item[@"keyCode"] unsignedShortValue],down.boolValue);
+        CGEventSetFlags(event,0);
+        [NSApp postEvent:[NSEvent eventWithCGEvent:event] atStart:NO];
+        CFRelease(event);
+    }
     self.report[@"posted_key_pairs"]=@(self.position);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self sendNext];});
 }
