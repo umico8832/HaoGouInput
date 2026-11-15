@@ -54,8 +54,7 @@ class DeliveryRegressions(unittest.TestCase):
         root.mkdir()
         (root / "example.py").write_text("value = 1\n")
         for mock in (patch.object(source_bundle, "ROOT", root),
-                     patch.object(source_bundle, "ALLOWLIST", frozenset({"example.py"})),
-                     patch.object(source_bundle, "CONDITIONAL_FILES", frozenset())):
+                     patch.object(source_bundle, "ALLOWLIST", frozenset({"example.py"}))):
             mock.start()
             self.addCleanup(mock.stop)
         return root

@@ -108,7 +108,7 @@ def check(root):
     history = outgoing.get(root / 'docs/project/history.md', set())
     for path in sorted((root / 'docs').rglob('*.md')):
         relative = path.relative_to(root / 'docs')
-        if relative.parts[0] == 'releases':
+        if relative.parts[0] in {'releases', 'acceptance'}:
             if path not in history:
                 errors.append(f'{path.relative_to(root)}: 未被 history.md 链接')
         elif relative.parts[0] not in {'archive', 'research'}:

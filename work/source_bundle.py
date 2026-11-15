@@ -21,59 +21,9 @@ ROOT_FILES = frozenset({
     "Makefile", "README.md", "requirements.txt",
 })
 
-DOC_FILES = frozenset({
-    "docs/architecture/backup.md",
-    "docs/architecture/core-boundary.md",
-    "docs/architecture/decisions.md",
-    "docs/architecture/input-source-guard.md",
-    "docs/architecture/offline-network.md",
-    "docs/architecture/overview.md",
-    "docs/archive/agents-history.md",
-    "docs/archive/development-and-upgrades.md",
-    "docs/archive/settings-navigation-fix.md",
-    "docs/archive/validation-0.5.2.md",
-    "docs/design/settings-redesign-prototype.html",
-    "docs/design/settings-redesign.md",
-    "docs/development/acceptance-checklist.md",
-    "docs/development/collaboration.md",
-    "docs/development/git-rules.md",
-    "docs/development/install-and-cleanup.md",
-    "docs/development/source-project.md",
-    "docs/development/testing.md",
-    "docs/index.md",
-    "docs/project/history.md",
-    "docs/project/roadmap.md",
-    "docs/project/status.md",
-    "docs/releases/0.5.10.md",
-    "docs/releases/0.5.11.md",
-    "docs/releases/0.5.12.md",
-    "docs/releases/0.5.13.md",
-    "docs/releases/0.5.14.md",
-    "docs/releases/0.5.15.md",
-    "docs/releases/0.5.16.md",
-    "docs/releases/0.5.17.md",
-    "docs/releases/0.5.20.md",
-    "docs/releases/0.5.21.md",
-    "docs/releases/0.5.22.md",
-    "docs/releases/0.5.23.md",
-    "docs/releases/0.5.24.md",
-    "docs/releases/0.5.25.md",
-    "docs/releases/0.5.26.md",
-    "docs/releases/0.5.3.md",
-    "docs/releases/0.5.4.md",
-    "docs/releases/0.5.5.md",
-    "docs/releases/0.5.6.md",
-    "docs/releases/0.5.7.md",
-    "docs/releases/0.5.8.md",
-    "docs/releases/0.5.9.md",
-    "docs/releases/0.9.0.md",
-    "docs/releases/0.9.1.md",
-    "docs/releases/0.9.2.md",
-    "docs/research/engine-host-e2-2026-10-28.md",
-    "docs/research/performance-observation-2026-10-27.md",
-    "docs/research/reverse-engineering-0.5.17.md",
-})
-CONDITIONAL_FILES = frozenset({"docs/releases/0.5.18.md", "docs/releases/0.5.19.md"})
+# Documents are taken by directory, so adding a release note does not change
+# this verification tool.
+DOC_SUFFIXES = frozenset({".md", ".html"})
 
 # Every file below is source, a build/test dependency, or a reproducibility
 # index. Local accessibility-permission helpers are deliberately absent.
@@ -87,6 +37,7 @@ WORK_FILES = frozenset({
     "work/run_settings_ui_spike.py",
     "work/build_settings_ui.py", "work/settings_ui_main.swift", "work/settings_ui_model.swift", "work/settings_ui_views.swift",
     "work/run_settings_ui_bridge_tests.py", "work/settings_ui_bridge_probe.mm",
+    "work/run_settings_tables_tests.py", "work/settings_tables_probe.mm",
     "work/run_settings_ui_write_tests.py", "work/settings_ui_write_probe.mm",
     "work/settings_ui_write_receiver.mm",
     "work/accept_keyboard.py", "work/app_update.py", "work/audit_binary.py",
@@ -153,6 +104,8 @@ WORK_FILES = frozenset({
     "work/run_frontend_trace.py", "work/run_input_source_guard_launch_tests.py",
     "work/run_input_source_guard_tests.py", "work/run_input_source_guard_ui.py",
     "work/input_source_guard_picker_accessibility.swift",
+    "work/input_source_guard_frontend_main.swift", "work/input_source_guard_frontend_probe.m",
+    "work/run_input_source_guard_frontend.py", "work/test_input_source_guard_frontend.py",
     "work/input_source_audit.swift", "work/keyboard_settings_controls.swift",
     "work/run_layout_tests.py", "work/run_menu_launch_tests.py",
     "work/run_native_network_tests.py", "work/run_network_tests.py",
@@ -192,7 +145,7 @@ ANALYSIS_FILES = frozenset({
     "analysis/engine-0.5.17/re_tool.py", "analysis/engine-0.5.17/vaddr.py",
 })
 
-ALLOWLIST = ROOT_FILES | DOC_FILES | WORK_FILES | ASSET_FILES | ANALYSIS_FILES
+ALLOWLIST = ROOT_FILES | WORK_FILES | ASSET_FILES | ANALYSIS_FILES
 FORBIDDEN_PARTS = frozenset({".git", "build", "outputs", "private", "__pycache__"})
 LOCAL_FILE_REFERENCE = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_./-]+\.(?:py|m|mm|h|swift|json|txt))(?![A-Za-z0-9_.-])")
 
@@ -212,8 +165,16 @@ def digest_stream(stream):
     return value.hexdigest()
 
 
+def doc_files():
+    docs = ROOT / "docs"
+    if not docs.is_dir():
+        return frozenset()
+    return frozenset(path.relative_to(ROOT).as_posix() for path in docs.rglob("*")
+                     if path.suffix in DOC_SUFFIXES and path.is_file())
+
+
 def active_allowlist():
-    return ALLOWLIST | {relative for relative in CONDITIONAL_FILES if (ROOT / relative).is_file()}
+    return ALLOWLIST | doc_files()
 
 
 def check_parents(relative):
@@ -295,7 +256,6 @@ def manifest(rows):
         "exclusions": ["work/private", "work/build", "outputs", ".git", "original binaries",
                        "personal data", "credentials", "permission helper sources"],
         "files": rows,
-        "conditional_files_not_present": sorted(CONDITIONAL_FILES - active_allowlist()),
     }
 
 

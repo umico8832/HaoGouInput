@@ -137,6 +137,9 @@ def verify(dictionary_save_report=None):
 
 
 def _verify(dictionary_save_report=None):
+    import source_bundle
+    # 打包清单漏登记新的源码或工具时，在跑完整回归之前就停下。
+    source_bundle.checked_files()
     sources = project.source_hashes()
     inventory = build_inventory()
     tools = verification_tool_hashes()
