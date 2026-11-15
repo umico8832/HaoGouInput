@@ -103,6 +103,30 @@ __attribute__((constructor)) static void VerifyTables(void) {
                 Require([NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil],@"create synthetic native application storage");
                 [Field(list,"m_appsUserSetArray") removeAllObjects];Call(list,"saveSetToPlist");
             }
+            if (bridge) {
+                // 从没用过名单窗口的数据目录里没有名单目录，原生保存不会自建，桥接要先补建。
+                NSDictionary *preferencesBefore=Snapshot()[@"preferences"];
+                NSControlStateValue allBefore=((NSButton *)Field(List(0),"m_enableInAllAppsBtn")).state;
+                NSInteger toggleBefore=((HaoGouSettingState *)[backend settingStates][RuleKeys[0]]).value;
+                NSString *directory=[Field(List(0),"m_appsUserSetPath") stringByDeletingLastPathComponent];
+                Require([NSFileManager.defaultManager removeItemAtPath:directory error:nil],@"remove synthetic native list directory");
+                Require(![backend setApplicationScope:2 column:0],@"scope before missing directory");
+                [backend addApplicationURLs:@[[NSURL fileURLWithPath:@"/System/Applications/Notes.app"]]];
+                Require(![backend setApplicationChecked:YES identifier:@"com.apple.Notes" column:0],@"bridge save recreates missing native list directory");
+                Require([NSFileManager.defaultManager fileExistsAtPath:Field(List(0),"m_appsUserSetPath")],@"native list written after directory recreation");
+                Require(![backend removeApplication:@"com.apple.Notes"],@"remove missing-directory fixture");
+                [backend leaveApplicationsPage];
+                id first=List(0);NSButton *all=Field(first,"m_enableInAllAppsBtn");all.state=allBefore;
+                ((void(*)(id,SEL,id))objc_msgSend)(first,sel_registerName("setEnableInAllApps:"),all);
+                [backend setSettingValue:toggleBefore forKey:RuleKeys[0]];
+                NSDictionary *preferencesAfter=Snapshot()[@"preferences"];NSMutableArray *changed=[NSMutableArray array];
+                for (NSString *key in [[NSSet setWithArray:preferencesBefore.allKeys] setByAddingObjectsFromArray:preferencesAfter.allKeys])
+                    // 原生会把缺省的开关写成显式的 0，语义不变。
+                    if (![preferencesBefore[key] isEqual:preferencesAfter[key]] && !(preferencesBefore[key]==nil && [preferencesAfter[key] respondsToSelector:@selector(integerValue)] && [preferencesAfter[key] integerValue]==0)) [changed addObject:[NSString stringWithFormat:@"%@:%@→%@",key,preferencesBefore[key],preferencesAfter[key]]];
+                Require(!changed.count,[@"missing-directory case restores preferences: " stringByAppendingString:[changed componentsJoinedByString:@", "]]);
+                // 同一目录里的其他名单也被删了；按初始方式重写，和原生对照组从同一状态开始。
+                for (NSInteger column=0;column<3;column++) { id list=List(column);[Field(list,"m_appsUserSetArray") removeAllObjects];Call(list,"saveSetToPlist"); }
+            }
             Barrier(0);
             NSArray *rules=[backend applicationRules];
             Require(rules.count==3 && [rules[0] supportsAll] && ![rules[1] supportsAll] && ![rules[2] supportsAll],@"only native English punctuation supports all apps");

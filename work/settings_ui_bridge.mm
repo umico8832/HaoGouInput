@@ -160,6 +160,11 @@ BOOL ObserveApplicationWrite(id array,SEL selector,NSString *path,BOOL atomic) {
 }
 BOOL SaveApplicationList(id list) {
     id array=IvarValue(list,"m_appsUserSetArray");
+    // 原生保存不建目录；从没用过名单窗口的数据目录里还没有这一层，先在本账户数据目录内补建。
+    NSString *directory=[IvarValue(list,"m_appsUserSetPath") stringByDeletingLastPathComponent];
+    NSString *root=[[HaoGouPrefsProfileRoot() stringByDeletingLastPathComponent] stringByAppendingString:@"/"];
+    if ([directory hasPrefix:root] && ![NSFileManager.defaultManager fileExistsAtPath:directory])
+        [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
     SEL selector=@selector(writeToFile:atomically:);
     Class cls=object_getClass(array);
     if (!ArrayWriteImplementations) ArrayWriteImplementations=[NSMutableDictionary dictionary];

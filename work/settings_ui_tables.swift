@@ -212,8 +212,8 @@ private struct ApplicationsTable: NSViewRepresentable {
         for (index, title) in (["应用"] + ruleTitles).enumerated() {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(String(index)))
             column.headerCell = ApplicationRuleHeaderCell(textCell: title)
-            column.width = index == 0 ? 180 : 108
-            column.minWidth = index == 0 ? 120 : 85
+            column.width = index == 0 ? 180 : 96
+            column.minWidth = index == 0 ? 120 : 80
             table.addTableColumn(column)
         }
         table.delegate = context.coordinator
@@ -242,6 +242,8 @@ private struct ApplicationsTable: NSViewRepresentable {
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
         table.reloadData()
+        // 列宽合计随外框收放，只伸缩应用名一列，不出现横向滚动。
+        table.sizeToFit()
         if let identifier = model.selectedApplication, let index = model.applications.firstIndex(where: { $0.identifier == identifier }) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         } else { table.deselectAll(nil) }
@@ -261,9 +263,11 @@ private struct ApplicationsTable: NSViewRepresentable {
             if column == 0 {
                 let label = NSTextField(labelWithString: row.name + (row.path == nil ? "（未安装）" : ""))
                 label.textColor = row.path == nil ? .secondaryLabelColor : .labelColor
-                label.lineBreakMode = .byTruncatingTail
+                // 截断放中间，保住名单标识的结尾和“未安装”标注。
+                label.lineBreakMode = .byTruncatingMiddle
+                label.toolTip = row.path == nil ? "未安装：" + row.identifier : row.identifier
                 let icon = NSImageView()
-                icon.image = row.path.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSImage(named: NSImage.applicationIconName)
+                icon.image = row.path.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
                 icon.translatesAutoresizingMaskIntoConstraints = false
                 NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16)])
                 let stack = NSStackView(views: [icon, label])
@@ -302,6 +306,12 @@ struct PhrasesPage: View {
                 PhraseSearch(model: model)
                 PhrasesTable(model: model).frame(height: 300)
                     .background(SettingTableAnchor(model: model, id: "我的短语"))
+                    .overlay {
+                        if model.phrases.isEmpty {
+                            Text("还没有自己的短语，点＋添加。")
+                                .foregroundStyle(.secondary).padding(.top, 40).allowsHitTesting(false)
+                        }
+                    }
                 HStack(spacing: 0) {
                     Button("＋") { model.addPhrase() }
                     Button("－") { model.confirmDeletePhrases() }.disabled(model.selectedPhrases.isEmpty)
