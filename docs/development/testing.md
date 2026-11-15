@@ -43,6 +43,7 @@
 | `verify-phrases`、`verify-statistics`、`verify-backup` | 短语、统计及备份恢复专项 |
 | `verify-device-grade`、`verify-native-network`、`audit-network` | 设备评分保护、原生网络失败路径及静态网络清单 |
 | `verify-input-guard` | 输入源保持策略、保存、沙盒与生命周期专项 |
+| `accept-input-guard` | 输入源保持 HT 前台资格取证，先查辅助程序权限；`PENDING_ONLY=1` 仅后台预检，`SESSION=绝对路径` 复用授权身份 |
 | `status`、`dev-audit`、`dev-clean` | 只读状态、开发归属审查及受管清理 |
 | `upgrade-plan`、`upgrade`、`rollback` | 安装计划、更新与回退，见[安装与清理](install-and-cleanup.md) |
 | `source-package`、`git-setup`、`check-docs` | 源码归档、Git 钩子配置与文档静态检查 |

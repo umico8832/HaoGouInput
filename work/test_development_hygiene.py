@@ -219,6 +219,22 @@ class DevelopmentRetentionTests(unittest.TestCase):
         self.assertTrue(json.loads((rows[0][0] / "session.json").read_text())["archived"])
         self.assertFalse(result["trash_emptied"])
 
+    def test_never_registered_preflight_application_can_be_cleaned(self):
+        app = self.program(self.root / "Preflight.app", "dev.ht999t.guardfrontend")
+        with patch.object(hygiene.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)), \
+             patch.object(hygiene.subprocess, "check_output", return_value='{"registered_here":false,"query_status":-10814}'):
+            hygiene.unregister_test_application(app)
+        self.assertTrue(app.exists())
+
+    def test_failed_unregister_retains_registered_application(self):
+        app = self.program(self.root / "Preflight.app", "dev.ht999t.guardfrontend")
+        for state in ['{"registered_here":true,"query_status":0}', '{"registered_here":false,"query_status":-1}']:
+            with patch.object(hygiene.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)), \
+                 patch.object(hygiene.subprocess, "check_output", return_value=state):
+                with self.assertRaises(RuntimeError):
+                    hygiene.unregister_test_application(app)
+            self.assertTrue(app.exists())
+
     def test_selected_old_test_source_is_not_a_cleanup_candidate(self):
         home, _ = self.sessions()
         with patch.object(hygiene, "PRIVATE", self.private), patch.object(Path, "home", return_value=home), patch.object(hygiene, "sources", return_value={"current_source":"dev.ht700t.inputmethod.pinyin", "test_sources":[]}), patch.object(hygiene, "processes", return_value=[]):

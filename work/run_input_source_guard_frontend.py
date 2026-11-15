@@ -1,0 +1,268 @@
+import argparse
+import json
+import os
+from pathlib import Path
+import plistlib
+import shlex
+import subprocess
+import time
+import uuid
+
+import build_input_source_guard as guard_build
+import project
+from app_update import inventory
+from test_session import TestSession, sign
+
+
+DIRECTORY = project.ROOT / "build/input-source-guard"
+
+
+def source_hashes():
+    return guard_build.source_hashes()
+
+
+def data_directory(session):
+    return session.data_root / "guard-frontend"
+
+
+def helper_app(session):
+    return session.app / "Contents/Helpers/HaoGouGuardFrontend.app"
+
+
+def write_json(path, value):
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError("Frontend evidence path must not redirect")
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+def prepare_tools(session, expected_hashes=None):
+    expected_hashes = expected_hashes or source_hashes()
+    directory = data_directory(session)
+    directory.mkdir(mode=0o700)
+    helper = helper_app(session)
+    native = directory / "platform.o"
+    subprocess.run(["xcrun", "clang", "-arch", "arm64", "-mmacosx-version-min=13.0", "-c",
+                    str(project.ROOT / "input_source_guard_platform.m"), "-o", str(native)],
+                   check=True, capture_output=True, text=True)
+    executable = helper / "Contents/MacOS/HaoGouGuardFrontend"
+    executable.parent.mkdir(parents=True)
+    names = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift",
+             "input_source_guard_mac.swift", "input_source_guard_storage.swift",
+             "input_source_guard_service.swift", "input_source_guard_frontend_main.swift"]
+    subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
+                    "-import-objc-header", str(project.ROOT / "input_source_guard_platform.h"),
+                    *[str(project.ROOT / name) for name in names], str(native), "-o", str(executable)],
+                   check=True, capture_output=True, text=True)
+    for app, role, identifier, name in [
+        (helper, "helper", session.prefix + ".guardfrontend", "好狗输入源保持取证 " + session.namespace),
+        (helper.parent / "GuardFixture.app", "fixture", session.prefix + ".guardfixture", "HT 输入测试 " + session.namespace),
+        (helper.parent / "GuardOutside.app", "outside", session.prefix + ".guardoutside", "HT 名单外测试 " + session.namespace),
+    ]:
+        binary = app / "Contents/MacOS" / ("HaoGouGuardFrontend" if role == "helper" else "GuardFrontendClient")
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        if role != "helper":
+            subprocess.run(["xcrun", "clang", "-arch", "arm64", "-fobjc-arc", "-framework", "AppKit",
+                            "-framework", "Carbon", str(project.ROOT / "input_source_guard_frontend_probe.m"),
+                            "-o", str(binary)], check=True, capture_output=True, text=True)
+        info = dict(CFBundleIdentifier=identifier, CFBundleName=name, CFBundleDisplayName=name,
+                    CFBundleExecutable=binary.name, CFBundlePackageType="APPL", CFBundleVersion="1",
+                    LSUIElement=True, LSMinimumSystemVersion="13.0", HaoGouFrontendRole=role,
+                    HaoGouFrontendDirectory=str(directory), HaoGouFrontendNamespace=session.namespace,
+                    HaoGouGuardTargetSource=session.source_id)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        sign(app)
+    sign(session.app)
+    subprocess.run(["/usr/bin/trash", "-s", str(native)], check=True, capture_output=True)
+    if source_hashes() != expected_hashes:
+        raise RuntimeError("Sources changed while preparing HT tools; prepare a fresh session before authorization")
+    write_json(directory / "tools.json", {"source_hashes": expected_hashes, "app_hashes": inventory(session.app)})
+
+
+def validate_tools(session):
+    manifest = json.loads((data_directory(session) / "tools.json").read_text())
+    if manifest["app_hashes"] != inventory(session.app):
+        raise ValueError("HT tools changed; do not rebuild an authorized helper in place")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)],
+                   check=True, capture_output=True)
+    return manifest
+
+
+def launch(app):
+    return subprocess.Popen(["/usr/bin/open", "-g", "-j", "-n", "-W", str(app)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def read_response(path, run_id, process, timeout=12):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file():
+            value = json.loads(path.read_text())
+            if value.get("run_id") == run_id:
+                return value
+        if process.poll() is not None:
+            raise RuntimeError("Test application exited without current evidence: " + path.name)
+        time.sleep(0.05)
+    raise TimeoutError("Timed out waiting for " + path.name)
+
+
+def stop_app(app):
+    # open -W 的进程并非应用本身，只回收路径完全匹配的本次 HT 客户端。
+    import signal
+    for line in subprocess.check_output(["ps", "-axo", "pid=,comm="], text=True).splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[1].startswith(str(app / "Contents/MacOS") + "/"):
+            try:
+                os.kill(int(parts[0]), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
+def evidence_passed(preflight, runtime, client):
+    return (preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
+            runtime.get("accessibility_trusted") is True and client.get("passed") is True and
+            client.get("restore_chinese_committed") is True and client.get("application_switch_verified") is True and
+            client.get("same_field_yielded") is True and client.get("outside_abc_preserved") is True and
+            client.get("return_same_field_yielded") is True and client.get("source_restored") is True and
+            client.get("return_source_restored") is True and client.get("posted_key_pairs") == 14 and
+            client.get("actual_text") == "美国" and client.get("return_actual_text") == "美国" and
+            client.get("marked_text") is False and client.get("return_marked_text") is False)
+
+
+def run(session, pending_only=False):
+    DIRECTORY.mkdir(parents=True, exist_ok=True)
+    write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
+    if not session.foreground:
+        raise ValueError("Frontend evidence requires a foreground HT session")
+    session.validate()
+    session.lease()
+    directory = data_directory(session)
+    manifest = validate_tools(session)
+    run_id = str(uuid.uuid4())
+    request = {"run_id": run_id, "mode": "preflight", "owner_pid": os.getpid(), "test_source": session.source_id}
+    write_json(directory / "request.json", request)
+    helper = helper_app(session)
+    result = {"status": "failed", "passed": False, "level": "L1", "session": str(session.root),
+              "run_id": run_id, "test_source": session.source_id, "formal_profile_used": False,
+              "production_programs_modified": False, "window_opened": False, "key_events_posted": False,
+              "input_source_selection_attempted": False, "restore_chinese_committed": False,
+              "application_switch_verified": False, "source_hashes": manifest["source_hashes"],
+              "macos_version": guard_build.validation_os(),
+              "authorization": {"name": "好狗输入源保持取证 " + session.namespace, "path": str(helper),
+                                "settings": "系统设置 → 隐私与安全性 → 辅助功能"},
+              "resume_command": "make accept-input-guard SESSION=" + shlex.quote(str(session.root))}
+    process = None
+    registered = False
+    original_source = None
+    clients = [helper.parent / name for name in ["GuardFixture.app", "GuardOutside.app"]]
+    client_process = None
+    try:
+        process = launch(helper)
+        preflight = read_response(directory / "preflight.json", run_id, process)
+        process.wait(5)
+        if process.returncode:
+            raise RuntimeError("Accessibility preflight process failed")
+        if preflight.get("helper_bundle") != str(helper):
+            raise RuntimeError("Accessibility evidence came from a different helper")
+        result["preflight"] = preflight
+        if preflight.get("accessibility_trusted") is not True:
+            result.update(status="pending_accessibility", passed=None)
+            return result
+        if pending_only:
+            result.update(status="pending_frontend_authorization", passed=None)
+            return result
+        if source_hashes() != manifest["source_hashes"]:
+            result.update(status="pending_stale_session", passed=None)
+            return result
+        import test_input_source
+        import deploy
+        result["isolation"] = session.check_isolation()
+        original_source = deploy.current_source()
+        registered = True
+        result["registration"] = test_input_source.register(session)
+        result["enablement"] = test_input_source.enable(session) if result["registration"]["available"] else {"ready": False}
+        if not result["enablement"]["ready"]:
+            result.update(status="pending_system_enablement", passed=None)
+            return result
+        request["mode"] = "runtime"
+        write_json(directory / "request.json", request)
+        result.update(level="L2", window_opened=None, input_source_selection_attempted=None)
+        client_process = launch(clients[0])
+        ready = read_response(directory / "client-ready.json", run_id, client_process)
+        result.update(window_opened=ready.get("window_opened"), input_source_selection_attempted=ready.get("input_source_selection_attempted"))
+        process = launch(helper)
+        runtime = read_response(directory / "runtime.json", run_id, process)
+        result["runtime"] = runtime
+        if runtime.get("helper_bundle") != str(helper):
+            raise RuntimeError("Runtime evidence came from a different helper")
+        if runtime.get("runtime_started") is not True:
+            result.update(status=runtime.get("status", "failed_runtime"), passed=None)
+            return result
+        try:
+            client = read_response(directory / "client.json", run_id, client_process, timeout=35)
+            client_process.wait(5)
+        finally:
+            if client_process.poll() is None:
+                stop_app(clients[0])
+                client_process.wait(5)
+        result.update(client=client, level="L2", window_opened=client.get("window_opened", False),
+                      key_events_posted=client.get("posted_key_pairs", 0) > 0,
+                      input_source_selection_attempted=client.get("input_source_selection_attempted", False))
+        helper_live = process.poll() is None
+        unchanged = source_hashes() == manifest["source_hashes"] and inventory(session.app) == manifest["app_hashes"]
+        passed = evidence_passed(preflight, runtime, client) and helper_live and unchanged and client_process.returncode == 0
+        result.update(passed=passed, status="completed" if passed else "failed_frontend",
+                      restore_chinese_committed=passed and client["restore_chinese_committed"],
+                      application_switch_verified=passed and client["application_switch_verified"],
+                      helper_alive_through_test=helper_live, sources_unchanged=unchanged)
+        return result
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        result.update(status="failed", passed=False, error=str(error))
+        return result
+    finally:
+        write_json(directory / "stop.json", {"run_id": run_id})
+        if process is not None and process.poll() is None:
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                stop_app(helper)
+                process.wait(5)
+        if registered:
+            observed = directory / "client.json"
+            if observed.is_file():
+                client = json.loads(observed.read_text())
+                if client.get("run_id") == run_id:
+                    result.update(client=client, window_opened=client.get("window_opened"),
+                                  key_events_posted=client.get("posted_key_pairs", 0) > 0,
+                                  input_source_selection_attempted=client.get("input_source_selection_attempted"))
+            for app in clients:
+                stop_app(app)
+            if client_process is not None:
+                client_process.wait(5)
+            if original_source:
+                test_input_source.restore_source(session, original_source)
+            result["registration_cleanup"] = test_input_source.stop(session)
+        DIRECTORY.mkdir(parents=True, exist_ok=True)
+        write_json(directory / "verification.json", result)
+        write_json(DIRECTORY / "frontend-verification.json", result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="HT 输入源保持资格取证；先检查辅助程序权限，缺权限时无前台动作")
+    parser.add_argument("--session", help="复用会话及已签名辅助程序，绝不重编译")
+    parser.add_argument("--pending-only", action="store_true", help="仅检查权限，即使已授权也不进入前台")
+    args = parser.parse_args()
+    DIRECTORY.mkdir(parents=True, exist_ok=True)
+    write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
+    if args.session:
+        session = TestSession.load(args.session)
+    else:
+        expected_hashes = source_hashes()
+        session = TestSession(foreground=True).prepare()
+        prepare_tools(session, expected_hashes)
+    result = run(session, pending_only=args.pending_only)
+    print(json.dumps({key: value for key, value in result.items() if key != "source_hashes"}, ensure_ascii=False, indent=2))
+    return 1 if result["passed"] is False else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

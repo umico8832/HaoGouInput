@@ -22,6 +22,7 @@ def run():
                   "source_hashes":{"fixture":"known"},"macos_version":"27.0.1"}
             report.write_text(json.dumps(good))
             checks["validator_accepts_matching_synthetic_contract"]=build_input_source_guard.frontend_validated()
+            checks["frontend_proof_does_not_release_production"]=not build_input_source_guard.production_validated()
             for key,value in [("passed",False),("formal_profile_used",True),("test_source","dev.sgoff.inputmethod.sogou.pinyin"),
                               ("restore_chinese_committed",False),("application_switch_verified",False),
                               ("source_hashes",{}),("macos_version","27.0.2"),("test_source",[] )]:

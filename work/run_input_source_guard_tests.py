@@ -45,6 +45,8 @@ def run(session=None, register_source=True):
                        "input_source_guard_lifecycle_tests.py", "run_input_source_guard_tests.py",
                        "test_input_source_helpers.py", "test_input_source.py", "input_source_guard_settings_tests.swift", "input_source_guard_sandbox_tests.swift", "input_source_guard_launch.swift", "input_source_guard_launch_tests.swift"]
     audit_names += ["test_input_source_guard_validation.py","input_source_guard_client_tests.mm","input_source_guard_client.mm","input_source_guard_client.h","input_source_guard_request_tests.mm"]
+    audit_names += ["run_input_source_guard_frontend.py", "input_source_guard_frontend_main.swift",
+                    "input_source_guard_frontend_probe.m", "test_input_source_guard_frontend.py", "developer_window.h"]
     hashes = {name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in audit_names}
     executable = build()
     results = {}
@@ -63,6 +65,7 @@ def run(session=None, register_source=True):
     results["formal_program_rejected"] = True
     results["registration_cleanup_safety"] = __import__("test_input_source_helpers").run()
     results["validation_gate"] = __import__("test_input_source_guard_validation").run()
+    results["frontend_safety"] = __import__("test_input_source_guard_frontend").run()
     launch_test=DIRECTORY/"launch-tests"
     subprocess.run(["xcrun","swiftc","-swift-version","5",*[str(project.ROOT/name) for name in ["input_source_guard_policy.swift","input_source_guard_launch.swift","input_source_guard_launch_tests.swift"]],"-o",str(launch_test)],check=True,capture_output=True,text=True)
     results["launch_command"]=json.loads(subprocess.check_output([str(launch_test)],text=True,timeout=5))

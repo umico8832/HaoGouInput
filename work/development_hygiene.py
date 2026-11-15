@@ -185,6 +185,22 @@ def cleanup_lock():
         yield
 
 
+def unregister_test_application(app):
+    result = subprocess.run([str(LSREGISTER), "-u", str(app)], capture_output=True)
+    if result.returncode == 0:
+        return
+    identifier = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
+    code = '''import CoreServices; import Foundation
+var error: Unmanaged<CFError>?
+let urls=LSCopyApplicationURLsForBundleIdentifier(CommandLine.arguments[1] as CFString,&error)?.takeRetainedValue() as? [URL]
+let status=error.map{CFErrorGetCode($0.takeRetainedValue())} ?? 0
+print(String(data:try! JSONSerialization.data(withJSONObject:["registered_here":urls?.contains{$0.standardizedFileURL.path==CommandLine.arguments[2]} ?? false,"query_status":status]),encoding:.utf8)!)'''
+    state = json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, identifier, str(app)], text=True, timeout=10))
+    # 从未登记的前台预检副本也会返回 applicationNotFound；须经独立查询证明该路径未登记。
+    if state.get("registered_here") is not False or state.get("query_status") not in (0, -10814):
+        raise RuntimeError("Test application deregistration failed; payload retained: " + str(app))
+
+
 def clean(keep=2,older_than_hours=0,include_offline=False):
     with cleanup_lock():
         return _clean(keep,older_than_hours,include_offline)
@@ -206,9 +222,16 @@ def _clean(keep,older_than_hours,include_offline):
         if sources()["current_source"]==session["source"]:continue
         if not all(retention.unused(payload) for payload in session["payloads"]):
             skipped.append({"root":str(session["root"]),"reason":"open_files_or_check_incomplete"});continue
-        for app in [p for p in session["payloads"] if p.suffix==".app"]:
-            result=subprocess.run([str(LSREGISTER),"-u",str(app)],capture_output=True)
-            if result.returncode:raise RuntimeError("Test application deregistration failed; payload retained")
+        applications=[p for p in session["payloads"] if p.suffix==".app"]
+        for name,suffix in [("HaoGouGuardFrontend", "guardfrontend"), ("GuardFixture", "guardfixture"), ("GuardOutside", "guardoutside")]:
+            helper=session["app"]/"Contents/Helpers"/(name+".app")
+            if helper.exists():
+                expected="dev."+session["namespace"].lower()+"t."+suffix
+                if helper.resolve()!=helper or plistlib.loads((helper/"Contents/Info.plist").read_bytes()).get("CFBundleIdentifier")!=expected:
+                    raise RuntimeError("Frontend helper cleanup identity differs; payload retained")
+                applications.insert(0,helper)
+        for app in applications:
+            unregister_test_application(app)
         payloads=[]
         for payload in session["payloads"]:
             if payload.resolve()!=payload:raise RuntimeError("Cleanup payload began redirecting")

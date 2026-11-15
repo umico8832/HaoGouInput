@@ -10,6 +10,10 @@ import subprocess
 import project
 
 
+# D8：只有用户完成正式环境 L3 并另行批准开放后，才通过独立变更解除此锁。
+PRODUCTION_RESTORE_RELEASED = False
+
+
 COMMON = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift", "input_source_guard_mac.swift", "input_source_guard_launch.swift",
           "input_source_guard_storage.swift", "input_source_guard_service.swift", "input_source_guard_test_context.swift",
           "input_source_guard_production_context.swift", "input_source_guard_settings.swift"]
@@ -18,7 +22,9 @@ COMMON = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swi
 def source_hashes():
     names = COMMON + ["input_source_guard_production_main.swift", "input_source_guard_platform.h",
                       "input_source_guard_platform.m", "input_source_guard_client.h", "input_source_guard_client.mm",
-                      "build_input_source_guard.py"]
+                      "build_input_source_guard.py", "run_input_source_guard_frontend.py",
+                      "input_source_guard_frontend_main.swift", "input_source_guard_frontend_probe.m",
+                      "developer_window.h"]
     result=project.source_hashes()
     result.update({name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in names})
     return result
@@ -42,6 +48,10 @@ def validation_os():
     return '.'.join((parts+['0','0'])[:3])
 
 
+def production_validated():
+    return PRODUCTION_RESTORE_RELEASED and frontend_validated()
+
+
 def compile_app(app, source_id):
     app = Path(app)
     executable = app / "Contents/MacOS/HaoGouInputGuard"
@@ -56,7 +66,7 @@ def compile_app(app, source_id):
                *[str(project.ROOT / name) for name in COMMON + ["input_source_guard_production_main.swift"]],
                str(native), "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", "-o", str(executable)]
     subprocess.run(command, check=True, capture_output=True, text=True)
-    verified = frontend_validated()
+    verified = production_validated()
     resources = app / "Contents/Resources"
     resources.mkdir(exist_ok=True)
     icon = project.ROOT / "build/assets/HaoGouSettings.icns"

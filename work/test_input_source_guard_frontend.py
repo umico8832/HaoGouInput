@@ -1,0 +1,68 @@
+import json
+from pathlib import Path
+import tempfile
+import subprocess
+from unittest.mock import Mock, patch
+
+import build_input_source_guard
+import project
+import run_input_source_guard_frontend as frontend
+
+
+def run():
+    checks = {}
+    temporary = tempfile.mkdtemp(prefix="guard-frontend-tests-", dir=project.ROOT / "build")
+    try:
+        root = Path(temporary).resolve()
+        session = Mock(namespace="HT999", prefix="dev.ht999t", source_id="dev.ht999t.inputmethod.test.pinyin",
+                       foreground=True, root=root / "session", app=root / "session/HaoGouInput.app", data_root=root)
+        directory = frontend.data_directory(session)
+        directory.mkdir()
+        process = Mock(returncode=0)
+        process.poll.return_value = 0
+        preflight = {"accessibility_trusted": False, "ax_status": -25211,
+                     "helper_bundle": str(frontend.helper_app(session)), "window_opened": False,
+                     "input_source_selection_attempted": False, "key_events_posted": False}
+        proof = root / "build/input-source-guard/frontend-verification.json"
+        proof.parent.mkdir(parents=True)
+        proof.write_text(json.dumps({"passed": True}))
+        with patch.object(frontend, "DIRECTORY", proof.parent), \
+             patch.object(frontend, "validate_tools", return_value={"source_hashes": {"fixture": "known"}}), \
+             patch.object(frontend, "prepare_tools") as prepare, \
+             patch.object(frontend, "launch", return_value=process) as launch, \
+             patch.object(frontend, "read_response", return_value=preflight), \
+             patch("test_input_source.register") as register, patch("test_input_source.enable") as enable, \
+             patch("test_input_source.restore_source") as restore, patch("test_input_source.stop") as stop:
+            value = frontend.run(session)
+            saved = json.loads(proof.read_text())
+            checks["missing_permission_is_pending_not_pass"] = value["status"] == "pending_accessibility" and saved["passed"] is None
+            checks["no_foreground_actions"] = all(saved[key] is False for key in ["window_opened", "key_events_posted", "input_source_selection_attempted"])
+            checks["no_registration_or_source_operations"] = not any(mock.called for mock in [register, enable, restore, stop, session.check_isolation])
+            checks["only_permission_helper_launched"] = launch.call_count == 1 and launch.call_args.args == (frontend.helper_app(session),)
+            checks["no_helper_rebuild_on_resume"] = not prepare.called
+            checks["exact_authorization_identity"] = saved["authorization"]["path"] == str(frontend.helper_app(session)) and "HT999" in saved["authorization"]["name"]
+            checks["resume_reuses_session"] = "SESSION=" + str(session.root) in saved["resume_command"] and "--new-session" not in saved["resume_command"]
+            checks["pending_replaces_previous_proof"] = not saved["restore_chinese_committed"] and not saved["application_switch_verified"]
+            preflight["accessibility_trusted"] = True
+            value = frontend.run(session, pending_only=True)
+            checks["pending_only_never_opens_frontend_even_when_trusted"] = value["status"] == "pending_frontend_authorization" and launch.call_count == 2 and not register.called
+        with patch.object(build_input_source_guard.project, "ROOT", root):
+            checks["pending_is_rejected_by_build_gate"] = not build_input_source_guard.frontend_validated()
+        with patch.object(frontend, "DIRECTORY", proof.parent), \
+             patch.object(frontend, "validate_tools", side_effect=ValueError("changed helper")):
+            proof.write_text('{"passed":true}')
+            try:
+                frontend.run(session)
+            except ValueError:
+                pass
+            checks["changed_helper_invalidates_stale_proof"] = json.loads(proof.read_text())["passed"] is None
+    finally:
+        subprocess.run(["/usr/bin/trash", "-s", temporary], check=True, capture_output=True)
+    checks["partial_evidence_cannot_pass"] = not frontend.evidence_passed({"accessibility_trusted": True}, {"runtime_started": True}, {"passed": True})
+    if not all(checks.values()):
+        raise RuntimeError("Frontend safety checks failed: " + json.dumps(checks))
+    return {"passed": True, "checks": checks, "level": "L1", "scope": "synthetic safety paths; no windows, registration, input selection or keyboard events"}
+
+
+if __name__ == "__main__":
+    print(json.dumps(run(), ensure_ascii=False, indent=2))
