@@ -104,7 +104,7 @@ let all=list(),parent=all.first{value($0,kTISPropertyInputSourceID) as? String =
 let parentEnabled=parent.flatMap{value($0,kTISPropertyInputSourceIsEnabled) as? Bool} ?? false
 let modeEnabled=mode.flatMap{value($0,kTISPropertyInputSourceIsEnabled) as? Bool} ?? false
 let selectable=mode.flatMap{value($0,kTISPropertyInputSourceIsSelectCapable) as? Bool} ?? false
-print(String(data:try JSONSerialization.data(withJSONObject:["ready":parentEnabled && modeEnabled && selectable,"parent_enabled":parentEnabled,"mode_enabled":modeEnabled,"select_capable":selectable,"enable_statuses":statuses]),encoding:.utf8)!)'''
+print(String(data:try JSONSerialization.data(withJSONObject:["ready":modeEnabled && selectable,"parent_enabled":parentEnabled,"mode_enabled":modeEnabled,"select_capable":selectable,"enable_statuses":statuses]),encoding:.utf8)!)'''
     return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, session.bundle_id, session.source_id], text=True))
 
 

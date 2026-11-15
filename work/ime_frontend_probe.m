@@ -34,6 +34,8 @@ static NSString *SourceID(TISInputSourceRef source) {
     self.report[@"restore_status"]=@(restore);
     self.report[@"original_source_restored"]=@([SourceID(current) isEqualToString:SourceID(OriginalSource)]);
     if (current) CFRelease(current);
+    self.report[@"actual_text"]=self.text.string ?: @"";
+    self.report[@"marked_text"]=@(self.text.hasMarkedText);
     self.report[@"text_matches_expected"]=@([self.text.string isEqualToString:@"中国"]);
     self.report[@"passed"]=([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:@"中国"])?@YES:@NO;
     NSData *data=[NSJSONSerialization dataWithJSONObject:self.report options:NSJSONWritingPrettyPrinted error:nil];

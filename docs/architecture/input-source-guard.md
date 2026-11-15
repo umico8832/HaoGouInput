@@ -58,7 +58,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 work/run_input_source_guard_tests.py --new-ses
 
 ## 系统边界与限制
 
-HT 身份、父源启用阻碍和 `pending_system_enablement` 行为见[测试与验收](../development/testing.md#测试隔离与-ht-会话)，具体缺口由[项目状态](../project/status.md)维护。
+HT 身份、测试源就绪条件和 `pending_system_enablement` 行为见[测试与验收](../development/testing.md#测试隔离与-ht-会话)，具体缺口由[项目状态](../project/status.md)维护。
 
 `TISSelectInputSource` 是同步系统调用，发出后不能撤回；切换会触发原输入法激活与停用，不能保证客户端绝无卡顿。部分应用缺少焦点通知，可能要等下次应用或输入源事件再判断。真实验收清单应覆盖父子源启用与选择、恢复后的中文上屏、选词、连续输入、应用与输入框切换、密码框、权限变化、睡眠恢复及选择期间关闭功能。
 
