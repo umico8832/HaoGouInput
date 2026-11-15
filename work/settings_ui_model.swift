@@ -203,29 +203,18 @@ enum SettingsCatalog {
                 ]),
             ]
         case .apps:
-            return [
-                SettingSection("英文标点", [
-                    SettingRow("在指定应用中使用英文标点", .toggle("apps.englishPunctuation")),
-                    SettingRow("应用名单", .button("apps.englishPunctuationList", "编辑…")),
-                ]),
-                SettingSection("行内拼音", [
-                    SettingRow("在指定应用中隐藏行内拼音", .toggle("apps.hideInline")),
-                    SettingRow("应用名单", .button("apps.hideInlineList", "编辑…")),
-                ]),
-                SettingSection("英文状态", [
-                    SettingRow("在指定应用中自动切换到英文", .toggle("apps.autoEnglish")),
-                    SettingRow("应用名单", .button("apps.autoEnglishList", "编辑…")),
-                    SettingRow("浏览器地址栏默认使用英文", .toggle("apps.browserEnglish")),
-                ]),
-            ]
+            return [SettingSection("规则", [
+                SettingRow("英文标点", .reference), SettingRow("隐藏行内拼音", .reference),
+                SettingRow("自动切换到英文", .reference),
+                SettingRow("浏览器地址栏默认使用英文", .toggle("apps.browserEnglish")),
+                SettingRow("按应用调整", .reference),
+            ])]
         case .phrases:
-            return [
-                SettingSection("自定义短语", [
-                    SettingRow("启用自定义短语", .toggle("phrase.enabled")),
-                    SettingRow("启用内置默认短语", .toggle("phrase.builtin")),
-                    SettingRow("我的短语", .button("phrase.manage", "编辑…")),
-                ]),
-            ]
+            return [SettingSection("自定义短语", [
+                SettingRow("启用自定义短语", .toggle("phrase.enabled")),
+                SettingRow("启用内置默认短语", .toggle("phrase.builtin")),
+                SettingRow("我的短语", .reference),
+            ])]
         case .english:
             return [
                 SettingSection("英文输入法", [
@@ -269,7 +258,18 @@ final class SettingsModel: ObservableObject {
     @Published var revealedRow: String?
     @Published var highlightedRow: String?
     // 命令行工具链没有 SwiftUI 宏插件，视图不用 @State，临时界面状态放在这里。
-    @Published var confirmingRestore = false
+    @Published var applicationRules: [HaoGouApplicationRule] = []
+    @Published var applications: [HaoGouApplicationRow] = []
+    @Published var applicationError: String?
+    @Published var selectedApplication: String?
+    @Published var phrases: [HaoGouPhraseRow] = []
+    @Published var phraseQuery = ""
+    @Published var phraseError: String?
+    @Published var selectedPhrases = Set<String>()
+    var unsavedPhrases = Set<String>()
+    var newPhraseIDs = Set<String>()
+    weak var phraseTable: PhraseTableView?
+    var pendingPhraseFocus: String?
     weak var searchField: NSSearchField?
     // 每行背后的 AppKit 锚点。分组表单会重新包装行视图，ScrollViewReader 找不到行，搜索跳转靠锚点滚动。
     let rowAnchors = NSMapTable<NSString, NSView>.strongToWeakObjects()
@@ -291,6 +291,7 @@ final class SettingsModel: ObservableObject {
         states = backend.settingStates()
         theme = backend.themeIndex()
         message = backend.statusMessage()
+        if page == .apps { reloadApplications() }
     }
 
     func state(_ key: String) -> HaoGouSettingState? { states[key] }
@@ -348,7 +349,7 @@ final class SettingsModel: ObservableObject {
     var sidebarSelection: Binding<SettingsPage?> {
         Binding(get: { self.query.isEmpty ? self.page : nil },
                 set: { page in
-                    guard let page else { return }
+                    guard let page, self.phraseTable?.finishEditing() != false else { return }
                     self.query = ""
                     self.revealedRow = nil
                     self.page = page

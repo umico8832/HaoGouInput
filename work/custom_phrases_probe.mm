@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import "settings_ui_bridge.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <initializer_list>
@@ -32,6 +33,16 @@ static void Save(id manager) {
     ((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("saveAbbrSetToFile"));
     Require(((BOOL(*)(id,SEL))objc_msgSend)(manager,sel_registerName("haogouPhraseSaveSucceeded")),@"native phrase write succeeded");
 }
+static id<HaoGouSettingsBackend> TableBackend(void) {
+    return Object((id)objc_getClass("HaoGouSettingsBridgeBackend"),"shared");
+}
+static HaoGouPhraseRow *TableRow(NSDictionary *native) {
+    id<HaoGouSettingsBackend> backend=TableBackend();
+    for (HaoGouPhraseRow *row in [backend phraseRows]) if ([row.abbreviation isEqual:native[@"abbrPy"]]) {
+        row.phrase=native[@"abbrPhrase"];row.position=native[@"pos"];return row;
+    }
+    return nil;
+}
 __attribute__((constructor)) static void VerifyPhrases(void) {
     Method post=class_getInstanceMethod(NSDistributedNotificationCenter.class,@selector(postNotificationName:object:userInfo:deliverImmediately:));
     OriginalPost=method_setImplementation(post,(IMP)Post);
@@ -55,6 +66,12 @@ __attribute__((constructor)) static void VerifyPhrases(void) {
                     }
                 }];
                 return;
+            }
+            if ([phase isEqual:@"read-table-seed"]) {
+                Require([[Candidates(@"vv") firstObject] isEqual:@"qa@example.invalid"],@"table vv seed persists");
+                NSArray *nal=Candidates(@"nal");
+                Require([nal containsObject:@"好狗位置验收"],[NSString stringWithFormat:@"table nal seed persists: %@",nal]);
+                Report(@{@"passed":@YES,@"table_seed_candidates":@YES});return;
             }
             if ([phase isEqual:@"read-startup-numeric"]) {
                 Require([[Candidates(@"vv") firstObject] isEqual:@"qa@example.invalid"],@"existing phrase survives recovery");
@@ -80,6 +97,7 @@ __attribute__((constructor)) static void VerifyPhrases(void) {
                 Report(@{@"passed":@YES,@"phase":phase,@"first_candidate_matches":@(present),@"other_phrase_retained":@YES,@"ordinary_input_passed":@YES});
                 return;
             }
+            BOOL table=[NSProcessInfo.processInfo.environment[@"HAOGOU_PHRASE_TABLE"] isEqual:@"1"];
             id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
             id advanced=Object(controller,"m_controllerAdvance"),manager=Field(advanced,"m_abbrManager");
             Require(manager!=nil,@"native phrase manager exists");
@@ -93,9 +111,14 @@ __attribute__((constructor)) static void VerifyPhrases(void) {
                 NSButton *toggle=Field(advanced,"m_useAbbrBtn");toggle.state=NSControlStateValueOn;
                 ((void(*)(id,SEL,id))objc_msgSend)(advanced,sel_registerName("setUseAbbr:"),toggle);
                 Require([((id(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("objectForKey:"),@"keyEnableUserPhrase") boolValue],@"native master switch enabled");
-                for (NSArray *pair in @[@[@"vv",@"qa@example.invalid"],@[@"nal",@"好狗位置验收"]])
-                    [rows addObject:[@{@"abbrPy":pair[0],@"abbrPhrase":pair[1],@"pos":@"1",@"isCheck":@"1",@"type":@"add"} mutableCopy]];
-                Save(manager);
+                for (NSArray *pair in @[@[@"vv",@"qa@example.invalid"],@[@"nal",@"好狗位置验收"]]) {
+                    if (table) {
+                        HaoGouPhraseRow *row=[(id)objc_getClass("HaoGouPhraseRow") new];row.identifier=NSUUID.UUID.UUIDString;
+                        row.abbreviation=pair[0];row.phrase=pair[1];row.position=@"1";
+                        Require(![TableBackend() savePhrase:row],@"table phrase add uses native save");
+                    } else [rows addObject:[@{@"abbrPy":pair[0],@"abbrPhrase":pair[1],@"pos":@"1",@"isCheck":@"1",@"type":@"add"} mutableCopy]];
+                }
+                if (!table) Save(manager);
             } else {
                 NSMutableDictionary *row=nil;
                 for (NSMutableDictionary *item in rows) if ([item[@"abbrPy"] isEqual:@"vv"]) {row=item;break;}
@@ -111,7 +134,8 @@ __attribute__((constructor)) static void VerifyPhrases(void) {
                     Require([files moveItemAtPath:path toPath:backup error:&error],@"preserve test phrase file");
                     @try {
                         Require([files createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:&error],@"block phrase destination");
-                        ((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("saveAbbrSetToFile"));
+                        if (table) Require([TableBackend() savePhrase:TableRow(row)]!=nil,@"table save failure is reported");
+                        else ((void(*)(id,SEL))objc_msgSend)(manager,sel_registerName("saveAbbrSetToFile"));
                         Require(!((BOOL(*)(id,SEL))objc_msgSend)(manager,sel_registerName("haogouPhraseSaveSucceeded")),@"save failure reported");
                         Require([row[@"type"] isEqual:@"edit"] && [row[@"abbrPhrase"] isEqual:@"好狗失败重试验收"] && [rows containsObject:row],@"failed write preserves pending edit");
                     } @finally {
@@ -119,7 +143,12 @@ __attribute__((constructor)) static void VerifyPhrases(void) {
                         Require([files moveItemAtPath:backup toPath:path error:&error],@"restore test phrase file");
                     }
                 }
-                Save(manager);
+                if (table && [phase isEqual:@"delete"]) {
+                    // 删除标记由表格接口设置，保留这里的原生行供旧路径对照。
+                    row[@"type"]=@"edit";
+                    Require(![TableBackend() deletePhrases:@[TableRow(row).identifier]],@"table deletion saves");
+                } else if (table && ![@[@"disable",@"enable"] containsObject:phase]) Require(![TableBackend() savePhrase:TableRow(row)],@"table edit or retry saves");
+                else Save(manager);
             }
             Require([NSFileManager.defaultManager fileExistsAtPath:path],@"phrase file persisted");
             Require(ScopedPosts>0 && BlockedSharedPosts==0,@"phrase notifications use the isolated source");

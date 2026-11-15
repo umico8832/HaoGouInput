@@ -22,7 +22,40 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 @property BOOL available;
 @end
 
+@interface HaoGouApplicationRule : NSObject
+@property(copy) NSString *key;
+@property NSInteger scope;
+@property BOOL supportsAll;
+@property BOOL editable;
+@end
+
+@interface HaoGouApplicationRow : NSObject
+@property(copy) NSString *identifier;
+@property(copy) NSString *name;
+@property(copy, nullable) NSString *path;
+@property(copy) NSArray<NSNumber *> *checks;
+@end
+
+@interface HaoGouPhraseRow : NSObject
+@property(copy) NSString *identifier;
+@property(copy) NSString *abbreviation;
+@property(copy) NSString *phrase;
+@property(copy) NSString *position;
+@end
+
 @protocol HaoGouSettingsBackend <NSObject>
+- (NSArray<HaoGouApplicationRule *> *)applicationRules;
+- (NSArray<HaoGouApplicationRow *> *)applicationRows;
+- (nullable NSString *)setApplicationScope:(NSInteger)scope column:(NSInteger)column;
+- (nullable NSString *)setApplicationChecked:(BOOL)checked identifier:(NSString *)identifier column:(NSInteger)column;
+- (nullable NSString *)removeApplication:(NSString *)identifier;
+- (void)addApplicationURLs:(NSArray<NSURL *> *)urls;
+- (void)leaveApplicationsPage;
+- (NSArray<HaoGouPhraseRow *> *)phraseRows;
+- (nullable NSString *)validatePhrase:(HaoGouPhraseRow *)row;
+- (nullable NSString *)validatePhrase:(HaoGouPhraseRow *)row column:(NSInteger)column;
+- (nullable NSString *)savePhrase:(HaoGouPhraseRow *)row;
+- (nullable NSString *)deletePhrases:(NSArray<NSString *> *)identifiers;
 - (NSDictionary<NSString *, HaoGouSettingState *> *)settingStates;
 - (void)setSettingValue:(NSInteger)value forKey:(NSString *)key;
 - (void)performSettingAction:(NSString *)key;

@@ -11,6 +11,12 @@ NSNotificationName const HaoGouSettingsStatesDidChangeNotification=@"HaoGouSetti
 
 @implementation HaoGouSettingState
 @end
+@implementation HaoGouApplicationRule
+@end
+@implementation HaoGouApplicationRow
+@end
+@implementation HaoGouPhraseRow
+@end
 
 namespace {
 enum Owner { Common=1, KeyPress=2, Advance=3 };
@@ -69,7 +75,6 @@ const Entry Entries[]={
     {"phrase.manage",Advance,"m_abbrManagerBtn"},
     {"english.space",Advance,"m_insertSpaceInEIMBtn"},
 };
-const char *RestoreActions[]={"setAllDefaultValues:","setAllDefault_Values:","setAllDefaultValue:"};
 
 id IvarValue(id object,const char *name) {
     if (!object) return nil;
@@ -124,18 +129,79 @@ NSView *NativePageRoot(Owner owner) {
     id common=IvarValue(controller,"_commonViewViewController");
     return [common isViewLoaded]?[common view]:nil;
 }
-NSControl *ControlWithAction(NSView *root,SEL action) {
-    for (NSView *view in root.subviews) {
-        if ([view isKindOfClass:NSControl.class] && [(NSControl *)view action]==action) return (NSControl *)view;
-        NSControl *nested=ControlWithAction(view,action);
-        if (nested) return nested;
-    }
+// 原生二进制接口依据符号与反汇编核对；类型 3/2/0 分别是英文标点、隐藏行内、自动英文。
+const NSInteger ApplicationTypes[]={3,2,0};
+const char *ApplicationKeys[]={"apps.englishPunctuation","apps.hideInline","apps.autoEnglish"};
+id SendObject(id object,const char *selector) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(selector)); }
+void SendVoid(id object,const char *selector) { ((void(*)(id,SEL))objc_msgSend)(object,sel_registerName(selector)); }
+NSWindow *SettingsHost(void) {
+    for (NSWindow *window in NSApp.windows) if ([window.identifier isEqual:@"HaoGouSettingsUI"]) return window;
     return nil;
 }
+id ApplicationList(NSInteger column) {
+    if (column<0 || column>2) return nil;
+    id owner=OwnerObject(column==2?Advance:Common);
+    if (![owner respondsToSelector:sel_registerName("appWindowController")]) return nil;
+    id list=SendObject(owner,"appWindowController");
+    ((void(*)(id,SEL,NSInteger))objc_msgSend)(list,sel_registerName("loadDataByType:"),ApplicationTypes[column]);
+    return [IvarValue(list,"m_appsUserSetArray") isKindOfClass:NSMutableArray.class]?list:nil;
+}
+static thread_local __unsafe_unretained id ObservedApplicationArray;
+static thread_local BOOL ApplicationWriteSucceeded;
+static NSMutableDictionary<NSString *,NSValue *> *ArrayWriteImplementations;
+BOOL ObserveApplicationWrite(id array,SEL selector,NSString *path,BOOL atomic) {
+    Class cls=object_getClass(array);
+    IMP original=nullptr;
+    for (Class current=cls;current && !original;current=class_getSuperclass(current))
+        original=(IMP)[ArrayWriteImplementations[NSStringFromClass(current)] pointerValue];
+    BOOL result=((BOOL(*)(id,SEL,id,BOOL))original)(array,selector,path,atomic);
+    if (array==ObservedApplicationArray) ApplicationWriteSucceeded=result;
+    return result;
+}
+BOOL SaveApplicationList(id list) {
+    id array=IvarValue(list,"m_appsUserSetArray");
+    SEL selector=@selector(writeToFile:atomically:);
+    Class cls=object_getClass(array);
+    if (!ArrayWriteImplementations) ArrayWriteImplementations=[NSMutableDictionary dictionary];
+    if (!ArrayWriteImplementations[NSStringFromClass(cls)]) {
+        Method method=class_getInstanceMethod(cls,selector);
+        IMP original=method_getImplementation(method);
+        if (original!=(IMP)ObserveApplicationWrite) {
+            ArrayWriteImplementations[NSStringFromClass(cls)]=[NSValue valueWithPointer:(const void *)original];
+            if (!class_addMethod(cls,selector,(IMP)ObserveApplicationWrite,method_getTypeEncoding(method)))
+                method_setImplementation(class_getInstanceMethod(cls,selector),(IMP)ObserveApplicationWrite);
+        }
+    }
+    ObservedApplicationArray=array;ApplicationWriteSucceeded=NO;
+    @try { SendVoid(list,"saveSetToPlist"); }
+    @finally { ObservedApplicationArray=nil; }
+    return ApplicationWriteSucceeded;
+}
+id PhraseManager(void) {
+    PrepareNativePages();
+    id manager=IvarValue(OwnerObject(Advance),"m_abbrManager");
+    if ([manager respondsToSelector:sel_registerName("loadAbbrLocalData")]) SendVoid(manager,"loadAbbrLocalData");
+    return manager;
+}
+const char PhraseRowIdentityKey=0;
+NSString *PhraseIdentity(id row) {
+    NSString *identifier=objc_getAssociatedObject(row,&PhraseRowIdentityKey);
+    if (!identifier) {
+        identifier=NSUUID.UUID.UUIDString;
+        objc_setAssociatedObject(row,&PhraseRowIdentityKey,identifier,OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    return identifier;
+}
+BOOL SavePhrases(id manager) {
+    SendVoid(manager,"saveAbbrSetToFile");
+    return ((BOOL(*)(id,SEL))objc_msgSend)(manager,sel_registerName("haogouPhraseSaveSucceeded"));
+}
+
 }
 
 @interface HaoGouSettingsBridgeBackend : NSObject<HaoGouSettingsBackend>
 @property(copy,nullable) NSString *message;
+@property NSMutableDictionary<NSString *,HaoGouApplicationRow *> *transientApplications;
 + (instancetype)shared;
 - (void)notifyChanged;
 @end
@@ -249,6 +315,180 @@ NSControl *ControlWithAction(NSView *root,SEL action) {
     }
     [self notifyChanged];
 }
+- (NSArray<HaoGouApplicationRule *> *)applicationRules {
+    PrepareNativePages();
+    NSMutableArray *result=[NSMutableArray array];
+    for (NSInteger column=0;column<3;column++) {
+        id list=ApplicationList(column);
+        HaoGouApplicationRule *rule=[HaoGouApplicationRule new];rule.key=@(ApplicationKeys[column]);
+        NSButton *all=IvarValue(list,"m_enableInAllAppsBtn");
+        rule.supportsAll=column==0 && all!=nil;
+        rule.editable=list!=nil && [list respondsToSelector:sel_registerName("saveSetToPlist")];
+        rule.scope=((NSButton *)Control(*Find(rule.key))).state==NSControlStateValueOn?(rule.supportsAll && all.state==NSControlStateValueOn?1:2):0;
+        [result addObject:rule];
+    }
+    return result;
+}
+- (NSArray<HaoGouApplicationRow *> *)applicationRows {
+    if (!self.transientApplications) self.transientApplications=[NSMutableDictionary dictionary];
+    NSMutableDictionary *rows=[NSMutableDictionary dictionary];
+    for (NSString *identifier in self.transientApplications) {
+        HaoGouApplicationRow *row=self.transientApplications[identifier];row.checks=@[@NO,@NO,@NO];rows[identifier]=row;
+    }
+    for (NSInteger column=0;column<3;column++) {
+        id list=ApplicationList(column);
+        for (NSDictionary *native in IvarValue(list,"m_appsUserSetArray")) {
+            NSString *identifier=native[@"identifier"];
+            if (!identifier.length || ![native[@"isCheck"] boolValue]) continue;
+            HaoGouApplicationRow *row=rows[identifier];
+            if (!row) {
+                row=[HaoGouApplicationRow new];row.identifier=identifier;row.checks=@[@NO,@NO,@NO];rows[identifier]=row;
+            }
+            NSURL *url=[NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:identifier];
+            row.path=url.path;row.name=url?[[NSFileManager.defaultManager displayNameAtPath:url.path] stringByDeletingPathExtension]:identifier;
+            NSMutableArray *checks=[row.checks mutableCopy];checks[column]=@YES;row.checks=checks;
+        }
+    }
+    return [[rows allValues] sortedArrayUsingComparator:^NSComparisonResult(HaoGouApplicationRow *a,HaoGouApplicationRow *b){
+        NSComparisonResult order=[a.name localizedCaseInsensitiveCompare:b.name];return order==NSOrderedSame?[a.identifier compare:b.identifier]:order;
+    }];
+}
+- (NSString *)setApplicationScope:(NSInteger)scope column:(NSInteger)column {
+    NSArray *rules=[self applicationRules];
+    if (column<0 || column>=3 || scope<0 || scope>2 || (scope==1 && ![rules[column] supportsAll])) return @"无法设置此规则范围";
+    id list=ApplicationList(column);
+    if (![rules[column] editable]) return @"请在原生名单窗口中修改此规则";
+    if ([rules[column] supportsAll]) {
+        NSButton *all=IvarValue(list,"m_enableInAllAppsBtn");all.state=scope==1?NSControlStateValueOn:NSControlStateValueOff;
+        ((void(*)(id,SEL,id))objc_msgSend)(list,sel_registerName("setEnableInAllApps:"),all);
+    }
+    [self setSettingValue:scope==0?0:1 forKey:@(ApplicationKeys[column])];
+    return nil;
+}
+- (NSString *)setApplicationChecked:(BOOL)checked identifier:(NSString *)identifier column:(NSInteger)column {
+    NSArray *rules=[self applicationRules];
+    if (column<0 || column>=3 || ![rules[column] editable] || [rules[column] scope]!=2) return @"此规则当前不按应用调整";
+    id list=ApplicationList(column);NSMutableArray *array=IvarValue(list,"m_appsUserSetArray");
+    NSArray *before=[[NSArray alloc] initWithArray:array copyItems:YES];
+    HaoGouApplicationRow *display=nil;
+    for (HaoGouApplicationRow *row in [self applicationRows]) if ([row.identifier isEqual:identifier]) {display=row;break;}
+    if (!display) return @"请先添加应用";
+    self.transientApplications[identifier]=display;
+    // applicationRows 会切换同一个原生名单对象的类型，写入前重新载入目标名单。
+    list=ApplicationList(column);array=IvarValue(list,"m_appsUserSetArray");
+    NSIndexSet *matches=[array indexesOfObjectsPassingTest:^BOOL(NSDictionary *row,NSUInteger index,BOOL *stop){return [row[@"identifier"] isEqual:identifier];}];
+    [array removeObjectsAtIndexes:matches];
+    if (checked) [array addObject:[@{@"identifier":identifier,@"name":display.name,@"iconPath":@"",@"isCheck":@"1",@"from":@"user"} mutableCopy]];
+    if (!SaveApplicationList(list)) { [array setArray:before];return @"应用规则未保存，已恢复刚才的勾选"; }
+    [self notifyChanged];return nil;
+}
+- (NSString *)removeApplication:(NSString *)identifier {
+    NSMutableArray *snapshots=[NSMutableArray array];
+    for (NSInteger column=0;column<3;column++) {
+        id list=ApplicationList(column);
+        if (!list) return @"部分名单需要在原生窗口中移除应用";
+        [snapshots addObject:[[NSArray alloc] initWithArray:IvarValue(list,"m_appsUserSetArray") copyItems:YES]];
+    }
+    for (NSInteger column=0;column<3;column++) {
+        id list=ApplicationList(column);NSMutableArray *array=IvarValue(list,"m_appsUserSetArray");
+        NSIndexSet *matches=[array indexesOfObjectsPassingTest:^BOOL(NSDictionary *row,NSUInteger index,BOOL *stop){return [row[@"identifier"] isEqual:identifier];}];
+        if (!matches.count) continue;
+        [array removeObjectsAtIndexes:matches];
+        if (!SaveApplicationList(list)) {
+            [array setArray:snapshots[column]];
+            BOOL rolledBack=YES;
+            for (NSInteger previous=0;previous<column;previous++) {
+                id earlier=ApplicationList(previous);[IvarValue(earlier,"m_appsUserSetArray") setArray:snapshots[previous]];
+                rolledBack=SaveApplicationList(earlier) && rolledBack;
+            }
+            return rolledBack?@"应用未移除，名单已恢复":@"部分名单未能恢复，请重试移除应用";
+        }
+    }
+    [self.transientApplications removeObjectForKey:identifier];[self notifyChanged];return nil;
+}
+- (void)addApplicationURLs:(NSArray<NSURL *> *)urls {
+    if (!self.transientApplications) self.transientApplications=[NSMutableDictionary dictionary];
+    for (NSURL *url in urls) {
+        NSBundle *bundle=[NSBundle bundleWithURL:url];NSString *identifier=bundle.bundleIdentifier;
+        if (!identifier.length) continue;
+        HaoGouApplicationRow *row=[HaoGouApplicationRow new];row.identifier=identifier;row.path=url.path;
+        row.name=[[NSFileManager.defaultManager displayNameAtPath:url.path] stringByDeletingPathExtension];row.checks=@[@NO,@NO,@NO];
+        self.transientApplications[identifier]=row;
+    }
+    [self notifyChanged];
+}
+- (void)leaveApplicationsPage { [self.transientApplications removeAllObjects]; }
+- (NSArray<HaoGouPhraseRow *> *)phraseRows {
+    NSMutableArray *result=[NSMutableArray array];
+    for (NSDictionary *native in IvarValue(PhraseManager(),"m_abbrSetArrayAll")) {
+        if ([native[@"type"] isEqual:@"del"]) continue;
+        HaoGouPhraseRow *row=[HaoGouPhraseRow new];row.identifier=PhraseIdentity(native);
+        row.abbreviation=native[@"abbrPy"] ?: @"";row.phrase=native[@"abbrPhrase"] ?: @"";row.position=[native[@"pos"] description] ?: @"1";
+        [result addObject:row];
+    }
+    return result;
+}
+- (NSString *)validatePhrase:(HaoGouPhraseRow *)row column:(NSInteger)column {
+    // SGAbbrDetail.saveAbbr: 的边界按原生反汇编核对；字符判断直接调用原生方法。
+    if (column==0) {
+        if (!row.abbreviation.length) return @"缩写不能为空";
+        id detail=IvarValue(PhraseManager(),"m_abbrDetailController");
+        if (!detail) detail=[(id)objc_getClass("SGAbbrDetail") new];
+        if (!((BOOL(*)(id,SEL,id))objc_msgSend)(detail,sel_registerName("isAllEngCharacter:"),row.abbreviation)) return @"缩写只能是英文字符";
+        if (row.abbreviation.length>21) return @"缩写长度不能大于21";
+    } else if (column==1) {
+        if (!row.phrase.length) return @"自定义短语不能为空";
+        if ([row.phrase hasPrefix:@" "]) return @"自定义短语不能以空格开头";
+        if ([row.phrase hasPrefix:@"\n"]) return @"自定义短语不能以换行开头";
+        if ([row.phrase hasPrefix:@"\t"]) return @"自定义短语不能以制表符开头";
+        if (row.phrase.length>30000) return @"自定义短语过长";
+    } else if (column==2) {
+        if (row.position.length!=1 || [@"123456789" rangeOfString:row.position].location==NSNotFound) return @"位置必须是 1–9";
+    } else return @"无法编辑此短语单元格";
+    return nil;
+}
+- (NSString *)validatePhrase:(HaoGouPhraseRow *)row {
+    for (NSInteger column=0;column<3;column++) {
+        NSString *error=[self validatePhrase:row column:column];if (error) return error;
+    }
+    for (HaoGouPhraseRow *other in [self phraseRows])
+        if (![other.identifier isEqual:row.identifier] && [other.abbreviation isEqual:row.abbreviation] && [other.phrase isEqual:row.phrase]) return @"该自定义短语已经存在";
+    return nil;
+}
+- (NSString *)savePhrase:(HaoGouPhraseRow *)row {
+    NSString *error=[self validatePhrase:row];if (error) return error;
+    id manager=PhraseManager();NSMutableArray *rows=IvarValue(manager,"m_abbrSetArrayAll");
+    if (!rows) return @"自定义短语暂未加载，当前内容尚未保存";
+    NSMutableDictionary *native=nil;
+    for (NSMutableDictionary *item in rows) if ([PhraseIdentity(item) isEqual:row.identifier]) {native=item;break;}
+    BOOL adding=!native;
+    if (adding) {
+        native=[@{@"isCheck":@"1",@"type":@"add"} mutableCopy];
+        objc_setAssociatedObject(native,&PhraseRowIdentityKey,row.identifier,OBJC_ASSOCIATION_COPY_NONATOMIC);
+        [rows addObject:native];
+    } else if (![native[@"type"] isEqual:@"add"]) native[@"type"]=@"edit";
+    native[@"abbrPy"]=row.abbreviation;native[@"abbrPhrase"]=row.phrase;native[@"pos"]=row.position;
+    if (adding) ((void(*)(id,SEL,id))objc_msgSend)(manager,sel_registerName("addShowAbbrSetArray:"),native);
+    BOOL saved=SavePhrases(manager);[self notifyChanged];
+    return saved?nil:@"自定义短语未保存，修改仍保留在表格中，请重试提交";
+}
+- (NSString *)deletePhrases:(NSArray<NSString *> *)identifiers {
+    id manager=PhraseManager();NSMutableArray *rows=IvarValue(manager,"m_abbrSetArrayAll");
+    NSMutableArray *deleted=[NSMutableArray array];NSMutableArray *types=[NSMutableArray array];
+    for (NSMutableDictionary *row in rows) if ([identifiers containsObject:PhraseIdentity(row)]) {
+        [deleted addObject:row];[types addObject:row[@"type"] ?: NSNull.null];row[@"type"]=@"del";
+    }
+    if (!deleted.count) return nil;
+    BOOL saved=SavePhrases(manager);
+    if (!saved) for (NSUInteger i=0;i<deleted.count;i++) {
+        if (types[i]==NSNull.null) [deleted[i] removeObjectForKey:@"type"];else deleted[i][@"type"]=types[i];
+    }
+    if (saved) {
+        for (id row in deleted) ((void(*)(id,SEL,id))objc_msgSend)(manager,sel_registerName("delShowAbbrSetArray:"),row);
+        [IvarValue(manager,"m_abbrSetTableView") reloadData];
+    }
+    [self notifyChanged];return saved?nil:@"短语未删除，内容仍保留在表格中，请重试";
+}
 - (NSInteger)themeIndex { return HaoGouPrefsDarkTheme()?1:0; }
 - (BOOL)setThemeIndex:(NSInteger)index {
     BOOL saved=HaoGouPrefsSetDarkTheme(index==1);
@@ -268,11 +508,18 @@ NSControl *ControlWithAction(NSView *root,SEL action) {
     HaoGouPrefsOpenBackup(^(NSString *error){ self.message=error;[self notifyChanged]; });
 }
 - (void)restoreAllDefaults {
-    for (int owner=Common;owner<=Advance;owner++) {
-        NSControl *button=ControlWithAction(NativePageRoot((Owner)owner),sel_registerName(RestoreActions[owner-1]));
-        if (button.action) [button sendAction:button.action to:button.target];
-    }
-    [self notifyChanged];
+    NSWindow *host=SettingsHost();if (!host || host.attachedSheet) return;
+    NSAlert *alert=[NSAlert new];alert.messageText=@"恢复全部默认设置？";alert.informativeText=@"所有设置项会回到初始值。";
+    NSButton *restore=[alert addButtonWithTitle:@"恢复默认设置"];restore.hasDestructiveAction=YES;
+    [alert addButtonWithTitle:@"取消"];
+    [alert beginSheetModalForWindow:host completionHandler:^(NSModalResponse result){
+        if (result!=NSAlertFirstButtonReturn) return;
+        for (Owner owner:{Common,KeyPress,Advance}) {
+            id object=OwnerObject(owner);
+            if ([object respondsToSelector:sel_registerName("setDefaultValues")]) SendVoid(object,"setDefaultValues");
+        }
+        [self notifyChanged];
+    }];
 }
 - (void)revealDataFolder {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:HaoGouPrefsProfileRoot()]]];

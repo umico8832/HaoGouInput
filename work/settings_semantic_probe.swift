@@ -173,6 +173,12 @@ private final class SettingsSemanticProbe {
         await check("search_general") {
             try await searchAndOpen("状态栏不透明度", page: .general, rowID: "desktop.opacity", controller: controller)
         }
+        await check("search_application_table") {
+            try await searchAndOpen("按应用调整", page: .apps, rowID: "按应用调整", controller: controller)
+        }
+        await check("search_phrase_table") {
+            try await searchAndOpen("我的短语", page: .phrases, rowID: "我的短语", controller: controller)
+        }
         await check("empty_search_and_sidebar") {
             try await search("HT-no-such-setting", in: controller)
             try require(controller.model.searchHits.isEmpty, "unmatched search has no results")
@@ -229,6 +235,114 @@ private final class SettingsSemanticProbe {
         report["legacy_pin_ignored"] = true
     }
 
+    func tables(_ controller: SettingsWindowController) async throws {
+        let model = controller.model
+        try await select(.apps, in: controller)
+        try await wait("application rules load") { model.applicationRules.count == 3 }
+        try require(model.applicationRules.map(\.supportsAll) == [true, false, false], "scope choices match native capabilities")
+        guard let root = controller.window?.contentView else { throw SettingsProbeFailure(description: "window content") }
+        try await wait("application table mounts") {
+            root.layoutSubtreeIfNeeded()
+            return self.views(root).contains { $0.identifier?.rawValue == "HaoGouApplicationsTable" }
+        }
+        let appTable = views(root).compactMap { $0 as? NSTableView }.first { $0.identifier?.rawValue == "HaoGouApplicationsTable" }!
+        try require(appTable.numberOfColumns == 4, "merged table has application and three rules")
+        report["application_columns_and_scope_capabilities"] = true
+        try await select(.phrases, in: controller)
+        try await wait("phrase table mounts") { model.phraseTable != nil }
+        let table = model.phraseTable!
+        guard let coordinator = table.delegate as? PhrasesTable.Coordinator else {
+            throw SettingsProbeFailure(description: "production phrase table delegate")
+        }
+        model.phraseQuery = "filtered-out"
+        model.addPhrase()
+        try await wait("plus clears search and starts abbreviation editing") {
+            root.layoutSubtreeIfNeeded()
+            return model.phraseQuery.isEmpty && table.editedColumn == 0 && table.editedRow >= 0
+        }
+        let row = model.phrases.last!
+        try require(row.position == "1", "new phrase defaults to position 1")
+        guard let editor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "cell field editor") }
+        editor.string = "invalid1"
+        _ = coordinator.control(table, textView: editor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try require(table.editedColumn == 0 && model.phraseError != nil, "incomplete draft still validates abbreviation cell")
+        editor.string = "uitest"
+        _ = coordinator.control(table, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+        try require(table.editedColumn == 1, "Tab moves within row")
+        guard let contentEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "content editor") }
+        contentEditor.string = ""
+        _ = coordinator.control(table, textView: contentEditor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+        guard let draftPosition = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "draft position editor") }
+        draftPosition.string = "0"
+        _ = coordinator.control(table, textView: draftPosition, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try require(table.editedColumn == 2 && model.phraseError != nil, "incomplete draft still validates position cell")
+        draftPosition.string = "1"
+        _ = coordinator.control(table, textView: draftPosition, doCommandBy: #selector(NSResponder.insertBacktab(_:)))
+        contentEditor.string = "行内合成短语"
+        _ = coordinator.control(table, textView: contentEditor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try require(!model.unsavedPhrases.contains(row.identifier) && !model.newPhraseIDs.contains(row.identifier), "Return saves complete row")
+        try require(model.backend.phraseRows().contains { $0.identifier == row.identifier && $0.phrase == "行内合成短语" }, "inline add reaches native manager")
+        table.editColumn(0, row: table.selectedRow, with: nil, select: true)
+        guard let invalidEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "invalid editor") }
+        invalidEditor.string = "invalid1"
+        _ = coordinator.control(table, textView: invalidEditor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try require(table.editedColumn == 0 && invalidEditor.string == "invalid1" && model.phraseError != nil, "invalid value remains in active cell with inline error")
+        _ = coordinator.control(table, textView: invalidEditor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        try require(row.abbreviation == "uitest", "Escape preserves prior saved abbreviation")
+        table.editColumn(2, row: table.selectedRow, with: nil, select: true)
+        guard let positionEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "position editor") }
+        positionEditor.string = "9"
+        _ = coordinator.control(table, textView: positionEditor, doCommandBy: #selector(NSResponder.insertBacktab(_:)))
+        try require(table.editedColumn == 1 && row.position == "9", "Shift Tab submits position and moves backward in same row")
+        _ = table.finishEditing()
+        setenv("HAOGOU_TABLE_BLOCK_PHRASE_SAVE", "1", 1)
+        table.editColumn(1, row: table.selectedRow, with: nil, select: true)
+        guard let failedEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "failed save editor") }
+        failedEditor.string = "保存失败仍保留"
+        _ = coordinator.control(table, textView: failedEditor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        try require(model.unsavedPhrases.contains(row.identifier) && row.phrase == "保存失败仍保留" && model.phraseError != nil, "failed save retains inline content: pending=\(model.unsavedPhrases.contains(row.identifier)) content=\(row.phrase) error=\(model.phraseError ?? "nil") edited=\(table.editedRow)/\(table.editedColumn)")
+        model.loadPhrases()
+        try require(model.phrases.contains { $0.identifier == row.identifier && $0.phrase == "保存失败仍保留" }, "reloading preserves unsaved content")
+        unsetenv("HAOGOU_TABLE_BLOCK_PHRASE_SAVE")
+        row.phrase = "行内合成短语"
+        try require(model.commitPhrase(row) && !model.unsavedPhrases.contains(row.identifier), "retry saves pending edit")
+        model.phraseQuery = "UITEST"
+        try require(model.filteredPhrases.contains { $0.identifier == row.identifier }, "abbreviation search is case insensitive")
+        model.phraseQuery = "合成短语"
+        try require(model.filteredPhrases.contains { $0.identifier == row.identifier }, "search also matches phrase contents")
+        model.phraseQuery = ""
+        model.selectedPhrases = [row.identifier]
+        setenv("HAOGOU_TABLE_CANCEL_DELETE", "1", 1)
+        model.confirmDeletePhrases()
+        try require(model.phrases.contains { $0.identifier == row.identifier }, "cancelled deletion retains phrase")
+        unsetenv("HAOGOU_TABLE_CANCEL_DELETE")
+        model.confirmDeletePhrases()
+        try require(!model.phrases.contains { $0.identifier == row.identifier }, "confirmed delete removes selected phrase")
+        model.addPhrase()
+        try await wait("failed add begins editing") { table.editedRow >= 0 }
+        let failedAdd = model.phrases.last!
+        guard let addEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "failed add editor") }
+        addEditor.string = "failedadd"
+        _ = coordinator.control(table, textView: addEditor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+        guard let addContent = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "failed add content") }
+        setenv("HAOGOU_TABLE_BLOCK_PHRASE_SAVE", "1", 1)
+        addContent.string = "新增失败保留"
+        _ = coordinator.control(table, textView: addContent, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+        unsetenv("HAOGOU_TABLE_BLOCK_PHRASE_SAVE")
+        try require(model.unsavedPhrases.contains(failedAdd.identifier) && !model.newPhraseIDs.contains(failedAdd.identifier), "failed native add stays pending rather than becoming an incomplete draft")
+        model.selectedPhrases = [failedAdd.identifier]
+        model.confirmDeletePhrases()
+        try require(!model.backend.phraseRows().contains { $0.identifier == failedAdd.identifier }, "deleting failed add removes native pending record")
+        model.addPhrase()
+        try await wait("empty draft starts editing") { table.editedRow >= 0 }
+        _ = table.finishEditing()
+        model.discardIncompletePhrases()
+        try require(model.newPhraseIDs.isEmpty, "incomplete draft is discarded when leaving row")
+        report["inline_add_return_escape_tab_backtab_validation_search_delete_draft"] = true
+        report["failed_edit_add_reload_retry_delete_retention"] = true
+        try checkBackground()
+    }
+
     func run() async {
         do {
             guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
@@ -236,7 +350,8 @@ private final class SettingsSemanticProbe {
                 throw SettingsProbeFailure(description: "production Swift settings controller exists")
             }
             report["suite"] = suite
-            if suite == "window" { try await self.window(controller) }
+            if suite == "tables" { try await tables(controller) }
+            else if suite == "window" { try await self.window(controller) }
             else { try await navigation(controller) }
             try checkBackground()
             report["background_only"] = true

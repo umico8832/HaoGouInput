@@ -99,6 +99,8 @@ struct SettingsContent: View {
                 SearchResults(model: model)
             } else {
                 switch model.page {
+                case .apps: ApplicationsPage(model: model)
+                case .phrases: PhrasesPage(model: model)
                 case .statistics: StatisticsPage(model: model)
                 case .backup: BackupPage(model: model)
                 case .inputSourceGuard: GuardPage(model: model)
@@ -163,30 +165,34 @@ private struct FormPage: View {
             }
             .formStyle(.grouped)
         }
-        .onAppear { reveal() }
-        .onChange(of: model.revealedRow) { _ in reveal() }
+        .onAppear { model.revealSetting() }
+        .onChange(of: model.revealedRow) { _ in model.revealSetting() }
         .id(page)
     }
 
-    private func reveal() {
-        guard let target = model.revealedRow else { return }
+}
+
+@MainActor
+extension SettingsModel {
+    func revealSetting() {
+        guard let target = revealedRow else { return }
         DispatchQueue.main.async {
-            scroll(to: target)
-            model.highlightedRow = target
+            self.scrollToSetting(target)
+            self.highlightedRow = target
             // 从搜索跳转时新页面可能还没排好版，锚点位置会变，排版后再滚一次。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                if model.revealedRow == target { scroll(to: target) }
+                if self.revealedRow == target { self.scrollToSetting(target) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
-                withAnimation(.easeOut(duration: 0.6)) { if model.highlightedRow == target { model.highlightedRow = nil } }
-                if model.revealedRow == target { model.revealedRow = nil }
+                withAnimation(.easeOut(duration: 0.6)) { if self.highlightedRow == target { self.highlightedRow = nil } }
+                if self.revealedRow == target { self.revealedRow = nil }
             }
         }
     }
 
     // 把行滚到可见区域中间；靠近顶部或底部的行由 AppKit 收在边界内。
-    private func scroll(to id: String) {
-        guard let anchor = model.rowAnchors.object(forKey: id as NSString),
+    private func scrollToSetting(_ id: String) {
+        guard let anchor = rowAnchors.object(forKey: id as NSString),
               let scrollView = anchor.enclosingScrollView, let document = scrollView.documentView else { return }
         var rect = anchor.convert(anchor.bounds, to: document)
         let visible = scrollView.contentView.bounds.height - scrollView.contentView.contentInsets.top
@@ -199,7 +205,7 @@ private struct FormPage: View {
     }
 }
 
-private struct RowAnchor: NSViewRepresentable {
+struct RowAnchor: NSViewRepresentable {
     let id: String
     let anchors: NSMapTable<NSString, NSView>
 
@@ -495,7 +501,7 @@ private struct AboutPage: View {
                         .foregroundStyle(.secondary)
                     HStack(spacing: 10) {
                         Button("打开数据文件夹") { model.backend.revealDataFolder() }
-                        Button("恢复全部默认设置…") { model.confirmingRestore = true }
+                        Button("恢复全部默认设置…") { model.backend.restoreAllDefaults() }
                     }
                     .padding(.top, 14)
                 }
@@ -503,10 +509,6 @@ private struct AboutPage: View {
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
         }
-        .confirmationDialog("恢复全部默认设置？", isPresented: $model.confirmingRestore) {
-            Button("恢复默认设置", role: .destructive) { model.backend.restoreAllDefaults() }
-        } message: {
-            Text("所有设置项会回到初始值。")
-        }
+
     }
 }

@@ -7,6 +7,7 @@ import subprocess
 import project
 from test_session import TestSession, sign
 from run_settings_ui_write_tests import run as run_writes
+from run_settings_tables_tests import run as run_tables
 
 
 def run(session=None):
@@ -70,6 +71,7 @@ def run(session=None):
             raise RuntimeError("Saved settings readback failed: " + str(path))
     if results["legacy_saved"]["settings"] != results["new_saved"]["settings"]:
         raise RuntimeError("Saved native and bridge settings readbacks differ")
+    results["tables"] = run_tables(session)
     summary = {
         "passed": all(report.get("passed") for report in results.values()), "level": "L1",
         "session": str(session.root), "personal_data_used": False, "results": results,
@@ -85,7 +87,7 @@ def run(session=None):
         "available": [state["key"] for state in states if state["available"]],
         "unavailable": [state["key"] for state in states if not state["available"]],
         "disabled": [state["key"] for state in states if state["available"] and not state["enabled"]],
-        "write_comparison": results["write_comparison"],
+        "write_comparison": results["write_comparison"], "tables": results["tables"],
     }
 
 

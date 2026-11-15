@@ -61,6 +61,12 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                 window?.appearance = NSAppearance(named: theme == 1 ? .darkAqua : .aqua)
             }
             .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .sink { [weak self] _ in
+                self?.model.backend.leaveApplicationsPage()
+                self?.model.discardIncompletePhrases()
+            }
+            .store(in: &subscriptions)
         // ⌘F 聚焦侧栏搜索框。
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window,

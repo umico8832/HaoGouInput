@@ -9,7 +9,7 @@ import project
 from test_session import TestSession, stop_process
 
 
-def run(session=None):
+def run(session=None, use_table=False):
     session = session or TestSession().prepare()
     if session.foreground:
         raise ValueError("Custom phrase regression requires a background test session")
@@ -34,7 +34,8 @@ def run(session=None):
         path = session.root / (name + "-phrases.json")
         value = session.launch([path], probe=prefs if settings else main, preferences=settings,
             environment={"HAOGOU_PHRASE_PHASE": name, "HAOGOU_PHRASE_REPORT": str(path),
-                         "HAOGOU_PHRASE_NOTIFICATION": notification, "SGOFF_SETTINGS_TAB": "1"})[0]
+                         "HAOGOU_PHRASE_NOTIFICATION": notification, "SGOFF_SETTINGS_TAB": "1",
+                         "HAOGOU_PHRASE_TABLE": "1" if use_table else "0"})[0]
         if not value.get("passed"):
             raise RuntimeError("Custom phrases failed: " + json.dumps(value, ensure_ascii=False))
         results[name] = value
@@ -53,6 +54,8 @@ def run(session=None):
                     raise RuntimeError("Phrase watcher failed to start")
                 time.sleep(.1)
             phase("write", True)
+            if use_table:
+                phase("read-table-seed")
             while not watch.exists():
                 if process.poll() is not None or time.monotonic() > deadline:
                     raise RuntimeError("Phrase update did not reach the isolated input process")
@@ -83,7 +86,7 @@ def run(session=None):
                            ("disable", True), ("read-disabled", False), ("enable", True),
                            ("read-reenabled", False), ("delete", True), ("read-deleted", False)]:
         phase(name, settings)
-    result = {"passed": True, "results": results, "session": str(session.root),
+    result = {"passed": True, "editor": "table" if use_table else "native", "results": results, "session": str(session.root),
               "personal_data_used": False, "system_keyboard_events": False}
     (session.root / "custom-phrases-summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     return result
