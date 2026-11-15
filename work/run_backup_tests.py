@@ -147,7 +147,7 @@ def run(session=None):
               "personal_data_used": False, "system_keyboard_events": False, "installed": False,
               "limitations":["New backup action uses the production backend; physical SwiftUI button interaction is not exercised"]}
     (session.root / "backup-summary.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
-    output = project.ROOT.parent / "outputs/backup-0.5.26"
+    output = project.ROOT.parent / "outputs/backup"
     output.mkdir(parents=True, exist_ok=True)
     (output / "verification.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"passed": True, "session": str(session.root), "checks": len(result["storage"]["checks"]), "report": str(output / "verification.json")}, ensure_ascii=False))

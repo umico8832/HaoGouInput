@@ -28,7 +28,6 @@ struct BackupContext {
               let work = bundle.infoDictionary?["HaoGouDevelopmentWorkDirectory"] as? String else { throw BackupError.unsafePath }
         let namespace = String(identity.split(separator: ".")[1].dropLast()).uppercased()
         let session = URL(fileURLWithPath: work).appendingPathComponent("private/" + namespace)
-        let registered = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods/HaoGouTest" + namespace + ".app")
         root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/" + namespace)
         profile = root.appendingPathComponent("InputMethod/" + namespace + "PY")
         // 会话目录在文稿文件夹里，经 NSWorkspace 启动的测试辅助程序每次都是新身份，读写那里会弹系统权限对话框；
@@ -41,7 +40,7 @@ struct BackupContext {
               descriptor["ready"] as? Bool == true, descriptor["archived"] as? Bool != true,
               descriptor["source_id"] as? String == source,
               descriptor["app"] as? String == session.appendingPathComponent("HaoGouInput.app").path,
-              host == session.appendingPathComponent("HaoGouInput.app") || (descriptor["foreground"] as? Bool == true && host == registered),
+              host == session.appendingPathComponent("HaoGouInput.app"),
               descriptor["profile"] as? String == profile.path,
               let owner = descriptor["owner_pid"] as? Int32, owner > 1, kill(owner, 0) == 0 else { throw BackupError.unsafePath }
         testRoot = root
@@ -225,12 +224,10 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
                     } == true
                 } ?? false
                 let restored = coordinator.finish()
-                let activeTest = Bundle.main.infoDictionary?["HaoGouBackupActiveSourceTest"] as? Bool == true
                 let result: [String: Any] = ["passed": stopped && before == BackupCoordinator.currentSource(),
                     "native_save_acknowledged": true, "ordinary_termination": stopped, "system_source_unchanged": before == BackupCoordinator.currentSource(),
                     "source_before": before ?? "", "source_prepared": preparedSource ?? "", "source_after": BackupCoordinator.currentSource() ?? "",
-                    "ascii_layout_during_export": asciiLayout, "source_restored": restored,
-                    "active_source_path_passed": activeTest && before == context.source && preparedSource != context.source && asciiLayout && stopped && restored && BackupCoordinator.currentSource() == context.source]
+                    "ascii_layout_during_export": asciiLayout, "source_restored": restored]
                 try JSONSerialization.data(withJSONObject: result).write(to: root.appendingPathComponent("backup-lifecycle.json"), options: .atomic)
             }
             let report: [String: Any] = ["passed": true, "source": context.source, "no_personal_data_used": true,
