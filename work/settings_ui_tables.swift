@@ -374,12 +374,11 @@ final class PhraseTableView: NSTableView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let clickedRow = row(at: point), clickedColumn = column(at: point)
-        let wasEditing = editedRow >= 0
         super.mouseDown(with: event)
         // 保存未通过时仍停在原格编辑，不切换选择。
         guard clickedRow >= 0, editedRow < 0 else { return }
-        // 编辑中点别的行，原生只结束编辑、选择留在原行，随后按 － 会删错行；这里补上选择。
-        if wasEditing, event.modifierFlags.intersection([.command, .shift]).isEmpty,
+        // 编辑中点别的行，窗口先结束编辑，表格随后不切换选择，再按 － 会删错行；这里补上选择。
+        if event.clickCount == 1, event.modifierFlags.intersection([.command, .shift]).isEmpty,
            !selectedRowIndexes.contains(clickedRow) {
             selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
         }
