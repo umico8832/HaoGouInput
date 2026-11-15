@@ -3,6 +3,7 @@ import subprocess
 
 import project
 from test_session import TestSession
+from run_settings_window_tests import settings_library
 
 
 def run(session=None):
@@ -31,7 +32,13 @@ def run(session=None):
     pages={}
     for interface,flag in [("new","1"),("legacy","0")]:
         page_report.unlink(missing_ok=True)
-        page=session.launch([page_report],probe=page_probe,preferences=True,environment={"HAOGOU_NEW_SETTINGS":flag,"SGOFF_SETTINGS_TAB":"0","HAOGOU_STATISTICS_PAGE_ROOT":str(session.root)})[0]
+        environment = {"HAOGOU_NEW_SETTINGS": flag, "SGOFF_SETTINGS_TAB": "0", "HAOGOU_STATISTICS_PAGE_ROOT": str(session.root)}
+        if interface == "new":
+            environment.update(HAOGOU_SEMANTIC_PROBE="1", HAOGOU_SEMANTIC_REPORT=str(page_report), HAOGOU_STATISTICS_SOURCE=session.source_id)
+            with settings_library(session, semantic=True):
+                page = session.launch([page_report], probe=page_probe, preferences=True, environment=environment)[0]
+        else:
+            page = session.launch([page_report], probe=page_probe, preferences=True, environment=environment)[0]
         if not page.get("passed") or page.get("interface")!=interface:
             raise RuntimeError("Statistics page regression failed: "+json.dumps(page))
         pages[interface]=page

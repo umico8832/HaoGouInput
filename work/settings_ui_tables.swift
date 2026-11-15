@@ -133,77 +133,200 @@ extension SettingsModel {
     }
 }
 
-private struct SettingTableAnchor: View {
-    @ObservedObject var model: SettingsModel
-    let id: String
+private let ruleTitles = ["英文标点", "隐藏行内拼音", "自动切换到英文"]
+private let ruleColumnTitles = ["英文标点", "隐藏行内拼音", "自动切换英文"]
+
+// 表格页不整体滚动：上面的开关卡片固定，下面的表格卡片占满剩余高度，只有表格自己滚动。
+struct TableCard<Header: View, Table: View, Footer: View>: View {
+    @ViewBuilder let header: Header
+    @ViewBuilder let table: Table
+    @ViewBuilder let footer: Footer
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(Color.accentColor.opacity(model.highlightedRow == id ? 0.16 : 0))
-            .background(RowAnchor(id: id, anchors: model.rowAnchors))
+        VStack(spacing: 0) {
+            header
+            table.frame(maxHeight: .infinity)
+            Rectangle().fill(Palette.separator).frame(height: 1)
+            HStack(spacing: 0) { footer }
+                .padding(.horizontal, 6)
+                .frame(height: 30)
+        }
+        .frame(minHeight: 170)
+        .cardBackground()
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
-private let ruleTitles = ["英文标点", "隐藏行内拼音", "自动切换到英文"]
+struct BarButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 26, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+    }
+}
+
+struct EmptyTableMessage: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 2)
+            Text(title).foregroundStyle(.secondary)
+            Text(detail).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
+// 下拉选择在卡片里用无边框样式，与分组表单里的下拉一致。
+struct InlineMenu: View {
+    let title: String
+    let options: [(String, Int)]
+    let selection: Binding<Int>
+
+    var body: some View {
+        Menu {
+            Picker(title, selection: selection) {
+                ForEach(options, id: \.1) { Text($0.0).tag($0.1) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Text(options.first { $0.1 == selection.wrappedValue }?.0 ?? "")
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+}
 
 struct ApplicationsPage: View {
     @ObservedObject var model: SettingsModel
     var body: some View {
-        Form {
-            Section("规则") {
+        PageFill {
+            CardSection {
                 ForEach(Array(model.applicationRules.enumerated()), id: \.offset) { column, rule in
-                    Picker(ruleTitles[column], selection: Binding(get: { rule.scope }, set: { model.setScope($0, column: column) })) {
-                        Text("关闭").tag(0)
-                        if rule.supportsAll { Text("所有应用").tag(1) }
-                        Text("仅表中勾选的应用").tag(2)
-                    }
-                    .disabled(!rule.editable)
-                    .background(SettingTableAnchor(model: model, id: ruleTitles[column]))
-                }
-                Toggle("浏览器地址栏默认使用英文", isOn: model.toggle("apps.browserEnglish"))
-                    .background(SettingTableAnchor(model: model, id: "apps.browserEnglish"))
-            }
-            Section("按应用调整") {
-                ApplicationsTable(model: model).frame(height: 300)
-                    .background(SettingTableAnchor(model: model, id: "按应用调整"))
-                    .overlay {
-                        if model.applications.isEmpty {
-                            Text("还没有按应用调整的规则，点＋添加应用。")
-                                .foregroundStyle(.secondary).padding(.top, 40).allowsHitTesting(false)
+                    CardRow {
+                        RowLabel(ruleTitles[column])
+                    } control: {
+                        HStack(spacing: 10) {
+                            if !rule.editable {
+                                Button("编辑名单…") { model.perform(["apps.englishPunctuationList", "apps.hideInlineList", "apps.autoEnglishList"][column]) }
+                            }
+                            InlineMenu(title: ruleTitles[column],
+                                       options: [("关闭", 0)] + (rule.supportsAll ? [("所有应用", 1)] : []) + [("仅表中勾选的应用", 2)],
+                                       selection: Binding(get: { rule.scope }, set: { model.setScope($0, column: column) }))
+                                .disabled(!rule.editable)
                         }
                     }
-                HStack(spacing: 0) {
-                    Button("＋") { model.chooseApplications() }
-                    Button("－") { model.removeApplication() }.disabled(model.selectedApplication == nil)
-                    Spacer()
+                    .background(SettingHighlight(model: model, id: ruleTitles[column]))
                 }
-                Text("三项都不勾的应用不会保存，下次打开时不再显示。")
-                    .font(.callout).foregroundStyle(.secondary)
-                if let error = model.applicationError { Text(error).foregroundStyle(.red).font(.callout) }
+                CardRow(divider: false) {
+                    RowLabel("浏览器地址栏默认使用英文")
+                } control: {
+                    Toggle("浏览器地址栏默认使用英文", isOn: model.toggle("apps.browserEnglish"))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
+                }
+                .background(SettingHighlight(model: model, id: "apps.browserEnglish"))
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                TableCard {
+                    EmptyView()
+                } table: {
+                    ApplicationsTable(model: model)
+                        .overlay {
+                            if model.applications.isEmpty {
+                                EmptyTableMessage(symbol: "square.grid.2x2", title: "还没有按应用调整的规则", detail: "点左下角的 ＋ 选择应用")
+                                    .padding(.top, 28)
+                            }
+                        }
+                } footer: {
+                    BarButton(symbol: "plus", help: "添加应用") { model.chooseApplications() }
+                    BarButton(symbol: "minus", help: "移除选中的应用") { model.removeApplication() }
+                        .disabled(model.selectedApplication == nil)
+                    Spacer()
+                    if let error = model.applicationError {
+                        Text(error).font(.system(size: 11.5)).foregroundStyle(.red).lineLimit(1).padding(.trailing, 6)
+                    }
+                }
+                .background(SettingHighlight(model: model, id: "按应用调整"))
+                Text("规则设为“仅表中勾选的应用”时，这一列的勾选才生效。三项都不勾的应用不会保存，下次打开时不再显示。")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
             }
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 620).frame(maxWidth: .infinity)
         .onAppear { model.reloadApplications(); model.revealSetting() }
         .onChange(of: model.revealedRow) { _ in model.revealSetting() }
         .onDisappear { model.backend.leaveApplicationsPage() }
     }
 }
 
-private final class ApplicationRuleHeaderCell: NSTableHeaderCell {
-    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
-        let parts = stringValue.components(separatedBy: "\n")
-        let title = parts.first ?? ""
-        let saved = stringValue
-        stringValue = ""
-        super.draw(withFrame: cellFrame, in: controlView)
-        stringValue = saved
-        let titleRect = NSRect(x: cellFrame.minX + 5, y: cellFrame.minY + 4, width: cellFrame.width - 10, height: 16)
-        (title as NSString).draw(in: titleRect, withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor])
-        if parts.count > 1 {
-            let scopeRect = NSRect(x: titleRect.minX, y: titleRect.maxY, width: titleRect.width, height: 14)
-            (parts[1] as NSString).draw(in: scopeRect, withAttributes: [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.secondaryLabelColor])
+// 表头只画文字和底边一条细线，不画系统表头的灰底和分隔竖线，避免卡片里再套一层框。
+final class PlainTableHeaderView: NSTableHeaderView {
+    var dimmedColumns = IndexSet()
+    var centeredColumns = IndexSet()
+    var textInset: CGFloat = 10
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let table = tableView else { return }
+        for (index, column) in table.tableColumns.enumerated() {
+            let rect = headerRect(ofColumn: index)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = centeredColumns.contains(index) ? .center : .left
+            paragraph.lineBreakMode = .byTruncatingTail
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                .foregroundColor: dimmedColumns.contains(index) ? NSColor.tertiaryLabelColor : NSColor.secondaryLabelColor,
+                .paragraphStyle: paragraph,
+            ]
+            let title = column.title as NSString
+            let height = title.size(withAttributes: attributes).height
+            let inset = centeredColumns.contains(index) ? 2 : textInset
+            title.draw(in: NSRect(x: rect.minX + inset, y: rect.midY - height / 2, width: rect.width - inset - 2, height: height),
+                       withAttributes: attributes)
         }
+        NSColor(white: 1, alpha: 0.09).setFill()
+        NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
     }
+}
+
+// 卡片里的表格：透明底、无外框、无斑马纹，滚动条自动隐藏。
+@MainActor func makeCardTable(_ table: NSTableView, headerInset: CGFloat) -> NSScrollView {
+    table.style = .inset
+    table.backgroundColor = .clear
+    table.usesAlternatingRowBackgroundColors = false
+    table.gridStyleMask = []
+    table.allowsColumnReordering = false
+    let header = PlainTableHeaderView(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
+    header.textInset = headerInset
+    table.headerView = header
+    table.cornerView = nil
+    let scroll = NSScrollView()
+    scroll.drawsBackground = false
+    scroll.borderType = .noBorder
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.scrollerStyle = .overlay
+    scroll.documentView = table
+    return scroll
 }
 
 private struct ApplicationsTable: NSViewRepresentable {
@@ -212,39 +335,32 @@ private struct ApplicationsTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let table = NSTableView()
         table.identifier = NSUserInterfaceItemIdentifier("HaoGouApplicationsTable")
-        table.rowHeight = 26
-        table.usesAlternatingRowBackgroundColors = true
+        table.rowHeight = 30
+        table.allowsColumnResizing = false
         table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        for (index, title) in (["应用"] + ruleTitles).enumerated() {
+        for (index, title) in (["应用"] + ruleColumnTitles).enumerated() {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(String(index)))
-            column.headerCell = ApplicationRuleHeaderCell(textCell: title)
-            column.width = index == 0 ? 180 : 96
-            column.minWidth = index == 0 ? 120 : 80
+            column.title = title
+            column.width = index == 0 ? 180 : 92
+            column.minWidth = index == 0 ? 110 : 92
+            column.maxWidth = index == 0 ? 2000 : 92
             table.addTableColumn(column)
         }
         table.delegate = context.coordinator
         table.dataSource = context.coordinator
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.documentView = table
+        let scroll = makeCardTable(table, headerInset: 12)
+        (table.headerView as? PlainTableHeaderView)?.centeredColumns = IndexSet(1...3)
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let table = scroll.documentView as? NSTableView else { return }
+        guard let table = scroll.documentView as? NSTableView, let header = table.headerView as? PlainTableHeaderView else { return }
+        header.dimmedColumns = IndexSet(model.applicationRules.enumerated().filter { $0.element.scope != 2 }.map { $0.offset + 1 })
+        header.removeAllToolTips()
         for (index, rule) in model.applicationRules.enumerated() {
-            let scope = rule.scope == 0 ? "已关闭" : rule.scope == 1 ? "所有应用" : ""
-            table.tableColumns[index + 1].title = ruleTitles[index] + (scope.isEmpty ? "" : "\n" + scope)
-            let tag = 100 + index
-            table.headerView?.viewWithTag(tag)?.removeFromSuperview()
-            if !rule.editable {
-                let button = NSButton(title: "编辑名单…", target: context.coordinator, action: #selector(Coordinator.editNative(_:)))
-                button.tag = tag
-                button.frame = table.headerView!.headerRect(ofColumn: index + 1).insetBy(dx: 2, dy: 1)
-                table.headerView?.addSubview(button)
-            }
+            let scope = rule.scope == 0 ? "已关闭" : rule.scope == 1 ? "对所有应用生效" : "只对勾选的应用生效"
+            header.addToolTip(header.headerRect(ofColumn: index + 1), owner: "\(ruleTitles[index])：\(scope)" as NSString, userData: nil)
         }
-        table.headerView?.frame.size.height = 40
+        header.needsDisplay = true
         context.coordinator.updating = true
         defer { context.coordinator.updating = false }
         table.reloadData()
@@ -267,17 +383,33 @@ private struct ApplicationsTable: NSViewRepresentable {
             guard let column = Int(tableColumn?.identifier.rawValue ?? ""), model.applications.indices.contains(index) else { return nil }
             let row = model.applications[index]
             if column == 0 {
-                let label = NSTextField(labelWithString: row.name + (row.path == nil ? "（未安装）" : ""))
-                label.textColor = row.path == nil ? .secondaryLabelColor : .labelColor
-                // 截断放中间，保住名单标识的结尾和“未安装”标注。
+                let label = NSTextField(labelWithString: "")
+                let name = NSMutableAttributedString(string: row.name, attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                    .foregroundColor: row.path == nil ? NSColor.secondaryLabelColor : NSColor.labelColor,
+                ])
+                if row.path == nil {
+                    name.append(NSAttributedString(string: "  未安装", attributes: [
+                        .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor,
+                    ]))
+                }
+                // 单行显示，截断放中间，保住名单标识的结尾和“未安装”标注；富文本要在段落样式里设截断。
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineBreakMode = .byTruncatingMiddle
+                name.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: name.length))
+                label.attributedStringValue = name
+                label.usesSingleLineMode = true
+                label.maximumNumberOfLines = 1
                 label.lineBreakMode = .byTruncatingMiddle
                 label.toolTip = row.path == nil ? "未安装：" + row.identifier : row.identifier
+                label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
                 let icon = NSImageView()
                 icon.image = row.path.map { NSWorkspace.shared.icon(forFile: $0) } ?? NSWorkspace.shared.icon(for: .applicationBundle)
+                icon.alphaValue = row.path == nil ? 0.5 : 1
                 icon.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16)])
+                NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 20), icon.heightAnchor.constraint(equalToConstant: 20)])
                 let stack = NSStackView(views: [icon, label])
-                stack.spacing = 5
+                stack.spacing = 8
                 return stack
             }
             let button = NSButton(checkboxWithTitle: "", target: self, action: #selector(checked(_:)))
@@ -285,15 +417,16 @@ private struct ApplicationsTable: NSViewRepresentable {
             button.state = row.checks[column - 1].boolValue ? .on : .off
             button.isEnabled = model.applicationRules[column - 1].scope == 2 && model.applicationRules[column - 1].editable
             button.setAccessibilityLabel(row.name + " · " + ruleTitles[column - 1])
-            return button
+            button.translatesAutoresizingMaskIntoConstraints = false
+            let cell = NSView()
+            cell.addSubview(button)
+            NSLayoutConstraint.activate([button.centerXAnchor.constraint(equalTo: cell.centerXAnchor),
+                                         button.centerYAnchor.constraint(equalTo: cell.centerYAnchor)])
+            return cell
         }
         @objc func checked(_ button: NSButton) {
             let row = model.applications[button.tag / 3]
             model.setChecked(button.state == .on, identifier: row.identifier, column: button.tag % 3)
-        }
-        @objc func editNative(_ button: NSButton) {
-            let keys = ["apps.englishPunctuationList", "apps.hideInlineList", "apps.autoEnglishList"]
-            model.perform(keys[button.tag - 100])
         }
     }
 }
@@ -301,37 +434,62 @@ private struct ApplicationsTable: NSViewRepresentable {
 struct PhrasesPage: View {
     @ObservedObject var model: SettingsModel
     var body: some View {
-        Form {
-            Section("自定义短语") {
-                Toggle("启用自定义短语", isOn: model.toggle("phrase.enabled"))
-                    .background(SettingTableAnchor(model: model, id: "phrase.enabled"))
-                Toggle("启用内置默认短语", isOn: model.toggle("phrase.builtin"))
-                    .background(SettingTableAnchor(model: model, id: "phrase.builtin"))
+        PageFill {
+            CardSection {
+                CardRow {
+                    RowLabel("启用自定义短语")
+                } control: {
+                    Toggle("启用自定义短语", isOn: model.toggle("phrase.enabled"))
+                        .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                }
+                .background(SettingHighlight(model: model, id: "phrase.enabled"))
+                CardRow(divider: false) {
+                    RowLabel("启用内置默认短语")
+                } control: {
+                    Toggle("启用内置默认短语", isOn: model.toggle("phrase.builtin"))
+                        .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                }
+                .background(SettingHighlight(model: model, id: "phrase.builtin"))
             }
-            Section("我的短语") {
-                PhraseSearch(model: model)
-                PhrasesTable(model: model).frame(height: 300)
-                    .background(SettingTableAnchor(model: model, id: "我的短语"))
-                    .overlay {
-                        if model.phrases.isEmpty {
-                            Text("还没有自己的短语，点＋添加。")
-                                .foregroundStyle(.secondary).padding(.top, 40).allowsHitTesting(false)
-                        }
-                    }
-                HStack(spacing: 0) {
-                    Button("＋") { model.addPhrase() }
-                    Button("－") { model.confirmDeletePhrases() }.disabled(model.selectedPhrases.isEmpty)
+            TableCard {
+                HStack(spacing: 10) {
+                    Text("我的短语").font(.system(size: 13, weight: .semibold))
                     Spacer()
-                    if model.phraseError == nil {
+                    PhraseSearch(model: model).frame(width: 190)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 8)
+                .frame(height: 40)
+                Rectangle().fill(Palette.separator).frame(height: 1)
+            } table: {
+                if model.phrases.isEmpty {
+                    EmptyTableMessage(symbol: "text.quote", title: "还没有自己的短语", detail: "点左下角的 ＋ 添加，输入缩写就能打出整段文字")
+                } else {
+                    PhrasesTable(model: model)
+                        .overlay {
+                            if model.filteredPhrases.isEmpty {
+                                EmptyTableMessage(symbol: "magnifyingglass", title: "没有匹配的短语", detail: "换个缩写或内容试试")
+                            }
+                        }
+                }
+            } footer: {
+                BarButton(symbol: "plus", help: "添加短语") { model.addPhrase() }
+                BarButton(symbol: "minus", help: "删除选中的短语") { model.confirmDeletePhrases() }
+                    .disabled(model.selectedPhrases.isEmpty)
+                Spacer()
+                Group {
+                    if let error = model.phraseError {
+                        Text(error).foregroundStyle(.red).lineLimit(1)
+                    } else if !model.phrases.isEmpty {
                         Text("共 \(model.phrases.count) 条 · \(model.unsavedPhrases.isEmpty && model.newPhraseIDs.isEmpty ? "已保存" : "未保存")")
-                            .foregroundStyle(.secondary).font(.callout)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                if let error = model.phraseError { Text(error).foregroundStyle(.red).font(.callout) }
+                .font(.system(size: 11.5))
+                .padding(.trailing, 6)
             }
+            .background(SettingHighlight(model: model, id: "我的短语"))
         }
-        .formStyle(.grouped)
-        .frame(maxWidth: 620).frame(maxWidth: .infinity)
         .onAppear { model.loadPhrases(); model.revealSetting() }
         .onChange(of: model.revealedRow) { _ in model.revealSetting() }
         .onDisappear { model.discardIncompletePhrases() }
@@ -394,9 +552,8 @@ struct PhrasesTable: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let table = PhraseTableView()
         table.identifier = NSUserInterfaceItemIdentifier("HaoGouPhrasesTable")
-        table.rowHeight = 25
+        table.rowHeight = 26
         table.allowsMultipleSelection = true
-        table.usesAlternatingRowBackgroundColors = true
         table.columnAutoresizingStyle = .sequentialColumnAutoresizingStyle
         for (index, title) in ["缩写", "短语", "位置"].enumerated() {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(String(index)))
@@ -414,11 +571,7 @@ struct PhrasesTable: NSViewRepresentable {
             return coordinator.finish(table)
         }
         model.phraseTable = table
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        scroll.documentView = table
-        return scroll
+        return makeCardTable(table, headerInset: 12)
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let table = scroll.documentView as? PhraseTableView, table.editedRow < 0 else { return }

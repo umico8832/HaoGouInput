@@ -7,10 +7,10 @@ extern "C" {
 #endif
 /// 当前原生设置控制器（SGPreferenceController），尚未加载时为 nil。
 id _Nullable HaoGouPrefsController(void);
-/// 新界面使用的统计视图（不含页面大标题）。
-NSView *HaoGouPrefsStatisticsView(void);
-CGFloat HaoGouPrefsStatisticsHeight(CGFloat width);
-void HaoGouPrefsRefreshStatistics(void);
+/// 字数快照（today、total、daily，可能有 installedAt）；没有统计文件时为空字典。
+NSDictionary *HaoGouPrefsStatisticsSnapshot(void);
+/// 请求输入进程写出最新字数，写完后输入进程发出保存状态通知。
+void HaoGouPrefsRequestStatistics(void);
 void HaoGouPrefsOpenGuard(void (^completion)(NSString *_Nullable error));
 void HaoGouPrefsOpenBackup(void (^completion)(NSString *_Nullable error));
 NSString *HaoGouPrefsProfileRoot(void);

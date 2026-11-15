@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 
-// 侧栏页面，顺序见 docs/design/settings-redesign.md。
+// 侧栏页面，分组和顺序见 docs/design/settings-redesign.md。
 enum SettingsPage: String, CaseIterable, Identifiable {
     case general, pinyin, punctuation, shortcuts, apps, phrases, english
     case statistics, backup, inputSourceGuard, about
@@ -65,9 +65,12 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    // 输入统计及之后的页面在侧栏里另起一组。
-    static let primary: [SettingsPage] = [.general, .pinyin, .punctuation, .shortcuts, .apps, .phrases, .english]
-    static let secondary: [SettingsPage] = [.statistics, .backup, .inputSourceGuard, .about]
+    // 输入统计是侧栏顶部的概览卡片，不在分组里。
+    static let groups: [[SettingsPage]] = [
+        [.general, .pinyin, .punctuation, .shortcuts, .english],
+        [.apps, .phrases],
+        [.backup, .inputSourceGuard, .about],
+    ]
 }
 
 enum SettingControl {
@@ -219,7 +222,8 @@ enum SettingsCatalog {
             ]
         case .statistics:
             return [SettingSection("", [
-                SettingRow("今日输入", .reference), SettingRow("累计输入", .reference), SettingRow("输入活动热力图", .reference),
+                SettingRow("今天输入字数", .reference), SettingRow("本月输入字数", .reference),
+                SettingRow("累计输入字数", .reference), SettingRow("输入活动热力图", .reference),
             ])]
         case .backup:
             return [SettingSection("", [SettingRow("导出备份", .reference), SettingRow("从备份恢复", .reference)])]
@@ -227,7 +231,8 @@ enum SettingsCatalog {
             return [SettingSection("", [SettingRow("在指定应用中恢复好狗输入法", .reference)])]
         case .about:
             return [SettingSection("", [
-                SettingRow("版本", .reference), SettingRow("打开数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference),
+                SettingRow("版本", .reference), SettingRow("输入引擎", .reference),
+                SettingRow("打开数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference),
             ])]
         }
     }
@@ -246,8 +251,21 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var states: [String: HaoGouSettingState] = [:]
     @Published private(set) var message: String?
     @Published var page: SettingsPage {
-        didSet { UserDefaults.standard.set(page.rawValue, forKey: Self.pageDefaultsKey) }
+        didSet {
+            UserDefaults.standard.set(page.rawValue, forKey: Self.pageDefaultsKey)
+            guard page != oldValue, !navigatingHistory else { return }
+            backStack.append(oldValue)
+            forwardStack.removeAll()
+        }
     }
+    // 工具栏前进后退用的浏览记录，只在窗口打开期间有效。
+    @Published private(set) var backStack: [SettingsPage] = []
+    @Published private(set) var forwardStack: [SettingsPage] = []
+    private var navigatingHistory = false
+    @Published private(set) var statistics = StatisticsSnapshot()
+    @Published var statisticsYear: Int?
+    @Published var hoveredDay: String?
+    @Published var heatmapWidth: CGFloat = 560
     @Published var query = ""
     // 从搜索结果跳转时要滚动并短暂高亮的条目。
     @Published var revealedRow: String?
@@ -269,17 +287,50 @@ final class SettingsModel: ObservableObject {
     // 每行背后的 AppKit 锚点。分组表单会重新包装行视图，ScrollViewReader 找不到行，搜索跳转靠锚点滚动。
     let rowAnchors = NSMapTable<NSString, NSView>.strongToWeakObjects()
     private var observer: AnyCancellable?
+    private var statisticsObserver: AnyCancellable?
 
     // 只记住窗口停留的页面，属于窗口状态，不进输入法配置。
     private static let pageDefaultsKey = "HaoGouSettingsUIPage"
 
     init(backend: HaoGouSettingsBackend) {
         self.backend = backend
-        page = UserDefaults.standard.string(forKey: Self.pageDefaultsKey).flatMap(SettingsPage.init(rawValue:)) ?? .general
+        page = UserDefaults.standard.string(forKey: Self.pageDefaultsKey).flatMap(SettingsPage.init(rawValue:)) ?? .statistics
         observer = NotificationCenter.default.publisher(for: Notification.Name("HaoGouSettingsStatesDidChange"))
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reload() }
+        statisticsObserver = NotificationCenter.default.publisher(for: Notification.Name("HaoGouSettingsStatisticsDidChange"))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.reloadStatistics() }
         reload()
+        refreshStatistics()
+    }
+
+    // 请求输入进程写出最新字数；写完后桥接层发通知，届时重新读取。
+    func refreshStatistics() {
+        backend.refreshStatistics()
+        reloadStatistics()
+    }
+
+    func reloadStatistics() {
+        statistics = StatisticsSnapshot(backend.statisticsSnapshot())
+    }
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+
+    func goBack() { moveInHistory(from: &backStack, to: &forwardStack) }
+    func goForward() { moveInHistory(from: &forwardStack, to: &backStack) }
+
+    private func moveInHistory(from source: inout [SettingsPage], to destination: inout [SettingsPage]) {
+        guard let target = source.last, phraseTable?.finishEditing() != false else { return }
+        source.removeLast()
+        destination.append(page)
+        query = ""
+        searchField?.stringValue = ""
+        revealedRow = nil
+        navigatingHistory = true
+        page = target
+        navigatingHistory = false
     }
 
     func reload() {

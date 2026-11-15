@@ -82,7 +82,12 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
                 for (NSWindow *candidate in NSApp.windows) if ([candidate.identifier isEqual:@"HaoGouSettingsUI"]) window=candidate;
                 Require(window!=nil && [window.title isEqual:@"输入统计"],@"new statistics page selected without fallback");
                 auto shared=(id<HaoGouSettingsBackend>(*)(void))dlsym(RTLD_DEFAULT,"HaoGouSettingsBackendShared");
-                Require(shared!=nullptr && [shared() statisticsView].window==window,@"statistics view is attached to new settings");
+                Require(shared!=nullptr,@"statistics backend exists");
+                id<HaoGouSettingsBackend> backend=shared();
+                [backend refreshStatistics];
+                Require([[backend statisticsSnapshot][@"daily"] isKindOfClass:NSDictionary.class],@"statistics snapshot reaches new settings");
+                NSSplitViewController *split=(NSSplitViewController *)window.contentViewController;
+                Require([split isKindOfClass:NSSplitViewController.class] && split.splitViewItems.lastObject.viewController.view.window==window,@"SwiftUI content host is attached to new settings");
                 for (NSWindow *candidate in NSApp.windows) Require(!candidate.isVisible,@"settings request stays hidden");
                 Require(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=getpid(),@"settings request preserves focus");
                 report[@"selected_page"]=window.title;

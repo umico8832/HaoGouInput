@@ -59,8 +59,9 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 - (NSDictionary<NSString *, HaoGouSettingState *> *)settingStates;
 - (void)setSettingValue:(NSInteger)value forKey:(NSString *)key;
 - (void)performSettingAction:(NSString *)key;
-- (NSView *)statisticsView;
-- (CGFloat)statisticsHeightForWidth:(CGFloat)width;
+/// 字数快照，键见 HaoGouPrefsStatisticsSnapshot，另含 saveFailed。
+- (NSDictionary<NSString *, id> *)statisticsSnapshot;
+/// 请求输入进程写出最新字数；写完或保存失败时发出 HaoGouSettingsStatisticsDidChangeNotification。
 - (void)refreshStatistics;
 - (void)openInputSourceGuard;
 - (void)openBackup;
@@ -75,6 +76,7 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 
 /// 原生控件状态可能变化时发出（任何设置修改、原生刷新、窗口重新激活）。
 extern NSNotificationName const HaoGouSettingsStatesDidChangeNotification;
+extern NSNotificationName const HaoGouSettingsStatisticsDidChangeNotification;
 
 
 #ifdef __cplusplus

@@ -36,6 +36,7 @@ WORK_FILES = frozenset({
     "work/run_settings_inventory.py", "work/settings_ui_spike.swift", "work/settings_ui_spike_probe.mm",
     "work/run_settings_ui_spike.py",
     "work/build_settings_ui.py", "work/settings_ui_main.swift", "work/settings_ui_model.swift", "work/settings_ui_views.swift",
+    "work/settings_ui_statistics.swift", "work/settings_ui_tables.swift",
     "work/run_settings_ui_bridge_tests.py", "work/settings_ui_bridge_probe.mm",
     "work/run_settings_tables_tests.py", "work/settings_tables_probe.mm",
     "work/run_settings_ui_write_tests.py", "work/settings_ui_write_probe.mm",

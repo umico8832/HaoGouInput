@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 private struct SettingsProbeFailure: Error, CustomStringConvertible {
     let description: String
@@ -57,7 +58,7 @@ private final class SettingsSemanticProbe {
             guard let item = outline.item(atRow: index) else { return false }
             return outline.delegate?.outlineView?(outline, shouldSelectItem: item) ?? true
         }
-        let pages = SettingsPage.primary + SettingsPage.secondary
+        let pages = [SettingsPage.statistics] + SettingsPage.groups.flatMap { $0 }
         try require(selectable.count == pages.count, "sidebar has one selectable row for each catalog page")
         guard let index = pages.firstIndex(of: page) else { throw SettingsProbeFailure(description: "page belongs to sidebar") }
         outline.selectRowIndexes(IndexSet(integer: selectable[index]), byExtendingSelection: false)
@@ -98,19 +99,25 @@ private final class SettingsSemanticProbe {
         try require(controller.model.revealedRow == rowID, "search result reveals the exact row identity")
         let geometryKey = "search_\(rowID)"
         report[geometryKey] = ["page": page.rawValue, "row": rowID, "highlighted": true, "query_cleared": true]
-        try await wait("search reveal scrolls the long form") {
+        try await wait("search target is visible in the page viewport") {
             content.layoutSubtreeIfNeeded()
-            let scrollViews = self.views(content).compactMap { $0 as? NSScrollView }
-            self.report[geometryKey + "_scroll_views"] = scrollViews.map {
-                ["clip": NSStringFromRect($0.contentView.bounds), "document": $0.documentView.map { NSStringFromRect($0.bounds) } ?? ""]
-            }
-            return scrollViews.contains {
-                guard let document = $0.documentView else { return false }
-                return $0.documentVisibleRect.minY > document.bounds.minY
-                    && document.bounds.height > $0.contentView.bounds.height
-            }
+            guard let anchor = controller.model.rowAnchors.object(forKey: rowID as NSString),
+                  anchor.window === controller.window else { return false }
+            let rect = anchor.convert(anchor.bounds, to: content)
+            let visible = rect.intersection(content.bounds)
+            self.report[geometryKey + "_geometry"] = ["target": NSStringFromRect(rect), "viewport": NSStringFromRect(content.bounds)]
+            return rect.width > 0 && rect.height > 0
+                && visible.width >= min(rect.width, content.bounds.width) - 1
+                && visible.height >= min(rect.height, content.bounds.height) - 1
         }
-        report[geometryKey + "_scrolled"] = true
+        let anchor = controller.model.rowAnchors.object(forKey: rowID as NSString)!
+        let scroll = anchor.enclosingScrollView
+        let scrolled = scroll.map { $0.documentVisibleRect.minY > ($0.documentView?.bounds.minY ?? 0) } ?? false
+        if page == .pinyin {
+            try require(scrolled, "long pinyin page scrolls to the requested setting")
+        }
+        report[geometryKey + "_target_visible"] = true
+        report[geometryKey + "_scrolled"] = scrolled
     }
 
     func check(_ name: String, _ action: () async throws -> Void) async {
@@ -167,6 +174,7 @@ private final class SettingsSemanticProbe {
             try require(controller.window!.frame == frame, "sidebar navigation preserves window geometry")
         }
         report["sidebar_pages"] = SettingsPage.allCases.map(\.rawValue)
+        await check("navigation_history") { try await history(controller) }
         await check("search_pinyin") {
             try await searchAndOpen("记录新词", page: .pinyin, rowID: "smart.newWord", controller: controller)
         }
@@ -202,6 +210,128 @@ private final class SettingsSemanticProbe {
             try reopen()
             try checkPage(controller, .english)
         }
+    }
+
+    func history(_ controller: SettingsWindowController) async throws {
+        let model = controller.model
+        try await select(.general, in: controller)
+        try await select(.pinyin, in: controller)
+        guard let back = controller.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "HaoGouBack" }),
+              let forward = controller.window?.toolbar?.items.first(where: { $0.itemIdentifier.rawValue == "HaoGouForward" }),
+              let backAction = back.action, let forwardAction = forward.action else {
+            throw SettingsProbeFailure(description: "navigation toolbar actions exist")
+        }
+        try await wait("toolbar history state updates") { back.isEnabled && !forward.isEnabled }
+        try await search("键盘", in: controller)
+        try require(NSApp.sendAction(backAction, to: back.target, from: back), "toolbar back action delivered")
+        try await wait("back selects prior page and enables forward") { model.page == .general && forward.isEnabled }
+        try checkPage(controller, .general)
+        try require(model.searchField?.stringValue == "" && model.revealedRow == nil, "history clears search and reveal")
+        try require(NSApp.sendAction(forwardAction, to: forward.target, from: forward), "toolbar forward action delivered")
+        try await wait("forward restores page and clears forward history") { model.page == .pinyin && !forward.isEnabled }
+        try checkPage(controller, .pinyin)
+        model.goBack()
+        try await select(.english, in: controller)
+        try require(!model.canGoForward && model.forwardStack.isEmpty, "new selection discards forward history")
+        report["toolbar_back_forward_and_branch"] = true
+    }
+
+    func statistics(_ controller: SettingsWindowController) async throws {
+        try checkPage(controller, .statistics)
+        let model = controller.model
+        model.refreshStatistics()
+        try require(model.statistics.today == 426 && model.statistics.total == 18572, "SwiftUI model receives snapshot totals")
+        try require(model.statistics.daily[model.statistics.todayKey] == 426 && model.statistics.installed != nil,
+                    "SwiftUI model receives history and installation date")
+        try require(!model.statistics.saveFailed, "initial snapshot has no save failure")
+        let stats = model.statistics
+        let month = String(stats.todayKey.prefix(8))
+        let expectedMonth = stats.daily.filter { $0.key.hasPrefix(month) && $0.key <= stats.todayKey }.values.reduce(0, +)
+        try require(stats.monthTotal == expectedMonth && stats.monthAverage == expectedMonth / StatisticsCalendar.calendar.component(.day, from: Date()),
+                    "month total and daily average use current month")
+        try require(stats.streak == 8, "streak stops at the first missing synthetic day")
+        try require(stats.busiestDay?.count == stats.daily.values.max(), "busiest day uses daily history")
+        report["snapshot_totals_history_and_derived_statistics"] = true
+        report["daily_maximum_preserved_across_snapshot_refresh"] = true
+
+        guard let source = environment["HAOGOU_STATISTICS_SOURCE"], source.hasPrefix("dev.ht") else {
+            throw SettingsProbeFailure(description: "statistics notifications use an HT input source")
+        }
+        let center = DistributedNotificationCenter.default()
+        var requested = false
+        let observer = center.addObserver(forName: .init(source + ".requestLocalStatistics"), object: nil, queue: .main) { _ in
+            requested = true
+        }
+        defer { center.removeObserver(observer) }
+        model.refreshStatistics()
+        try await wait("refresh requests statistics in the HT namespace") { requested }
+        for saved in [false, true] {
+            DistributedNotificationCenter.default().postNotificationName(.init(source + ".statisticsSaveStatus"), object: nil,
+                userInfo: ["saved": saved], deliverImmediately: true)
+            try await wait("save status notification updates SwiftUI model") { model.statistics.saveFailed == !saved }
+        }
+        report["refresh_request_and_save_status_notifications"] = true
+        guard let window = controller.window,
+              let content = (window.contentViewController as? NSSplitViewController)?.splitViewItems.last?.viewController.view,
+              let directory = environment["HAOGOU_STATISTICS_PAGE_ROOT"] else {
+            throw SettingsProbeFailure(description: "statistics content host and output directory exist")
+        }
+        var captures: [[String: Any]] = []
+        for size in [window.contentMinSize, NSSize(width: 960, height: 700)] {
+            window.setContentSize(size)
+            try await wait("statistics scroll document fits viewport width") {
+                content.layoutSubtreeIfNeeded()
+                return self.views(content).compactMap { $0 as? NSScrollView }.contains {
+                    guard let document = $0.documentView else { return false }
+                    return document.window === window && document.frame.width > 0 && document.frame.width <= $0.contentSize.width + 1
+                }
+            }
+            let width = min(640, content.bounds.width - 48)
+            for year in stats.years {
+                model.statisticsYear = year
+                model.hoveredDay = stats.todayKey
+                let grid = HeatmapGrid(year: year, width: width - 32)
+                let expectedDays = StatisticsCalendar.calendar.range(of: .day, in: .year,
+                    for: StatisticsCalendar.calendar.date(from: DateComponents(year: year, month: 1, day: 1))!)!.count
+                try require(grid.days.count == expectedDays && Set(grid.days.map(\.key)).count == expectedDays,
+                            "SwiftUI grid contains every calendar day exactly once")
+                for day in grid.days {
+                    let rect = grid.rect(day)
+                    try require(grid.day(at: CGPoint(x: rect.midX, y: rect.midY))?.key == day.key,
+                                "SwiftUI heatmap cell center resolves to its date")
+                    try require(rect.maxX <= width - 32 + 1 && rect.maxY <= grid.height,
+                                "SwiftUI heatmap cells fit the rendered bounds")
+                }
+                try require(grid.day(at: .zero) == nil, "heatmap labels do not resolve to dates")
+                model.heatmapWidth = width - 32
+                let renderer = ImageRenderer(content: ActivityHeatmap(model: model, year: year).frame(width: width - 32)
+                    .environment(\.colorScheme, .dark))
+                renderer.scale = 1
+                guard let image = renderer.cgImage else { throw SettingsProbeFailure(description: "SwiftUI statistics renders offscreen") }
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                var bluePixels = 0
+                for y in 0..<bitmap.pixelsHigh {
+                    for x in 0..<bitmap.pixelsWide {
+                        if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                           color.alphaComponent > 0.1, color.blueComponent > color.redComponent + 0.12,
+                           color.blueComponent > color.greenComponent + 0.05 { bluePixels += 1 }
+                    }
+                }
+                try require(bluePixels > 20, "SwiftUI renderer paints populated heatmap cells")
+                guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                    throw SettingsProbeFailure(description: "SwiftUI statistics PNG encodes")
+                }
+                let path = URL(fileURLWithPath: directory).appendingPathComponent("statistics-new-heatmap-\(Int(size.width))-\(year).png")
+                try png.write(to: path)
+                captures.append(["path": path.path, "width": image.width, "height": image.height, "year": year, "blue_pixels": bluePixels])
+            }
+        }
+        model.hoveredDay = nil
+        report["scrolling_and_resizing"] = true
+        report["swiftui_heatmap_dark_captures"] = captures
+        report["calendar_cells_and_hover_hit_testing"] = true
+        report["limitations"] = ["Offscreen heatmap rendering, grid hit testing and model hover state; physical hover and keyboard shortcuts require L2"]
+        report["interface"] = "new"
     }
 
     func window(_ controller: SettingsWindowController) async throws {
@@ -249,16 +379,16 @@ private final class SettingsSemanticProbe {
         try require(appTable.numberOfColumns == 4, "merged table has application and three rules")
         report["application_columns_and_scope_capabilities"] = true
         try await select(.phrases, in: controller)
-        try await wait("phrase table mounts") { model.phraseTable != nil }
-        let table = model.phraseTable!
-        guard let coordinator = table.delegate as? PhrasesTable.Coordinator else {
-            throw SettingsProbeFailure(description: "production phrase table delegate")
-        }
         model.phraseQuery = "filtered-out"
         model.addPhrase()
-        try await wait("plus clears search and starts abbreviation editing") {
+        try await wait("plus mounts the table, clears search and starts abbreviation editing") {
             root.layoutSubtreeIfNeeded()
+            guard let table = model.phraseTable, table.window != nil else { return false }
             return model.phraseQuery.isEmpty && table.editedColumn == 0 && table.editedRow >= 0
+        }
+        var table = model.phraseTable!
+        guard var coordinator = table.delegate as? PhrasesTable.Coordinator else {
+            throw SettingsProbeFailure(description: "production phrase table delegate")
         }
         let row = model.phrases.last!
         try require(row.position == "1", "new phrase defaults to position 1")
@@ -319,7 +449,15 @@ private final class SettingsSemanticProbe {
         model.confirmDeletePhrases()
         try require(!model.phrases.contains { $0.identifier == row.identifier }, "confirmed delete removes selected phrase")
         model.addPhrase()
-        try await wait("failed add begins editing") { table.editedRow >= 0 }
+        try await wait("failed add mounts the current editor") {
+            root.layoutSubtreeIfNeeded()
+            return model.phraseTable?.window != nil && (model.phraseTable?.editedRow ?? -1) >= 0
+        }
+        table = model.phraseTable!
+        guard let currentCoordinator = table.delegate as? PhrasesTable.Coordinator else {
+            throw SettingsProbeFailure(description: "remounted phrase table delegate")
+        }
+        coordinator = currentCoordinator
         let failedAdd = model.phrases.last!
         guard let addEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "failed add editor") }
         addEditor.string = "failedadd"
@@ -334,7 +472,11 @@ private final class SettingsSemanticProbe {
         model.confirmDeletePhrases()
         try require(!model.backend.phraseRows().contains { $0.identifier == failedAdd.identifier }, "deleting failed add removes native pending record")
         model.addPhrase()
-        try await wait("empty draft starts editing") { table.editedRow >= 0 }
+        try await wait("empty draft mounts the current editor") {
+            root.layoutSubtreeIfNeeded()
+            return model.phraseTable?.window != nil && (model.phraseTable?.editedRow ?? -1) >= 0
+        }
+        table = model.phraseTable!
         _ = table.finishEditing()
         model.discardIncompletePhrases()
         try require(model.newPhraseIDs.isEmpty, "incomplete draft is discarded when leaving row")
@@ -350,7 +492,8 @@ private final class SettingsSemanticProbe {
                 throw SettingsProbeFailure(description: "production Swift settings controller exists")
             }
             report["suite"] = suite
-            if suite == "tables" { try await tables(controller) }
+            if suite == "statistics" { try await statistics(controller) }
+            else if suite == "tables" { try await tables(controller) }
             else if suite == "window" { try await self.window(controller) }
             else { try await navigation(controller) }
             try checkBackground()

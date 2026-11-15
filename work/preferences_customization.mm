@@ -452,6 +452,29 @@ static void ApplySettingsAppearance(void) {
 }
 @end
 
+static void RequestStatistics(void) {
+    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil];
+}
+// 字数快照：今日、累计、安装日期和每日历史，当天的实时字数并入历史。统计文件缺失或格式不对时返回空字典。
+static NSDictionary *StatisticsSnapshot(void) {
+    NSString *path=[ProfileRoot() stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
+    NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
+    NSNumber *total=snapshot[@"total"], *today=snapshot[@"today"];
+    if (![total isKindOfClass:[NSNumber class]] || ![today isKindOfClass:[NSNumber class]]) return @{};
+    if (![snapshot[@"day"] isEqualToString:HaoGouStatisticsDayKey(NSDate.date)]) today=@0;
+    NSDictionary *history=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(path)];
+    NSDate *installed=[history[@"installedAt"] isKindOfClass:NSDate.class]?history[@"installedAt"]:nil;
+    NSMutableDictionary *daily=[history[@"daily"] isKindOfClass:NSDictionary.class]?[history[@"daily"] mutableCopy]:[NSMutableDictionary dictionary];
+    NSString *snapshotDay=snapshot[@"day"];
+    NSNumber *historicalCount=HaoGouStatisticsValidDay(snapshotDay)?daily[snapshotDay]:nil;
+    if(HaoGouStatisticsValidDay(snapshotDay) &&
+       (![historicalCount isKindOfClass:NSNumber.class] || [snapshot[@"today"] compare:historicalCount]==NSOrderedDescending))
+        daily[snapshotDay]=snapshot[@"today"];
+    NSMutableDictionary *result=[@{@"today":today,@"total":total,@"daily":daily} mutableCopy];
+    if (installed) result[@"installedAt"]=installed;
+    return result;
+}
+
 @interface SGOfflineStatisticsView : NSView
 @property(strong) NSTextField *today;
 @property(strong) NSTextField *total;
@@ -522,31 +545,19 @@ static void ApplySettingsAppearance(void) {
     if (observer) [[NSDistributedNotificationCenter defaultCenter] removeObserver:observer];
 }
 - (void)refresh {
-    [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil];
-    NSString *path=[ProfileRoot() stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
-    NSDictionary *snapshot=[NSDictionary dictionaryWithContentsOfFile:path];
-    NSNumber *total=snapshot[@"total"], *today=snapshot[@"today"];
-    if (![total isKindOfClass:[NSNumber class]] || ![today isKindOfClass:[NSNumber class]]) return;
-    NSDate *now=NSDate.date;
-    NSString *currentDay=HaoGouStatisticsDayKey(now);
-    if (![snapshot[@"day"] isEqualToString:currentDay]) today=@0;
+    RequestStatistics();
+    NSDictionary *snapshot=StatisticsSnapshot();
+    if (!snapshot.count) return;
     NSNumberFormatter *number=[NSNumberFormatter new]; number.numberStyle=NSNumberFormatterDecimalStyle;
-    HaoGouFitNumber(self.today,[number stringFromNumber:today]);
-    HaoGouFitNumber(self.total,[number stringFromNumber:total]);
-    NSDictionary *history=[NSDictionary dictionaryWithContentsOfFile:HaoGouStatisticsHistoryPath(path)];
-    NSDate *installed=[history[@"installedAt"] isKindOfClass:NSDate.class]?history[@"installedAt"]:nil;
+    HaoGouFitNumber(self.today,[number stringFromNumber:snapshot[@"today"]]);
+    HaoGouFitNumber(self.total,[number stringFromNumber:snapshot[@"total"]]);
+    NSDate *installed=snapshot[@"installedAt"];
     if(installed){
         NSDateFormatter *format=[NSDateFormatter new];format.locale=[[NSLocale alloc] initWithLocaleIdentifier:@"zh_CN"];
         format.calendar=[[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];format.dateFormat=@"yyyy年M月d日";
         self.footnote.stringValue=[NSString stringWithFormat:@"安装于：%@",[format stringFromDate:installed]];
     }
-    NSMutableDictionary *daily=[history[@"daily"] isKindOfClass:NSDictionary.class]?[history[@"daily"] mutableCopy]:[NSMutableDictionary dictionary];
-    NSString *snapshotDay=snapshot[@"day"];
-    NSNumber *historicalCount=HaoGouStatisticsValidDay(snapshotDay)?daily[snapshotDay]:nil;
-    if(HaoGouStatisticsValidDay(snapshotDay) &&
-       (![historicalCount isKindOfClass:NSNumber.class] || [snapshot[@"today"] compare:historicalCount]==NSOrderedDescending))
-        daily[snapshotDay]=snapshot[@"today"];
-    [self.heatmap updateDaily:daily installationDate:installed now:now];
+    [self.heatmap updateDaily:snapshot[@"daily"] installationDate:installed now:NSDate.date];
     self.status.hidden=!self.saveFailed;
     if(self.saveFailed)self.status.stringValue=@"字数暂未保存，请检查磁盘空间和数据目录权限。";
 }
@@ -944,22 +955,8 @@ __attribute__((constructor)) static void CustomizePreferences(void) {
 #import "preferences_runtime.h"
 extern "C" {
 id HaoGouPrefsController(void) { return ActiveSettingsController; }
-static SGOfflineStatisticsView *NewStatisticsView(void) {
-    id controller=ActiveSettingsController;
-    SGOfflineStatisticsView *view=controller?objc_getAssociatedObject(controller,&StatisticsViewKey):nil;
-    if (!view && controller) {
-        view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,410)];
-        objc_setAssociatedObject(controller,&StatisticsViewKey,view,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    return view;
-}
-NSView *HaoGouPrefsStatisticsView(void) {
-    SGOfflineStatisticsView *view=NewStatisticsView();
-    view.heading.hidden=YES;
-    return view;
-}
-CGFloat HaoGouPrefsStatisticsHeight(CGFloat width) { return 216-StatisticsHeadingHeight+HaoGouStatisticsHeatmapHeight(width-56); }
-void HaoGouPrefsRefreshStatistics(void) { [NewStatisticsView() refresh]; }
+NSDictionary *HaoGouPrefsStatisticsSnapshot(void) { return StatisticsSnapshot(); }
+void HaoGouPrefsRequestStatistics(void) { RequestStatistics(); }
 void HaoGouPrefsOpenGuard(void (^completion)(NSString *)) {
     HaoGouOpenGuardSettings(^(NSError *error){ completion(error?@"无法打开输入源保持设置":nil); });
 }

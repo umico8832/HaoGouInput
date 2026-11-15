@@ -8,6 +8,7 @@
 #include <cstring>
 
 NSNotificationName const HaoGouSettingsStatesDidChangeNotification=@"HaoGouSettingsStatesDidChange";
+NSNotificationName const HaoGouSettingsStatisticsDidChangeNotification=@"HaoGouSettingsStatisticsDidChange";
 
 @implementation HaoGouSettingState
 @end
@@ -207,6 +208,7 @@ BOOL SavePhrases(id manager) {
 @interface HaoGouSettingsBridgeBackend : NSObject<HaoGouSettingsBackend>
 @property(copy,nullable) NSString *message;
 @property NSMutableDictionary<NSString *,HaoGouApplicationRow *> *transientApplications;
+@property BOOL statisticsSaveFailed;
 + (instancetype)shared;
 - (void)notifyChanged;
 @end
@@ -215,7 +217,15 @@ BOOL SavePhrases(id manager) {
 + (instancetype)shared {
     static HaoGouSettingsBridgeBackend *backend;
     static dispatch_once_t once;
-    dispatch_once(&once,^{backend=[HaoGouSettingsBridgeBackend new];});
+    dispatch_once(&once,^{
+        backend=[HaoGouSettingsBridgeBackend new];
+        __weak HaoGouSettingsBridgeBackend *weakBackend=backend;
+        [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            weakBackend.statisticsSaveFailed=![note.userInfo[@"saved"] boolValue];
+            [NSNotificationCenter.defaultCenter postNotificationName:HaoGouSettingsStatisticsDidChangeNotification object:weakBackend];
+        }];
+    });
     return backend;
 }
 - (void)notifyChanged {
@@ -494,9 +504,12 @@ BOOL SavePhrases(id manager) {
     }
     [self notifyChanged];return saved?nil:@"短语未删除，内容仍保留在表格中，请重试";
 }
-- (NSView *)statisticsView { return HaoGouPrefsStatisticsView(); }
-- (CGFloat)statisticsHeightForWidth:(CGFloat)width { return HaoGouPrefsStatisticsHeight(width); }
-- (void)refreshStatistics { HaoGouPrefsRefreshStatistics(); }
+- (NSDictionary<NSString *,id> *)statisticsSnapshot {
+    NSMutableDictionary *snapshot=[HaoGouPrefsStatisticsSnapshot() mutableCopy];
+    snapshot[@"saveFailed"]=@(self.statisticsSaveFailed);
+    return snapshot;
+}
+- (void)refreshStatistics { HaoGouPrefsRequestStatistics(); }
 - (void)openInputSourceGuard {
     self.message=nil;
     HaoGouPrefsOpenGuard(^(NSString *error){ self.message=error;[self notifyChanged]; });

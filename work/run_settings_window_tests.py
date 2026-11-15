@@ -18,7 +18,11 @@ def settings_library(session, semantic=False):
     library.rename(parked)
     try:
         if semantic:
-            sources = build_settings_ui.sources() + [project.ROOT / "settings_semantic_probe.swift"]
+            statistics = project.ROOT / "settings_ui_statistics.swift"
+            combined = session.root / "settings-statistics-semantic.swift"
+            # 同文件编译让探针覆盖 SwiftUI 私有组件，发行源码保持原样。
+            combined.write_text(statistics.read_text() + "\n" + (project.ROOT / "settings_semantic_probe.swift").read_text())
+            sources = [source for source in build_settings_ui.sources() if source != statistics] + [combined]
             with patch.object(build_settings_ui, "sources", return_value=sources):
                 build_settings_ui.build(library.parent)
         sign(session.settings)

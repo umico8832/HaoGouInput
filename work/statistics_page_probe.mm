@@ -4,6 +4,7 @@
 #import "statistics_storage.h"
 #import "statistics_heatmap.h"
 #import "settings_ui_bridge.h"
+#import "settings_semantic_probe.h"
 
 @interface HaoGouStatisticsHeatmap (HoverPageProbe)
 - (NSString *)hoveredDay;
@@ -36,6 +37,7 @@ __attribute__((constructor)) static void TestPage(void){
             NSDate *now=NSDate.date,*installed=[calendar dateByAddingUnit:NSCalendarUnitMonth value:-3 toDate:now options:0];
             NSMutableDictionary *daily=[NSMutableDictionary dictionary];
             for(NSInteger i=0;i<65;i++)if(i%8!=0){NSDate *day=[calendar dateByAddingUnit:NSCalendarUnitDay value:-i toDate:now options:0];daily[HaoGouStatisticsDayKey(day)]=@((i*127)%3100);}
+            for(NSInteger years=1;years<=4;years++)daily[HaoGouStatisticsDayKey([calendar dateByAddingUnit:NSCalendarUnitYear value:-years toDate:now options:0])]=@100;
             daily[HaoGouStatisticsDayKey(now)]=@426;
             Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@426,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"synthetic totals ready");
             Require(HaoGouSaveStatistics(@{@"schema":@2,@"daily":daily,@"installedAt":installed},HaoGouStatisticsHistoryPath(snapshot),nil),@"synthetic history ready");
@@ -43,7 +45,21 @@ __attribute__((constructor)) static void TestPage(void){
                 NSToolbar *toolbar=Object(controller,"m_toolbar");toolbar.selectedItemIdentifier=[toolbar.items[0] itemIdentifier];
                 ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),0);
             }
-            NSView *document=newInterface?backend.statisticsView:[(NSScrollView *)panel.contentView documentView];
+            if(newInterface){
+                [backend refreshStatistics];
+                NSDictionary *values=[backend statisticsSnapshot];
+                Require([values[@"today"] isEqual:@426] && [values[@"total"] isEqual:@18572],@"snapshot exposes synthetic totals");
+                Require([values[@"daily"] isEqual:daily] && [values[@"installedAt"] isEqual:installed],@"snapshot exposes history and installation date");
+                Require(![values[@"saveFailed"] boolValue],@"snapshot starts without a save failure");
+                Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@42,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"lower current snapshot fixture ready");
+                Require([[backend statisticsSnapshot][@"daily"][HaoGouStatisticsDayKey(now)] isEqual:@426],@"snapshot preserves historical daily maximum");
+                Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@500,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"higher current snapshot fixture ready");
+                Require([[backend statisticsSnapshot][@"daily"][HaoGouStatisticsDayKey(now)] isEqual:@500],@"snapshot includes newer higher count");
+                Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@426,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"page fixture restored");
+                Require(RunSemanticSettingsProbe("statistics"),@"SwiftUI statistics probe enabled");
+                return;
+            }
+            NSView *document=[(NSScrollView *)panel.contentView documentView];
             Require(document.window==panel,@"statistics document is attached to the tested window");
             ((void(*)(id,SEL))objc_msgSend)(document,sel_registerName("refresh"));
             Require(Chart(document)!=nil,@"heatmap attached to statistics page");
@@ -56,21 +72,18 @@ __attribute__((constructor)) static void TestPage(void){
             Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@426,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"page fixture restored");
             ((void(*)(id,SEL))objc_msgSend)(document,sel_registerName("refresh"));
             report[@"daily_maximum_preserved_across_snapshot_refresh"]=@YES;
-            NSArray *sizes=newInterface?@[[NSValue valueWithSize:NSMakeSize(680,460)],[NSValue valueWithSize:NSMakeSize(960,700)]]:
-                @[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]];
+            NSArray *sizes=@[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]];
             for(NSValue *size in sizes){
                 [panel setContentSize:size.sizeValue];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-                if(newInterface)[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.15]];
-                document=newInterface?backend.statisticsView:[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
+                document=[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
                 for(NSView *child in document.subviews)if(!child.hidden)Require(NSContainsRect(document.bounds,child.frame),@"statistics controls inside scroll document");
-                CGFloat minimum=newInterface?[backend statisticsHeightForWidth:document.frame.size.width]:216+HaoGouStatisticsHeatmapHeight(document.frame.size.width-56);
+                CGFloat minimum=216+HaoGouStatisticsHeatmapHeight(document.frame.size.width-56);
                 Require(document.frame.size.height>=minimum-1,@"small viewport preserves full chart document");
                 Require(document.window==panel && document.frame.size.width>0,@"resized statistics document stays attached");
             }
             report[@"scrolling_and_resizing"]=@YES;
-            [panel setContentSize:newInterface?NSMakeSize(760,560):NSMakeSize(540,376)];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-            if(newInterface)[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.15]];
-            document=newInterface?backend.statisticsView:[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
+            [panel setContentSize:NSMakeSize(540,376)];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
+            document=[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
             for(NSString *mode in @[@"light",@"dark"]){
                 panel.appearance=[NSAppearance appearanceNamed:[mode isEqual:@"dark"]?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
                 [document setNeedsDisplay:YES];
