@@ -9,6 +9,7 @@ static NSRunningApplication *OriginalApplication;
 static AXUIElementRef OriginalWindow;
 static NSString *TargetSourceID;
 static NSString *TargetBundleID;
+static NSString *const ExpectedText=@"美国";
 
 static NSString *SourceID(TISInputSourceRef source) {
     if (!source) return @"";
@@ -36,8 +37,8 @@ static NSString *SourceID(TISInputSourceRef source) {
     if (current) CFRelease(current);
     self.report[@"actual_text"]=self.text.string ?: @"";
     self.report[@"marked_text"]=@(self.text.hasMarkedText);
-    self.report[@"text_matches_expected"]=@([self.text.string isEqualToString:@"中国"]);
-    self.report[@"passed"]=([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:@"中国"])?@YES:@NO;
+    self.report[@"text_matches_expected"]=@([self.text.string isEqualToString:ExpectedText]);
+    self.report[@"passed"]=([self.report[@"status"] isEqualToString:@"completed"] && [self.text.string isEqualToString:ExpectedText])?@YES:@NO;
     NSData *data=[NSJSONSerialization dataWithJSONObject:self.report options:NSJSONWritingPrettyPrinted error:nil];
     [data writeToFile:ReportPath atomically:YES];
     HaoGouRestoreDeveloperFocus(OriginalApplication,OriginalWindow,[NSSet setWithObject:@(getpid())]);
@@ -141,9 +142,8 @@ static NSString *SourceID(TISInputSourceRef source) {
     self.report[@"context_source_after"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
     self.report[@"status"]=@"completed";
     self.events=@[
-        @{@"character":@"z",@"keyCode":@6}, @{@"character":@"h",@"keyCode":@4},
-        @{@"character":@"o",@"keyCode":@31}, @{@"character":@"n",@"keyCode":@45},
-        @{@"character":@"g",@"keyCode":@5}, @{@"character":@"g",@"keyCode":@5},
+        @{@"character":@"m",@"keyCode":@46}, @{@"character":@"e",@"keyCode":@14},
+        @{@"character":@"i",@"keyCode":@34}, @{@"character":@"g",@"keyCode":@5},
         @{@"character":@"u",@"keyCode":@32}, @{@"character":@"o",@"keyCode":@31},
         @{@"character":@" ",@"keyCode":@49}
     ];
