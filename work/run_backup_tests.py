@@ -39,15 +39,17 @@ def run(session=None):
     subprocess.run([str(binary), str(session.root), "tests"], check=True, capture_output=True, text=True)
     ui = session.compile_probe("backup-ui.dylib", ["backup_ui_probe.mm"], preferences=True)
     interfaces={}
+    # 辅助程序由系统单独启动，报告写在会话数据根目录，不写文稿里的会话目录。
+    helper_reports = session.data_root
     for interface,flag in [("legacy","0"),("new","1")]:
-        for name in ["backup-ui.json","backup-launch.json"]:
-            (session.root/name).unlink(missing_ok=True)
+        for path in [session.root/"backup-ui.json",helper_reports/"backup-launch.json"]:
+            path.unlink(missing_ok=True)
         try:
-            ui_result, launch = session.launch([session.root / "backup-ui.json", session.root / "backup-launch.json"], probe=ui, preferences=True,
+            ui_result, launch = session.launch([session.root / "backup-ui.json", helper_reports / "backup-launch.json"], probe=ui, preferences=True,
                 environment={"HAOGOU_NEW_SETTINGS":flag,"SGOFF_SETTINGS_TAB": "1", "HAOGOU_BACKUP_TEST_ROOT": str(session.root)})
         except RuntimeError as error:
-            reports={name:(session.root/name).read_text() if (session.root/name).exists() else None
-                     for name in ["backup-ui.json","backup-launch.json","backup-helper-error.txt"]}
+            reports={path.name:path.read_text() if path.exists() else None
+                     for path in [session.root/"backup-ui.json",helper_reports/"backup-launch.json",helper_reports/"backup-helper-error.txt"]}
             for row in backup_processes(session):
                 try:os.kill(row["pid"],signal.SIGTERM)
                 except ProcessLookupError:pass
@@ -125,7 +127,7 @@ def run(session=None):
             settings_reaper = threading.Thread(target=settings_process.wait, daemon=True)
             settings_reaper.start()
             subprocess.run([str(helper / "Contents/MacOS/HaoGouBackup")], stdout=log, stderr=log, check=True, timeout=25)
-            lifecycle = json.loads((session.root / "backup-lifecycle.json").read_text())
+            lifecycle = json.loads((helper_reports / "backup-lifecycle.json").read_text())
             if not lifecycle.get("passed"):
                 raise RuntimeError("Backup did not safely stop the native runtime")
             process.wait(5)

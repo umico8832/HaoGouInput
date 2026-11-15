@@ -25,18 +25,20 @@ struct BackupContext {
 #if HAOGOU_BACKUP_TESTING
         let session = host.deletingLastPathComponent()
         let namespace = session.lastPathComponent
+        root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/" + namespace)
+        profile = root.appendingPathComponent("InputMethod/" + namespace + "PY")
+        // 会话目录在文稿文件夹里，经 NSWorkspace 启动的测试辅助程序每次都是新身份，读写那里会弹系统权限对话框；
+        // 所以描述副本和测试报告都放在会话自己的数据根目录。
         guard namespace.range(of: "^HT[0-9]{3}$", options: .regularExpression) != nil,
               session.deletingLastPathComponent().lastPathComponent == "private",
               bundle.infoDictionary?["HaoGouDevelopmentWorkDirectory"] as? String == session.deletingLastPathComponent().deletingLastPathComponent().path,
               bundle.bundleIdentifier == "dev." + namespace.lowercased() + "t.backup",
-              let descriptor = try JSONSerialization.jsonObject(with: BackupStorage.read(session.appendingPathComponent("session.json"), limit: 1_048_576)) as? [String: Any],
+              let descriptor = try JSONSerialization.jsonObject(with: BackupStorage.read(root.appendingPathComponent("test-session.json"), limit: 1_048_576)) as? [String: Any],
               descriptor["ready"] as? Bool == true, descriptor["archived"] as? Bool != true,
               descriptor["source_id"] as? String == source, descriptor["app"] as? String == host.path,
+              descriptor["profile"] as? String == profile.path,
               let owner = descriptor["owner_pid"] as? Int32, owner > 1, kill(owner, 0) == 0 else { throw BackupError.unsafePath }
-        root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/" + namespace)
-        profile = root.appendingPathComponent("InputMethod/" + namespace + "PY")
-        guard descriptor["profile"] as? String == profile.path else { throw BackupError.unsafePath }
-        testRoot = session
+        testRoot = root
 #else
         guard host.path == "/Library/Input Methods/SGOffInput.app",
               info["CFBundleIdentifier"] as? String == "dev.sgoff.inputmethod.sogou",

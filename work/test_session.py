@@ -103,6 +103,14 @@ class TestSession:
             raise ValueError("Prepare a new test session with native temporary storage isolation before launching")
         data["owner_pid"]=os.getpid()
         path.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
+        # 系统单独启动的测试辅助程序读不了文稿里的会话目录，在会话数据根目录放一份描述副本。
+        mirror=self.data_root/"test-session.json"
+        if self.data_root.is_symlink() or mirror.is_symlink():raise ValueError("Test data root must not redirect through a link")
+        if self.data_root.is_dir():mirror.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
+
+    @property
+    def data_root(self):
+        return self.profile.parent.parent
 
     def patch(self, path):
         owner = lief.MachO.parse(str(path))
