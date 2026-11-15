@@ -44,7 +44,7 @@ python3 work/core_capsule.py check-core --capsule work/private/core-capsules/<�
 | `saveLearningWithError:` | 同步保存并报告保护层观察到的文件替换错误；成功不能证明所有原生路径均已落盘，仍需隔离重启验证 |
 | `inputConfigurationWithError:` | 只读获取默认中英文、简繁体与全半角 |
 | `deleteBackwardWithError:` | 沿用原退格行为 |
-| `applyLocalSettings:error:` | 通过原流程写入限定默认状态与主题，不开放任意配置修改 |
+| `applyLocalSettings:error:` | 通过原流程写入限定默认状态，主题固定为深色，不开放任意配置修改 |
 
 所有操作限制在宿主进程主线程，同进程复用同一对接对象。接口拒绝其他宿主；不监听键盘、不激活窗口、不联网、不维护独立词库或候选排序，不在初始化时接管原候选框。调用方独占当前组合，不能让两套界面同时修改状态。系统事件处理、分页与快捷键沿用原程序，接口范围限于进程内。
 
