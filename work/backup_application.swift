@@ -140,6 +140,14 @@ final class BackupCoordinator {
         guard applications().isEmpty else { lease = nil; throw BackupError.busy }
         stage = "ready"
     }
+    // 失败时给用户看的位置说明：卡在哪一步、哪些好狗程序还没退出、当前输入源。不含数据内容。
+    var failureDetail: String {
+        let steps = ["switchSource": "切换到英文键盘布局", "closeSettings": "关闭好狗设置等程序", "flushInput": "等待输入法保存数据",
+                     "terminateInput": "请求输入法退出", "waitForExit": "等待好狗输入法退出", "exclusiveLock": "独占数据目录"]
+        let running = applications().map { $0.bundleURL?.lastPathComponent ?? String($0.processIdentifier) }
+        return "卡在：" + (steps[stage] ?? stage) + (running.isEmpty ? "" : "\n仍在运行：" + running.joined(separator: "、"))
+            + "\n当前输入源：" + (Self.currentSource() ?? "未知")
+    }
     @discardableResult func finish() -> Bool {
         lease = nil
         defer { originalSource = nil; neutralSource = nil }
@@ -153,6 +161,7 @@ final class BackupCoordinator {
 final class BackupApplication: NSObject, NSApplicationDelegate {
     let context: BackupContext
     private var operationLock: Int32 = -1
+    private var failureDetail: String?
     init(_ context: BackupContext) { self.context = context }
     deinit { if operationLock >= 0 { close(operationLock) } }
 
@@ -216,7 +225,10 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
             let choice = alert("备份与恢复", "备份个人词库、学习记录、自定义短语、设置和输入统计。", buttons: ["导出备份…", "导入备份…", "取消"])
             if choice == .alertFirstButtonReturn { try exportBackup() }
             else if choice == .alertSecondButtonReturn { try importBackup() }
-        } catch { alert("操作未完成", (error as? BackupError)?.localizedDescription ?? BackupError.io.localizedDescription) }
+        } catch {
+            let message = (error as? BackupError)?.localizedDescription ?? BackupError.io.localizedDescription
+            alert("操作未完成", message + (failureDetail.map { "\n\n" + $0 } ?? ""))
+        }
         NSApp.terminate(nil)
 #endif
     }
@@ -236,7 +248,7 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         guard confirm("将导出一份完整的用户数据备份。请选择尚不存在的备份文件名。") else { return }
         let coordinator = BackupCoordinator(context)
         defer { coordinator.finish() }
-        try coordinator.prepare()
+        do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
         try work("正在导出备份") { [context] in
             try BackupStorage.export(BackupStorage.snapshot(context.profile, version: context.version), to: destination)
         }
@@ -253,7 +265,7 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         guard confirm("备份时间：\(date)\n好狗版本：\(archive.appVersion)\n\n导入会整体替换当前用户数据。恢复前将自动保存现有数据的备份。") else { return }
         let coordinator = BackupCoordinator(context)
         defer { coordinator.finish() }
-        try coordinator.prepare()
+        do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
         let recovery = try work("正在恢复备份") { [context] in
             let backups = context.root.appendingPathComponent("Backups")
             if !FileManager.default.fileExists(atPath: backups.path) {
