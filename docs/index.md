@@ -12,6 +12,7 @@
 | `architecture/` | 组件、核心边界、离线、重大决定和各功能的设计 | 只写稳定事实和约束 |
 | `design/` | 界面规格与原型 | 只写规格，不写进度 |
 | `development/` | 协作、测试与验收、安装与清理、Git、源码工程 | 写执行方式 |
+| `user/` | 面向使用者的安装、启用、升级和卸载说明 | 只写稳定的使用方法，随功能变化更新；将来作为发布仓库的说明 |
 | `research/` | 逆向分析、实验和性能观察 | 写完即归档；被采纳的结论写进 architecture |
 | `archive/` | 过期的旧文档 | 只读，不再维护 |
 
@@ -34,6 +35,7 @@
 | 安装、更新、回退、开发产物保留 | [development/install-and-cleanup.md](development/install-and-cleanup.md) |
 | Claude 与 Codex 分工、任务单、调用 Codex | [development/collaboration.md](development/collaboration.md) |
 | 提交格式与 GitHub 同步范围 | [development/git-rules.md](development/git-rules.md) |
+| 面向使用者的安装与使用说明 | [user/README.md](user/README.md) |
 | 版本号，主程序与设置程序的系统身份 | `work/project.json`；辅助程序身份见各自构建脚本 |
 
 文档与实现不一致时，以代码和 `work/project.json` 为准，并修正文档。
