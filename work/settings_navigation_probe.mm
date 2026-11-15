@@ -14,19 +14,6 @@ static NSMutableArray *Steps;
 static id Controller;
 static NSInteger PendingPage=-1;
 static NSTimeInterval RequestDeadline;
-static NSPopUpButton *FindThemeChoice(NSView *root) {
-    if ([root isKindOfClass:NSPopUpButton.class] && [root.identifier isEqual:@"haogouCandidateTheme"]) return (NSPopUpButton *)root;
-    for (NSView *child in root.subviews) {NSPopUpButton *found=FindThemeChoice(child);if (found) return found;}
-    return nil;
-}
-static void SetTheme(id controller,NSString *appearance) {
-    NSPopUpButton *choice=FindThemeChoice(Object(Object(controller,"commonViewViewController"),"view"));
-    Require(choice!=nil,@"local theme control exists");
-    [choice selectItemAtIndex:[appearance isEqual:NSAppearanceNameDarkAqua]?0:1];
-    Require([choice sendAction:choice.action to:choice.target],@"real local theme action delivered");
-    NSWindow *panel=Object(controller,"m_panel");
-    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:appearance],@"theme action applies the requested appearance");
-}
 static NSUInteger BluePixels(NSImage *image) {
     NSBitmapImageRep *bitmap=[NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
     Require(bitmap!=nil,@"toolbar image can be inspected");
@@ -232,11 +219,11 @@ __attribute__((constructor)) static void VerifyNavigation(void) {
                 [Steps addObject:^{CheckPage(controller,index);CaptureToolbar(panel,[NSString stringWithFormat:@"toolbar-refresh-%ld",(long)index]);}];
             }
             NSMutableArray *matrices=[NSMutableArray array];
-            for (NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
+            for (NSString *appearance in @[NSAppearanceNameDarkAqua]) {
                 for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]]) {
                     [Steps addObject:^{
                         Report[@"stage"]=@"page_transition_matrix";
-                        SetTheme(controller,appearance);
+                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"navigation keeps dark appearance");
                         [panel setContentSize:size.sizeValue];
                         [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
                     }];
@@ -252,14 +239,6 @@ __attribute__((constructor)) static void VerifyNavigation(void) {
                 }
             }
             Report[@"transition_matrices"]=matrices;
-            for (NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
-                [Steps addObject:^{
-                    Report[@"stage"]=@"theme_change_on_statistics";
-                    ClickPage(controller,0);
-                    SetTheme(controller,appearance);
-                }];
-                [Steps addObject:^{CheckPage(controller,0);CaptureToolbar(panel,[@"background-live-" stringByAppendingString:appearance]);}];
-            }
             Report[@"icon_pixels_checked_with_label_selection"]=@YES;
         } @catch (NSException *exception) {
             Report[@"passed"]=@NO;

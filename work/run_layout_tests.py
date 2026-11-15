@@ -66,7 +66,7 @@ def run(test, profile):
             assert all(abs(p["window_left"]-pages[0]["window_left"])<0.5 and abs(p["window_top"]-pages[0]["window_top"])<0.5 for p in pages)
             assert all(not p["unexpected_remote_labels"] for p in pages)
             assert all(p["speed_setting_removed"] for p in pages)
-            assert all(p["interface_controls"]==(2 if p["index"]==1 else 0) and p["titlebar_accessories"]==0 for p in pages)
+            assert all(p["interface_controls"]==(1 if p["index"]==1 else 0) and p["titlebar_accessories"]==0 for p in pages)
             assert all(p.get("statistics_controls_within_bounds", True) for p in pages)
             assert len({p["window_height"] for p in pages})>1
             heights={p["toolbar_label"]:p["window_height"] for p in pages}

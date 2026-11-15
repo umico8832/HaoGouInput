@@ -55,7 +55,8 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
             NSPopUpButton *mode=Choice(panel.contentView,@"haogouWindowMode"),*theme=Choice(panel.contentView,@"haogouCandidateTheme");
             Require(mode && [mode.itemTitles isEqual:@[@"普通窗口",@"置顶"]],@"two window modes");
             Require(panel.titlebarAccessoryViewControllers.count==0,@"no persistent settings row under toolbar");
-            Require(theme.superview==mode.superview && fabs(NSMidY(theme.frame)-NSMidY(mode.frame))>=34,@"theme and window mode occupy separate spaced rows");
+            Require(!theme,@"theme control is absent");
+            Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"settings stays dark");
             NSButton *guard=GuardButton(panel.contentView);
             Require(guard && guard.enabled,@"guard settings entry exists on common page");
             Require(fabs(NSMidY(guard.frame)-NSMidY(mode.frame))>=30,@"guard entry occupies a separate row");
@@ -94,11 +95,6 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
                     }
                 }
                 Change(mode,0);
-                Change(theme,1);
-                Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameAqua],@"settings switches to light");
-                Change(theme,0);
-                Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"settings switches to dark");
-                report[@"two_settings_appearances_applied"]=@YES;
                 NSToolbar *toolbar=Object(controller,"m_toolbar");
                 NSMutableArray *sizes=[NSMutableArray array];
                 for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(760,360)],[NSValue valueWithSize:NSMakeSize(540,240)]]) {
@@ -107,7 +103,7 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
                     for (NSInteger index=0;index<4;index++) {
                         toolbar.selectedItemIdentifier=[toolbar.items[index] itemIdentifier];
                         ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),index);
-                        Require((Choice(panel.contentView,@"haogouWindowMode")!=nil)==(index==1) && (Choice(panel.contentView,@"haogouCandidateTheme")!=nil)==(index==1),@"interface controls exist only on common page");
+                        Require((Choice(panel.contentView,@"haogouWindowMode")!=nil)==(index==1) && Choice(panel.contentView,@"haogouCandidateTheme")==nil,@"interface controls exist only on common page");
                         Require((GuardButton(panel.contentView)!=nil)==(index==1),@"guard entry exists only on common page");
                         Require(panel.level==NSNormalWindowLevel,@"normal window mode retained across pages");
                         [panel.contentView layoutSubtreeIfNeeded];

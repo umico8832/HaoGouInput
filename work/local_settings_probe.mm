@@ -24,18 +24,10 @@ static id<HaoGouSettingsBackend> Backend(void) {
     Require(shared!=nullptr,@"settings backend entry exists");
     return shared();
 }
-static NSPopUpButton *ThemeChoice(NSView *root) {
-    if ([root.identifier isEqual:@"haogouCandidateTheme"]) return (NSPopUpButton *)root;
-    for (NSView *child in root.subviews) {NSPopUpButton *choice=ThemeChoice(child);if (choice) return choice;}
-    return nil;
-}
-static void Preview(NSWindow *panel,NSString *name) {
-    NSView *frame=panel.contentView.superview;
-    [frame layoutSubtreeIfNeeded];
-    NSBitmapImageRep *bitmap=[frame bitmapImageRepForCachingDisplayInRect:frame.bounds];
-    [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
-    NSString *directory=[[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_REPORT")] stringByDeletingLastPathComponent];
-    [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[directory stringByAppendingPathComponent:name] atomically:YES];
+static BOOL HasThemeChoice(NSView *root) {
+    if ([root.identifier isEqual:@"haogouCandidateTheme"]) return YES;
+    for (NSView *child in root.subviews) if (HasThemeChoice(child)) return YES;
+    return NO;
 }
 static NSNumber *Brightness(void) {
     id source=Object(Object((id)objc_getClass("SGSkinLoader"),"defaultLoader"),"candiView");
@@ -47,6 +39,33 @@ static NSNumber *Brightness(void) {
     NSColor *rgb=[[bitmap colorAtX:bitmap.pixelsWide/2 y:bitmap.pixelsHigh/2] colorUsingColorSpace:NSColorSpace.genericRGBColorSpace];
     return rgb?@((rgb.redComponent+rgb.greenComponent+rgb.blueComponent)/3):nil;
 }
+static IMP EffectiveGetter;
+static NSUInteger AppearanceReads;
+static id ObserveAppearanceRead(id object,SEL selector,id key) {
+    if ([key isEqual:@"keyAppearanceMode"]) AppearanceReads++;
+    return ((id(*)(id,SEL,id))EffectiveGetter)(object,selector,key);
+}
+static void CheckAppearance(id config,NSMutableDictionary *report) {
+    Require([((id(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("objectForKey:"),@"keyAppearanceMode") isEqual:@"2"],@"native object getter forces dark");
+    Method getter=class_getInstanceMethod([config class],sel_registerName("objectForKey:"));
+    EffectiveGetter=method_setImplementation(getter,(IMP)ObserveAppearanceRead);
+    NSUInteger prior=AppearanceReads;
+    int mode=0;BOOL dark=NO;NSUInteger integerReads=0;
+    @try {
+        mode=((int(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("intObjectForKey:"),@"keyAppearanceMode");
+        integerReads=AppearanceReads-prior;
+        dark=((BOOL(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("boolObjectForKey:"),@"keyAppearanceMode");
+    }
+    @finally { method_setImplementation(getter,EffectiveGetter); }
+    Require(mode==2 && integerReads>0,@"native integer getter delegates through intercepted object getter");
+    Require(dark && AppearanceReads-prior>integerReads,@"native boolean getter delegates through intercepted object getter");
+    report[@"native_appearance_mode"]=@(mode);
+    report[@"integer_getter_object_reads"]=@(integerReads);
+    report[@"boolean_getter_object_reads"]=@(AppearanceReads-prior-integerReads);
+    NSString *preferences=Object(config,"preferencefilePath");
+    Require([[NSDictionary dictionaryWithContentsOfFile:preferences][@"keyAppearanceMode"] isEqual:@"1"],@"stored light preference remains unchanged");
+    report[@"stored_appearance_mode"]=@"1";
+}
 __attribute__((constructor)) static void TestLocalSettings(void) {
     Class loader=objc_getClass("SGSkinLoader");
     Method load=class_getInstanceMethod(loader,sel_registerName("loadSkinAtPath:mode:error:"));
@@ -56,94 +75,69 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
         @try {
             NSError *error=nil;
             NSDictionary *before=HaoGouReadLocalSettings(&error);
-            Require(before!=nil && !error,@"read");
+            Require(before!=nil && !error && !before[@"theme"],@"read local settings without theme");
+            id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
+            CheckAppearance(config,report);
             NSString *phase=[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_PHASE")];
             if ([phase isEqual:@"watch"]) {
-                Require(HaoGouApplyLocalSettings(@{@"theme":@"1"},&error),@"watch initial light");
+                Require(HaoGouApplyLocalSettings(@{@"language":@"0"},&error),@"watch initial language");
                 NSString *path=[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_REPORT")];
                 [@"ready" writeToFile:[path stringByAppendingString:@".ready"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
                 __block NSUInteger attempts=0;
                 [NSTimer scheduledTimerWithTimeInterval:.1 repeats:YES block:^(NSTimer *timer){
-                    BOOL received=[HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"] && Brightness().doubleValue<.5;
+                    BOOL received=[HaoGouReadLocalSettings(nil)[@"language"] isEqual:@"1"];
                     if (received || ++attempts>150) {
                         [timer invalidate];
-                        NSDictionary *result=@{@"passed":@(received),@"preferences_notification_applied":@(received)};
+                        NSDictionary *result=@{@"passed":@(received),@"preferences_notification_applied":@(received),@"setting":@"language"};
                         [[NSJSONSerialization dataWithJSONObject:result options:0 error:nil] writeToFile:path atomically:YES];
                     }
                 }];
                 return;
             } else if ([phase isEqual:@"restart"]) {
-                Require([before[@"theme"] isEqual:@"2"],@"restart theme");
-                report[@"theme_survived_restart"]=@YES;
+                report[@"dark_with_stored_light_after_restart"]=@YES;
             } else {
-                Require(!HaoGouApplyLocalSettings(@{@"theme":@"0"},&error),@"reject follow-system write");
+                NSData *stored=[NSData dataWithContentsOfFile:Object(config,"preferencefilePath")];
+                for (NSString *value in @[@"0",@"1",@"2"]) {
+                    error=nil;
+                    Require(!HaoGouApplyLocalSettings(@{@"theme":value},&error) && error.code==3,@"reject every theme write");
+                    Require(!HaoGouApplyLocalSettings(@{@"language":@"1",@"theme":value},&error),@"reject mixed theme write atomically");
+                }
+                Require(!HaoGouApplyLocalSettings(@{@"keyAppearanceMode":@"2"},&error),@"reject native theme key");
                 Require(!HaoGouApplyLocalSettings(@{@"language":@"1",@"keyEnableCloudRequest":@"1"},&error),@"reject unknown key");
                 Require([HaoGouReadLocalSettings(nil) isEqual:before],@"invalid request preserves settings");
+                Require([[NSData dataWithContentsOfFile:Object(config,"preferencefilePath")] isEqual:stored],@"rejected writes leave file unchanged");
+                report[@"theme_writes_rejected"]=@YES;
                 if ([phase isEqual:@"preferences"]) {
                     BOOL newInterface=![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqual:@"0"];
+                    NSWindow *panel=nil;
                     if (newInterface) {
-                        NSWindow *panel=nil;
                         for (NSWindow *window in NSApp.windows) if ([window.identifier isEqual:@"HaoGouSettingsUI"]) panel=window;
                         Require(panel!=nil,@"new settings window exists without fallback");
                         id<HaoGouSettingsBackend> backend=Backend();
-                        for (NSNumber *index in @[@0,@1]) {
-                            Require([backend setThemeIndex:index.integerValue],@"new theme action saves");
-                            Require(backend.themeIndex==index.integerValue,@"new theme action reads back");
-                            Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:index.boolValue?@"2":@"1"],@"new theme uses local save chain");
-                            NSString *appearance=index.boolValue?NSAppearanceNameDarkAqua:NSAppearanceNameAqua;
-                            Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:appearance],@"new settings appearance follows theme");
-                        }
+                        Require(![backend respondsToSelector:sel_registerName("themeIndex")] && ![backend respondsToSelector:sel_registerName("setThemeIndex:")],@"obsolete bridge selectors are absent");
                         report[@"interface"]=@"new";
-                        report[@"theme_action_path"]=@"settings backend";
                     } else {
                         id controller=Object((id)objc_getClass("SGOfflinePreferencesRuntime"),"currentController");
-                        NSWindow *panel=Object(controller,"m_panel");
+                        panel=Object(controller,"m_panel");
                         NSToolbar *toolbar=Object(controller,"m_toolbar");
                         toolbar.selectedItemIdentifier=[toolbar.items[1] itemIdentifier];
                         ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
-                        NSPopUpButton *choices=ThemeChoice(panel.contentView);
-                        Require(choices && [choices.itemTitles isEqual:@[@"深色",@"浅色"]],@"two local theme choices");
-                        [choices selectItemAtIndex:1]; [choices sendAction:choices.action to:choices.target];
-                        Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"1"],@"light UI action");
-                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameAqua],@"light settings appearance");
-                        Preview(panel,@"settings-light.png");
-                        [choices selectItemAtIndex:0]; [choices sendAction:choices.action to:choices.target];
-                        Require([HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"],@"dark UI action");
-                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"dark settings appearance");
-                        Preview(panel,@"settings-dark.png");
-                        id common=Object(controller,"commonViewViewController");
-                        NSMutableDictionary *tags=[NSMutableDictionary dictionary];
-                        for (NSString *name in @[@"m_cnEnPop",@"m_jianFanPop",@"m_quanBanJiao"]) {
-                            NSPopUpButton *control=Object(common,name.UTF8String);
-                            NSMutableArray *items=[NSMutableArray array];
-                            for (NSMenuItem *item in control.itemArray) [items addObject:@{@"title":item.title,@"tag":@(item.tag)}];
-                            tags[name]=items;
-                        }
-                        report[@"native_default_choices"]=tags;
-                        NSView *frame=panel.contentView.superview;
-                        NSBitmapImageRep *bitmap=[frame bitmapImageRepForCachingDisplayInRect:frame.bounds];
-                        [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
-                        NSString *image=[[[NSString stringWithUTF8String:getenv("HAOGOU_SETTINGS_REPORT")] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"settings-with-theme.png"];
-                        [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:image atomically:YES];
+                        Require(!HasThemeChoice(panel.contentView),@"legacy theme row is absent");
                         report[@"interface"]=@"legacy";
-                        report[@"theme_action_path"]=@"native popup target/action";
                     }
-                    report[@"two_theme_ui_actions_passed"]=@YES;
+                    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"settings window is dark with stored light preference");
+                    report[@"settings_window_dark"]=@YES;
                 } else {
-                    Require(HaoGouApplyLocalSettings(@{@"theme":@"1"},&error),@"apply light");
-                    NSNumber *light=Brightness();
-                    Require(HaoGouApplyLocalSettings(@{@"theme":@"2"},&error),@"apply dark");
                     NSNumber *dark=Brightness();
-                    id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
                     NSString *skin=Object(config,"detailSkinPath");
                     report[@"skin_path_exists"]=@([NSFileManager.defaultManager fileExistsAtPath:skin]);
                     report[@"skin_path_leaf"]=skin.lastPathComponent ?: @"";
-                    report[@"native_appearance_mode"]=@(((int(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("intObjectForKey:"),@"keyAppearanceMode"));
                     report[@"loaded_dark_modes"]=LoadedModes ?: @[];
                     report[@"load_results"]=LoadResults ?: @[];
-                    report[@"light_background_brightness"]=light ?: @(-1);
                     report[@"dark_background_brightness"]=dark ?: @(-1);
-                    Require(light && dark && light.doubleValue-dark.doubleValue>.3,@"actual candidate background changes");
+                    Require(LoadedModes.count>0 && ![LoadedModes containsObject:@NO],@"candidate loader only requests dark skin");
+                    for (NSDictionary *result in LoadResults) Require([result[@"loaded"] boolValue],@"dark skin loads successfully");
+                    Require(dark && dark.doubleValue<.5,@"actual candidate background is dark with stored light preference");
                     for (NSString *key in @[@"language",@"script",@"width"]) {
                         for (NSString *value in @[@"0",@"1"]) {
                             Require(HaoGouApplyLocalSettings(@{key:value},&error),@"apply bounded default");
@@ -154,7 +148,6 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                     report[@"six_default_updates_passed"]=@YES;
                 }
                 report[@"validation_preserves_settings"]=@YES;
-                id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
                 NSString *preferences=Object(config,"preferencefilePath");
                 NSString *backup=[preferences stringByAppendingString:@".failure-test-backup"];
                 NSDictionary *prior=HaoGouReadLocalSettings(nil);
@@ -162,18 +155,20 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                 Require([files moveItemAtPath:preferences toPath:backup error:&error],@"prepare save failure");
                 @try {
                     Require([files createDirectoryAtPath:preferences withIntermediateDirectories:NO attributes:nil error:&error],@"block settings destination");
-                    Require(!HaoGouApplyLocalSettings(@{@"theme":@"1"},&error),@"report save failure");
+                    NSString *changed=[prior[@"language"] isEqual:@"0"]?@"1":@"0";
+                    error=nil;
+                    Require(!HaoGouApplyLocalSettings(@{@"language":changed},&error) && error.code==4,@"report save failure");
                     Require([HaoGouReadLocalSettings(nil) isEqual:prior],@"save failure preserves cache");
-                    if ([phase isEqual:@"preferences"] && ![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqual:@"0"]) {
-                        id<HaoGouSettingsBackend> backend=Backend();
-                        Require(![backend setThemeIndex:0] && backend.themeIndex==1 && backend.statusMessage.length>0,@"new theme save failure preserves value and reports error");
-                        report[@"bridge_save_failure_preserves_settings"]=@YES;
-                    }
                     report[@"save_failure_preserves_settings"]=@YES;
                 } @finally {
-                    [files removeItemAtPath:preferences error:nil];
+                    Require([files trashItemAtURL:[NSURL fileURLWithPath:preferences] resultingItemURL:nil error:&error],@"trash blocked settings destination");
                     Require([files moveItemAtPath:backup toPath:preferences error:&error],@"restore settings destination");
                 }
+                if ([phase isEqual:@"preferences"]) {
+                    Require(HaoGouApplyLocalSettings(@{@"language":@"1"},&error),@"save local language from settings process");
+                    Require([HaoGouReadLocalSettings(nil)[@"language"] isEqual:@"1"],@"settings language action saves");
+                }
+                CheckAppearance(config,report);
             }
             BOOL hidden=YES;
             for (NSWindow *window in NSApp.windows) hidden &= !window.isVisible;

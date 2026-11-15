@@ -8,7 +8,6 @@
 #import "ui_helpers.h"
 #import "statistics_storage.h"
 #import "statistics_heatmap.h"
-#import "local_settings.h"
 #import "input_source_guard_client.h"
 #import "settings_ui_bridge.h"
 
@@ -350,10 +349,8 @@ static void PruneAppearance(id controller) {
 }
 
 @interface HaoGouInterfaceSettings : NSObject
-@property(strong) NSPopUpButton *choices;
 @property(strong) NSPopUpButton *windowChoices;
 @property(strong) NSTextField *heading;
-@property(strong) NSTextField *themeLabel;
 @property(strong) NSTextField *windowLabel;
 @property BOOL pinned;
 @property(strong) NSTextField *status;
@@ -361,7 +358,6 @@ static void PruneAppearance(id controller) {
 @property(strong) NSButton *guardButton;
 @property(strong) NSTextField *backupHeading;
 @property(strong) NSButton *backupButton;
-- (void)changeTheme:(id)sender;
 - (void)changeWindowMode:(id)sender;
 - (void)openGuardSettings:(id)sender;
 - (void)openBackup:(id)sender;
@@ -378,8 +374,7 @@ static void ApplyWindowMode(NSWindow *panel,BOOL pinned) {
     panel.contentMaxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
 }
 static void ApplySettingsAppearance(void) {
-    BOOL dark=[HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"];
-    NSApp.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
+    NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     for (NSWindow *window in NSApp.windows) { window.appearance=NSApp.appearance;window.contentView.needsDisplay=YES; }
 }
 @implementation HaoGouInterfaceSettings
@@ -388,17 +383,8 @@ static void ApplySettingsAppearance(void) {
     if (self) {
         self.heading=[NSTextField labelWithString:@"界面与窗口"];
         self.heading.frame=NSMakeRect(0,0,104,18);self.heading.font=[NSFont boldSystemFontOfSize:12];
-        self.themeLabel=[NSTextField labelWithString:@"界面主题"];
-        self.themeLabel.frame=NSMakeRect(0,0,92,18);self.themeLabel.font=[NSFont systemFontOfSize:12];
         self.windowLabel=[NSTextField labelWithString:@"设置窗口"];
-        self.windowLabel.frame=self.themeLabel.frame;self.windowLabel.font=self.themeLabel.font;
-        self.choices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,156,26) pullsDown:NO];
-        [self.choices addItemsWithTitles:@[@"深色",@"浅色"]];
-        self.choices.identifier=@"haogouCandidateTheme";
-        self.choices.toolTip=@"切换设置窗口和候选框的深浅外观";
-        self.choices.target=self; self.choices.action=@selector(changeTheme:);
-        NSDictionary *values=HaoGouReadLocalSettings(nil);
-        [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
+        self.windowLabel.frame=NSMakeRect(0,0,92,18);self.windowLabel.font=[NSFont systemFontOfSize:12];
         self.windowChoices=[[NSPopUpButton alloc] initWithFrame:NSMakeRect(0,0,156,26) pullsDown:NO];
         [self.windowChoices addItemsWithTitles:@[@"普通窗口",@"置顶"]];
         self.windowChoices.identifier=@"haogouWindowMode";
@@ -406,7 +392,7 @@ static void ApplySettingsAppearance(void) {
         [self.windowChoices selectItemAtIndex:self.pinned?1:0];
         self.windowChoices.target=self;self.windowChoices.action=@selector(changeWindowMode:);
         self.status=[NSTextField labelWithString:@""];
-        self.status.frame=NSMakeRect(0,0,300,18); self.status.font=self.themeLabel.font;
+        self.status.frame=NSMakeRect(0,0,300,18); self.status.font=self.windowLabel.font;
         self.status.identifier=@"haogouInterfaceSaveStatus";self.status.hidden=YES;
         self.status.textColor=NSColor.systemRedColor;
         self.guardHeading=[NSTextField labelWithString:@"输入源保持"];
@@ -451,19 +437,6 @@ static void ApplySettingsAppearance(void) {
             if (error) {settings.status.stringValue=@"无法打开备份与恢复";settings.status.hidden=NO;ArrangePage(ActiveSettingsController,1,NO);}
         });
     }];
-}
-- (void)changeTheme:(id)sender {
-    NSError *error=nil;
-    BOOL saved=HaoGouApplyLocalSettings(@{@"theme":self.choices.indexOfSelectedItem==0?@"2":@"1"},&error);
-    self.status.stringValue=saved?@"":@"主题未保存";
-    self.status.hidden=saved;
-    if (saved) ApplySettingsAppearance();
-    if (!saved) {
-        NSDictionary *values=HaoGouReadLocalSettings(nil);
-        [self.choices selectItemAtIndex:[values[@"theme"] isEqual:@"2"]?0:1];
-    }
-    NSNumber *page=objc_getAssociatedObject(Object(ActiveSettingsController,"m_panel"),&CurrentPageKey);
-    if (page.integerValue==1) ArrangePage(ActiveSettingsController,1,NO);
 }
 - (void)changeWindowMode:(id)sender {
     BOOL pinned=self.windowChoices.indexOfSelectedItem==1;
@@ -627,8 +600,7 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
     if (index==1) {
         HaoGouInterfaceSettings *settings=objc_getAssociatedObject(ActiveSettingsController,&InterfaceSettingsKey);
         if (settings) {
-            Row(rows,settings.heading,{settings.themeLabel,settings.choices},NO,34);
-            Row(rows,nil,{settings.windowLabel,settings.windowChoices},NO,34);
+            Row(rows,settings.heading,{settings.windowLabel,settings.windowChoices},NO,34);
             Row(rows,settings.guardHeading,{settings.guardButton},YES,34);
             Row(rows,settings.backupHeading,{settings.backupButton},YES,34);
             if (!settings.status.hidden) Row(rows,nil,{settings.status});
@@ -856,7 +828,7 @@ static void InitPage(id self, SEL selector) {
     if (!objc_getAssociatedObject(self,&InterfaceSettingsKey)) {
         HaoGouInterfaceSettings *settings=[HaoGouInterfaceSettings new];
         NSView *common=NativePage(self,1);
-        for (NSView *view in @[settings.heading,settings.themeLabel,settings.choices,settings.windowLabel,settings.windowChoices,settings.guardHeading,settings.guardButton,settings.backupHeading,settings.backupButton,settings.status]) [common addSubview:view];
+        for (NSView *view in @[settings.heading,settings.windowLabel,settings.windowChoices,settings.guardHeading,settings.guardButton,settings.backupHeading,settings.backupButton,settings.status]) [common addSubview:view];
         objc_setAssociatedObject(self,&InterfaceSettingsKey,settings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     ApplyWindowMode(panel,[WindowPreferences()[@"pinned"] boolValue]);
@@ -988,13 +960,6 @@ NSView *HaoGouPrefsStatisticsView(void) {
 }
 CGFloat HaoGouPrefsStatisticsHeight(CGFloat width) { return 216-StatisticsHeadingHeight+HaoGouStatisticsHeatmapHeight(width-56); }
 void HaoGouPrefsRefreshStatistics(void) { [NewStatisticsView() refresh]; }
-BOOL HaoGouPrefsDarkTheme(void) { return [HaoGouReadLocalSettings(nil)[@"theme"] isEqual:@"2"]; }
-BOOL HaoGouPrefsSetDarkTheme(BOOL dark) {
-    NSError *error=nil;
-    BOOL saved=HaoGouApplyLocalSettings(@{@"theme":dark?@"2":@"1"},&error);
-    if (saved) ApplySettingsAppearance();
-    return saved;
-}
 void HaoGouPrefsOpenGuard(void (^completion)(NSString *)) {
     HaoGouOpenGuardSettings(^(NSError *error){ completion(error?@"无法打开输入源保持设置":nil); });
 }

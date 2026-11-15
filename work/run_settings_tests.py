@@ -13,7 +13,7 @@ def run(session=None):
     if session.foreground:raise ValueError("Settings regression requires a background test session")
     preferences=session.profile/"UserPreferences.plist"
     values=plistlib.loads(preferences.read_bytes())
-    values.update(keySkinPath="/nonexistent/test-skin",keySkinEncryptMD5="synthetic-disabled-paid-skin")
+    values.update(keyAppearanceMode="1",keySkinPath="/nonexistent/test-skin",keySkinEncryptMD5="synthetic-disabled-paid-skin")
     preferences.write_bytes(plistlib.dumps(values))
     session.check_isolation()
     main=session.compile_probe("local-settings-probe.dylib",["local_settings_probe.mm"])
@@ -48,10 +48,10 @@ def run(session=None):
                 if process.poll() is not None or time.monotonic()>deadline:raise RuntimeError("Paired preference update did not arrive")
                 time.sleep(.1)
             results["paired"]=json.loads(pair.read_text())
-            if not results["paired"]["passed"]:raise RuntimeError("Preference notification did not update the native candidate theme")
+            if not results["paired"]["passed"]:raise RuntimeError("Preference notification did not update the input process language setting")
         finally:stop_process(process)
     result={"passed":True,"level":"L1","results":results,"session":str(session.root),"personal_data_used":False,
-            "limitations":["New theme actions use the production backend; physical SwiftUI control interaction is not exercised"]}
+            "limitations":["Language notification uses the production local settings save chain; physical SwiftUI control interaction is not exercised"]}
     (project.ROOT/"build/settings-verification.json").write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
     return result
 

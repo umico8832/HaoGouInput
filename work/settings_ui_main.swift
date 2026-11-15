@@ -23,6 +23,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .automatic
         window.level = .normal
+        // 只保留深色主题，与候选框一致。
+        window.appearance = NSAppearance(named: .darkAqua)
         super.init(window: window)
 
         let split = NSSplitViewController()
@@ -54,11 +56,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         model.$page.combineLatest(model.$query)
             .sink { [weak window] page, query in
                 window?.title = query.isEmpty ? page.title : "搜索"
-            }
-            .store(in: &subscriptions)
-        model.$theme
-            .sink { [weak window] theme in
-                window?.appearance = NSAppearance(named: theme == 1 ? .darkAqua : .aqua)
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)

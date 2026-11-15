@@ -494,13 +494,6 @@ BOOL SavePhrases(id manager) {
     }
     [self notifyChanged];return saved?nil:@"短语未删除，内容仍保留在表格中，请重试";
 }
-- (NSInteger)themeIndex { return HaoGouPrefsDarkTheme()?1:0; }
-- (BOOL)setThemeIndex:(NSInteger)index {
-    BOOL saved=HaoGouPrefsSetDarkTheme(index==1);
-    self.message=saved?nil:@"主题未保存";
-    [self notifyChanged];
-    return saved;
-}
 - (NSView *)statisticsView { return HaoGouPrefsStatisticsView(); }
 - (CGFloat)statisticsHeightForWidth:(CGFloat)width { return HaoGouPrefsStatisticsHeight(width); }
 - (void)refreshStatistics { HaoGouPrefsRefreshStatistics(); }

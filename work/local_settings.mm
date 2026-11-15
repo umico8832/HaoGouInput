@@ -15,7 +15,7 @@ static BOOL ABI(Class cls,BOOL shared,const char *name,const char *encoding) {
     return method && strcmp(method_getTypeEncoding(method),encoding)==0;
 }
 static NSDictionary *Keys(void) {
-    return @{@"language":@"keyDefaultCnEn",@"script":@"keyDefaultJianFan",@"width":@"keyDefaultShape",@"theme":@"keyAppearanceMode"};
+    return @{@"language":@"keyDefaultCnEn",@"script":@"keyDefaultJianFan",@"width":@"keyDefaultShape"};
 }
 static id Config(NSError **error) {
     if (error) *error=nil;
@@ -34,10 +34,6 @@ NSDictionary<NSString *,NSString *> *HaoGouReadLocalSettings(NSError **error) {
         if ([value isKindOfClass:NSString.class]) values[key]=value;
         else if ([value isKindOfClass:NSNumber.class]) values[key]=[value stringValue];
     }
-    if (![values[@"theme"] isEqual:@"1"] && ![values[@"theme"] isEqual:@"2"]) {
-        NSString *appearance=[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]];
-        values[@"theme"]=[appearance isEqual:NSAppearanceNameDarkAqua]?@"2":@"1";
-    }
     return [values copy];
 }
 BOOL HaoGouApplyLocalSettings(NSDictionary<NSString *,NSString *> *changes,NSError **error) {
@@ -46,7 +42,7 @@ BOOL HaoGouApplyLocalSettings(NSDictionary<NSString *,NSString *> *changes,NSErr
     NSMutableDictionary *native=[NSMutableDictionary dictionary],*previous=[NSMutableDictionary dictionary];
     for (NSString *key in changes) {
         NSString *name=Keys()[key],*value=changes[key];
-        NSArray *allowed=[key isEqual:@"theme"]?@[@"1",@"2"]:@[@"0",@"1"];
+        NSArray *allowed=@[@"0",@"1"];
         if (!name || ![value isKindOfClass:NSString.class] || ![allowed containsObject:value]) return Fail(error,3);
         native[name]=value;
         id old=((id(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("objectForKey:"),name);

@@ -304,6 +304,7 @@ static NSMenu *OfflineInputMenu(id object, SEL selector) {
 }
 
 static id OfflineSettingGetter(id object, SEL selector, NSString *key) {
+    if ([key isEqual:@"keyAppearanceMode"]) return @"2";
     if ([key isEqual:@"keyInputStatSpeedTab"]) return @"0";
     if ([key isEqual:@"keyInputStatStatusItem"]) {
         id value=((id(*)(id,SEL,id))OriginalSettingGetter)(object,selector,key);

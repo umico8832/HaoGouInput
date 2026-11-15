@@ -75,7 +75,6 @@ enum SettingControl {
     case segmented(String)
     case menu(String)
     case button(String, String)
-    case theme
     case counterSource
     // 自定义页面里的条目，只用于搜索定位。
     case reference
@@ -127,9 +126,6 @@ enum SettingsCatalog {
                     SettingRow("中英文", .segmented("default.language")),
                     SettingRow("简繁体", .segmented("default.script")),
                     SettingRow("全半角", .segmented("default.width")),
-                ]),
-                SettingSection("外观", [
-                    SettingRow("主题", .theme, detail: "同时作用于候选框和设置窗口"),
                 ]),
                 SettingSection("菜单栏", [
                     SettingRow("显示输入状态图标", .toggle("menubar.statusIcon")),
@@ -248,7 +244,6 @@ struct SearchHit: Identifiable {
 final class SettingsModel: ObservableObject {
     let backend: HaoGouSettingsBackend
     @Published private(set) var states: [String: HaoGouSettingState] = [:]
-    @Published private(set) var theme = 0
     @Published private(set) var message: String?
     @Published var page: SettingsPage {
         didSet { UserDefaults.standard.set(page.rawValue, forKey: Self.pageDefaultsKey) }
@@ -289,7 +284,6 @@ final class SettingsModel: ObservableObject {
 
     func reload() {
         states = backend.settingStates()
-        theme = backend.themeIndex()
         message = backend.statusMessage()
         if page == .apps { reloadApplications() }
     }
@@ -300,7 +294,6 @@ final class SettingsModel: ObservableObject {
         switch row.control {
         case .reference: return false
         case .counterSource: return state("menubar.today")?.available == true && state("menubar.total")?.available == true
-        case .theme: return true
         default:
             guard let key = row.key, let state = state(key), state.available else { return false }
             // 原生菜单还没填充时只有 nib 占位项（Item 1…），不展示。
@@ -314,7 +307,6 @@ final class SettingsModel: ObservableObject {
         switch row.control {
         case .counterSource:
             return state("menubar.count")?.value == 1 && state("menubar.today")?.enabled == true
-        case .theme: return true
         default: return row.key.flatMap { state($0)?.enabled } ?? false
         }
     }
@@ -338,10 +330,6 @@ final class SettingsModel: ObservableObject {
     var counterSource: Binding<Int> {
         Binding(get: { self.state("menubar.total")?.value == 1 ? 1 : 0 },
                 set: { self.backend.setSettingValue(1, forKey: $0 == 1 ? "menubar.total" : "menubar.today") })
-    }
-
-    var themeBinding: Binding<Int> {
-        Binding(get: { self.theme }, set: { _ = self.backend.setThemeIndex($0) })
     }
 
     func perform(_ key: String) { backend.performSettingAction(key) }

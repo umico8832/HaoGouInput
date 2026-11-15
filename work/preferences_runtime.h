@@ -11,8 +11,6 @@ id _Nullable HaoGouPrefsController(void);
 NSView *HaoGouPrefsStatisticsView(void);
 CGFloat HaoGouPrefsStatisticsHeight(CGFloat width);
 void HaoGouPrefsRefreshStatistics(void);
-BOOL HaoGouPrefsDarkTheme(void);
-BOOL HaoGouPrefsSetDarkTheme(BOOL dark);
 void HaoGouPrefsOpenGuard(void (^completion)(NSString *_Nullable error));
 void HaoGouPrefsOpenBackup(void (^completion)(NSString *_Nullable error));
 NSString *HaoGouPrefsProfileRoot(void);

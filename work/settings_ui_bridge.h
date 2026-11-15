@@ -59,9 +59,6 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 - (NSDictionary<NSString *, HaoGouSettingState *> *)settingStates;
 - (void)setSettingValue:(NSInteger)value forKey:(NSString *)key;
 - (void)performSettingAction:(NSString *)key;
-/// 0 浅色，1 深色。保存失败返回 NO，界面恢复原值。
-- (NSInteger)themeIndex;
-- (BOOL)setThemeIndex:(NSInteger)index;
 - (NSView *)statisticsView;
 - (CGFloat)statisticsHeightForWidth:(CGFloat)width;
 - (void)refreshStatistics;

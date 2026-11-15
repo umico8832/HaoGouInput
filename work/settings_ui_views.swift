@@ -259,16 +259,6 @@ struct SettingRowView: View {
             LabeledContent {
                 Button(title) { model.perform(key) }
             } label: { RowLabel(row: row) }
-        case .theme:
-            LabeledContent {
-                Picker(row.title, selection: model.themeBinding) {
-                    Text("浅色").tag(0)
-                    Text("深色").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-            } label: { RowLabel(row: row) }
         case .counterSource:
             LabeledContent {
                 Picker(row.title, selection: model.counterSource) {
