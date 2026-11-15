@@ -391,13 +391,11 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
             if (!ValidBackupRequest(note) || ![target isKindOfClass:NSNumber.class] || target.intValue!=getpid()) return;
 #ifndef SG_OFF_PREFERENCES
             if (BackupPreparedHelperPID!=[note.userInfo[@"pid"] intValue] || CFAbsoluteTimeGetCurrent()-BackupPreparedAt>10) return;
-#ifndef HAOGOU_TEST_SANDBOX
             TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
             NSString *identifier=source?(__bridge NSString *)TISGetInputSourceProperty(source,kTISPropertyInputSourceID):nil;
             BOOL inactive=identifier && ![identifier isEqual:HAOGOU_INPUT_SOURCE];
             if (source) CFRelease(source);
             if (!inactive) return;
-#endif
 #endif
             [NSApp terminate:nil];
         }];
@@ -425,9 +423,6 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
             NSString *identifier=source?(__bridge NSString *)TISGetInputSourceProperty(source,kTISPropertyInputSourceID):nil;
             BOOL inactive=identifier && ![identifier isEqual:HAOGOU_INPUT_SOURCE];
             if (source) CFRelease(source);
-#ifdef HAOGOU_TEST_SANDBOX
-            inactive=YES;
-#endif
             BOOL saved=NO;
             if (inactive) {
                 HaoGouInputCore *core=[HaoGouInputCore attachWithError:nil];

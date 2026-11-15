@@ -23,8 +23,12 @@ struct BackupContext {
               let source = bundle.infoDictionary?["HaoGouBackupSource"] as? String else { throw BackupError.incompatible }
         self.source = source; self.version = version
 #if HAOGOU_BACKUP_TESTING
-        let session = host.deletingLastPathComponent()
-        let namespace = session.lastPathComponent
+        guard let identity = bundle.bundleIdentifier,
+              identity.range(of: "^dev\\.ht[0-9]{3}t\\.backup$", options: .regularExpression) != nil,
+              let work = bundle.infoDictionary?["HaoGouDevelopmentWorkDirectory"] as? String else { throw BackupError.unsafePath }
+        let namespace = String(identity.split(separator: ".")[1].dropLast()).uppercased()
+        let session = URL(fileURLWithPath: work).appendingPathComponent("private/" + namespace)
+        let registered = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Input Methods/HaoGouTest" + namespace + ".app")
         root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/" + namespace)
         profile = root.appendingPathComponent("InputMethod/" + namespace + "PY")
         // 会话目录在文稿文件夹里，经 NSWorkspace 启动的测试辅助程序每次都是新身份，读写那里会弹系统权限对话框；
@@ -35,7 +39,9 @@ struct BackupContext {
               bundle.bundleIdentifier == "dev." + namespace.lowercased() + "t.backup",
               let descriptor = try JSONSerialization.jsonObject(with: BackupStorage.read(root.appendingPathComponent("test-session.json"), limit: 1_048_576)) as? [String: Any],
               descriptor["ready"] as? Bool == true, descriptor["archived"] as? Bool != true,
-              descriptor["source_id"] as? String == source, descriptor["app"] as? String == host.path,
+              descriptor["source_id"] as? String == source,
+              descriptor["app"] as? String == session.appendingPathComponent("HaoGouInput.app").path,
+              host == session.appendingPathComponent("HaoGouInput.app") || (descriptor["foreground"] as? Bool == true && host == registered),
               descriptor["profile"] as? String == profile.path,
               let owner = descriptor["owner_pid"] as? Int32, owner > 1, kill(owner, 0) == 0 else { throw BackupError.unsafePath }
         testRoot = root
@@ -110,7 +116,7 @@ final class BackupCoordinator {
     func prepare() throws {
         stage = "switchSource"
         guard Thread.isMainThread else { throw BackupError.busy }
-        if context.testRoot == nil, Self.currentSource() == context.source {
+        if Self.currentSource() == context.source {
             originalSource = context.source
             guard let neutral = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
                   Self.sourceID(neutral) != context.source, TISSelectInputSource(neutral) == noErr else { throw BackupError.busy }
@@ -209,9 +215,22 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
                 let archive = try BackupStorage.snapshot(context.profile, version: context.version)
                 try BackupStorage.export(archive, to: root.appendingPathComponent("lifecycle.haogoubackup"))
                 let stopped = coordinator.applications().isEmpty
-                coordinator.finish()
+                let preparedSource = BackupCoordinator.currentSource()
+                let layout = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
+                let asciiLayout = layout.map {
+                    TISGetInputSourceProperty($0, kTISPropertyInputSourceType).map {
+                        Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() == kTISTypeKeyboardLayout
+                    } == true && TISGetInputSourceProperty($0, kTISPropertyInputSourceIsASCIICapable).map {
+                        Unmanaged<CFBoolean>.fromOpaque($0).takeUnretainedValue() == kCFBooleanTrue
+                    } == true
+                } ?? false
+                let restored = coordinator.finish()
+                let activeTest = Bundle.main.infoDictionary?["HaoGouBackupActiveSourceTest"] as? Bool == true
                 let result: [String: Any] = ["passed": stopped && before == BackupCoordinator.currentSource(),
-                    "native_save_acknowledged": true, "ordinary_termination": stopped, "system_source_unchanged": before == BackupCoordinator.currentSource()]
+                    "native_save_acknowledged": true, "ordinary_termination": stopped, "system_source_unchanged": before == BackupCoordinator.currentSource(),
+                    "source_before": before ?? "", "source_prepared": preparedSource ?? "", "source_after": BackupCoordinator.currentSource() ?? "",
+                    "ascii_layout_during_export": asciiLayout, "source_restored": restored,
+                    "active_source_path_passed": activeTest && before == context.source && preparedSource != context.source && asciiLayout && stopped && restored && BackupCoordinator.currentSource() == context.source]
                 try JSONSerialization.data(withJSONObject: result).write(to: root.appendingPathComponent("backup-lifecycle.json"), options: .atomic)
             }
             let report: [String: Any] = ["passed": true, "source": context.source, "no_personal_data_used": true,

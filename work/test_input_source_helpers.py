@@ -46,7 +46,8 @@ def run():
             command.side_effect = None
             command.return_value = SimpleNamespace(returncode=1, stdout="")
             result = test_input_source.remove_registration_copy(session)
-            checks["verified_closed_fixture_removed"] = result["removed"] and not app.exists() and marker.exists()
+            checks["verified_closed_fixture_trashed"] = result["removed"] and command.call_args.args[0] == ["/usr/bin/trash", str(app)] and marker.exists()
+            app.rename(root / "trashed-fixture")
             other = root / "unrelated"
             other.mkdir()
             app.symlink_to(other, target_is_directory=True)

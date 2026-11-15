@@ -82,6 +82,10 @@ verify-navigation:
 verify-backup:
 	$(DEV_RUN) python3 work/run_backup_tests.py
 
+.PHONY: accept-backup
+accept-backup:
+	$(DEV_RUN) python3 work/run_backup_frontend_tests.py
+
 verify-popover:
 	$(DEV_RUN) python3 work/run_statistics_popover_tests.py
 

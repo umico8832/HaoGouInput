@@ -1,7 +1,6 @@
 import json
 from pathlib import Path
 import plistlib
-import shutil
 import subprocess
 
 from app_update import inventory
@@ -53,7 +52,7 @@ def remove_registration_copy(session):
     if opened.returncode not in (0, 1) or any(line.startswith("n" + str(target) + "/") for line in opened.stdout.splitlines()):
         return {"removed": False, "reason": "in_use_or_check_failed"}
     subprocess.run([LSREGISTER, "-u", str(target)], capture_output=True, check=True)
-    shutil.rmtree(target)
+    subprocess.run(["/usr/bin/trash", str(target)], check=True)
     return {"removed": True, "reason": "verified_isolated_copy"}
 
 

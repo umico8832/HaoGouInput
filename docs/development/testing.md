@@ -41,6 +41,7 @@
 | `verify-settings`、`verify-popover`、`verify-window`、`verify-navigation` | 设置、统计弹窗、窗口及页面导航专项 |
 | `verify-settings-ui` | 新设置桥接的状态、写入、输入进程通知、落盘、键盘布局与原生二级窗口请求对照（L1） |
 | `verify-phrases`、`verify-statistics`、`verify-backup` | 短语、统计及备份恢复专项 |
+| `accept-backup` | HT 当前测试源导出回归（L2）：等待 `HIDIdleTime` 连续空闲满 90 秒后，在内屏选中本会话源，核对导出期间切到 ASCII 布局、原生保存确认及正常退出、导出后恢复测试源；随后按焦点与输入源归还规则收尾。30 分钟等不到空闲或测试源不可用时记 pending；报告为 `work/build/backup-frontend-verification.json` |
 | `verify-device-grade`、`verify-native-network`、`audit-network` | 设备评分保护、原生网络失败路径及静态网络清单 |
 | `verify-input-guard` | 输入源保持策略、保存、沙盒与生命周期专项 |
 | `accept-input-guard` | 输入源保持 HT 前台资格取证，先查辅助程序权限；`PENDING_ONLY=1` 仅后台预检，`SESSION=绝对路径` 复用授权身份 |
