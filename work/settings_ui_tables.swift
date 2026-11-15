@@ -107,7 +107,13 @@ extension SettingsModel {
               let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
               window.attachedSheet == nil else { return }
         let alert = NSAlert()
-        alert.messageText = "删除 \(identifiers.count) 条短语？"
+        // 只删一条时写出是哪条，免得选错行也看不出来。
+        if identifiers.count == 1, let row = phrases.first(where: { identifiers.contains($0.identifier) }), !row.abbreviation.isEmpty {
+            alert.messageText = "删除短语“\(row.abbreviation)”？"
+            alert.informativeText = row.phrase
+        } else {
+            alert.messageText = "删除 \(identifiers.count) 条短语？"
+        }
         alert.addButton(withTitle: "删除").hasDestructiveAction = true
         alert.addButton(withTitle: "取消")
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -364,6 +370,22 @@ final class PhraseTableView: NSTableView {
         if event.keyCode == 36, selectedRow >= 0 {
             editColumn(0, row: selectedRow, with: nil, select: true)
         } else { super.keyDown(with: event) }
+    }
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let clickedRow = row(at: point), clickedColumn = column(at: point)
+        let wasEditing = editedRow >= 0
+        super.mouseDown(with: event)
+        // 保存未通过时仍停在原格编辑，不切换选择。
+        guard clickedRow >= 0, editedRow < 0 else { return }
+        // 编辑中点别的行，原生只结束编辑、选择留在原行，随后按 － 会删错行；这里补上选择。
+        if wasEditing, event.modifierFlags.intersection([.command, .shift]).isEmpty,
+           !selectedRowIndexes.contains(clickedRow) {
+            selectRowIndexes(IndexSet(integer: clickedRow), byExtendingSelection: false)
+        }
+        if event.clickCount == 2, clickedColumn >= 0 {
+            editColumn(clickedColumn, row: clickedRow, with: nil, select: true)
+        }
     }
 }
 
