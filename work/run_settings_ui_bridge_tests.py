@@ -8,6 +8,45 @@ import project
 from test_session import TestSession, sign
 from run_settings_ui_write_tests import run as run_writes
 from run_settings_tables_tests import run as run_tables
+from run_settings_window_tests import settings_library
+
+
+def run_lifecycle(session):
+    if session.foreground:
+        raise ValueError("Lifecycle regression requires a background HT session")
+    session.check_isolation()
+    probe = session.compile_probe("settings-lifecycle-probe.dylib", ["settings_ui_bridge_probe.mm"], preferences=True)
+    reports = {}
+    with settings_library(session, semantic=True):
+        for count in (0, 1100):
+            seed = session.root / ("settings-lifecycle-seed-" + str(count) + ".json")
+            seed.unlink(missing_ok=True)
+            seeded = session.launch([seed], probe=probe, preferences=True, timeout=90, environment={
+                "HAOGOU_LIFECYCLE": "1", "HAOGOU_LIFECYCLE_REPORT": str(seed), "HAOGOU_LIFECYCLE_SEED": str(count),
+                "HAOGOU_SEED_PAGE": "about", "SGOFF_SETTINGS_TAB": "1",
+            })[0]
+            if not seeded.get("passed") or seeded.get("count") != count:
+                raise RuntimeError("Native phrase fixture failed: " + str(seed))
+            size = (session.profile / "sgim_phrases.bin").stat().st_size
+            for startup, arguments in (("arguments", None), ("local_request", [])):
+                name = str(count) + "-" + startup
+                path = session.root / ("settings-lifecycle-" + name + ".json")
+                path.unlink(missing_ok=True)
+                report = session.launch([path], probe=probe, preferences=True, arguments=arguments, timeout=240, environment={
+                    "HAOGOU_LIFECYCLE": "1", "HAOGOU_SEMANTIC_PROBE": "1", "HAOGOU_SEMANTIC_REPORT": str(path),
+                    "HAOGOU_SEED_PAGE": "phrases" if count else "about", "SGOFF_SETTINGS_TAB": "1",
+                    "HAOGOU_LIFECYCLE_EXPECT_PHRASES": str(count),
+                    "HAOGOU_LIFECYCLE_FULL": "1" if not count and startup == "arguments" else "0",
+                })[0]
+                reports[name] = {**report, "report": str(path), "fixture_bytes": size}
+                if not report.get("passed"):
+                    raise RuntimeError("Settings lifecycle failed: " + str(path) + ": " + str(report.get("failure")))
+    summary = {"passed": True, "level": "L1", "personal_data_used": False, "session": str(session.root),
+               "results": reports, "limitations": ["Hidden HT windows and production callbacks; physical menu clicks and formal identity remain L2/L3 gaps"]}
+    path = session.root / "settings-lifecycle-summary.json"
+    path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+    return {"passed": True, "level": "L1", "report": str(path), "scenarios": len(reports),
+            "checks": sum(len(report.get("checks", [])) for report in reports.values())}
 
 
 def run(session=None):
@@ -72,10 +111,11 @@ def run(session=None):
     if results["legacy_saved"]["settings"] != results["new_saved"]["settings"]:
         raise RuntimeError("Saved native and bridge settings readbacks differ")
     results["tables"] = run_tables(session)
+    results["lifecycle"] = run_lifecycle(session)
     summary = {
         "passed": all(report.get("passed") for report in results.values()), "level": "L1",
         "session": str(session.root), "personal_data_used": False, "results": results,
-        "limitations": ["Windows remain hidden by HT isolation", "Native sheet presentation requests are intercepted; foreground presentation is pending"],
+        "limitations": ["Windows remain hidden by HT isolation", "Write comparison intercepts legacy sheet requests; lifecycle checks mandatory sheet requests and disk reload; actual foreground attachment uses --presentation"],
     }
     path = session.root / "settings-ui-bridge-summary.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
@@ -87,12 +127,41 @@ def run(session=None):
         "available": [state["key"] for state in states if state["available"]],
         "unavailable": [state["key"] for state in states if not state["available"]],
         "disabled": [state["key"] for state in states if state["available"] and not state["enabled"]],
-        "write_comparison": results["write_comparison"], "tables": results["tables"],
+        "write_comparison": results["write_comparison"], "tables": results["tables"], "lifecycle": results["lifecycle"],
     }
+
+
+def run_presentation():
+    session = TestSession(foreground=True).prepare()
+    probe = session.compile_probe("settings-lifecycle-probe.dylib", ["settings_ui_bridge_probe.mm"], preferences=True)
+    with settings_library(session, semantic=True):
+        seed = session.root / "settings-presentation-seed.json"
+        seeded = session.launch([seed], probe=probe, preferences=True, environment={
+            "HAOGOU_LIFECYCLE": "1", "HAOGOU_TEST_QUIET_STARTUP": "1", "HAOGOU_LIFECYCLE_SEED": "2",
+            "HAOGOU_LIFECYCLE_REPORT": str(seed), "SGOFF_SETTINGS_TAB": "1",
+        })[0]
+        if not seeded.get("passed"):
+            raise RuntimeError("Presentation fixture failed: " + str(seed))
+        path = session.root / "settings-sheet-presentation.json"
+        report = session.launch([path], probe=probe, preferences=True, timeout=90, environment={
+            "HAOGOU_LIFECYCLE": "1", "HAOGOU_LIFECYCLE_FOREGROUND": "1", "HAOGOU_LIFECYCLE_PRESENT": "all",
+            "HAOGOU_SEMANTIC_PROBE": "1", "HAOGOU_SEMANTIC_REPORT": str(path), "HAOGOU_SEED_PAGE": "about",
+            "SGOFF_SETTINGS_TAB": "1",
+        })[0]
+        if not report.get("passed"):
+            raise RuntimeError("HT sheet presentation failed: " + str(path) + ": " + str(report.get("failure")))
+    return {"passed": True, "session": str(session.root), "report": str(path), "scope": "foreground sheet attachment; callback-driven controls, no physical menu clicks", "presentations": report["presentations"]}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--session")
+    parser.add_argument("--lifecycle-only", action="store_true")
+    parser.add_argument("--presentation", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(run(TestSession.load(args.session) if args.session else None), ensure_ascii=False, indent=2))
+    if args.presentation:
+        result = run_presentation()
+    else:
+        session = TestSession.load(args.session) if args.session else None
+        result = run_lifecycle(session or TestSession().prepare()) if args.lifecycle_only else run(session)
+    print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -29,7 +29,7 @@ const Entry Entries[]={
     {"default.script",Common,"m_jianFanPop"},
     {"default.width",Common,"m_quanBanJiao"},
     {"menubar.statusIcon",Common,"m_statusItemBtn"},
-    {"menubar.count",Common,"_inputStatIconButton"},
+    {"menubar.countIcon",Common,"_inputStatIconButton"},
     {"menubar.total",Common,"_inputStatAllButton"},
     {"menubar.today",Common,"_inputStatTodayButton"},
     {"notice.style",Common,"_notiGrowTipButton"},
@@ -202,6 +202,13 @@ BOOL SavePhrases(id manager) {
     SendVoid(manager,"saveAbbrSetToFile");
     return ((BOOL(*)(id,SEL))objc_msgSend)(manager,sel_registerName("haogouPhraseSaveSucceeded"));
 }
+void RebuildPhraseDisplay(id manager) {
+    [IvarValue(manager,"m_abbrSetArray") removeAllObjects];
+    [IvarValue(manager,"m_abbrDictSort") removeAllObjects];
+    for (NSDictionary *row in IvarValue(manager,"m_abbrSetArrayAll"))
+        if (![row[@"type"] isEqual:@"del"]) ((void(*)(id,SEL,id))objc_msgSend)(manager,sel_registerName("addShowAbbrSetArray:"),row);
+    [IvarValue(manager,"m_abbrSetTableView") reloadData];
+}
 
 }
 
@@ -209,6 +216,7 @@ BOOL SavePhrases(id manager) {
 @property(copy,nullable) NSString *message;
 @property NSMutableDictionary<NSString *,HaoGouApplicationRow *> *transientApplications;
 @property BOOL statisticsSaveFailed;
+@property(copy,nullable) NSString *phraseLoadingError;
 + (instancetype)shared;
 - (void)notifyChanged;
 @end
@@ -235,7 +243,7 @@ BOOL SavePhrases(id manager) {
 }
 - (NSDictionary<NSString *,HaoGouSettingState *> *)settingStates {
     PrepareNativePages();
-    NSMutableDictionary *states=[NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *,HaoGouSettingState *> *states=[NSMutableDictionary dictionary];
     for (const Entry &entry:Entries) {
         HaoGouSettingState *state=[HaoGouSettingState new];
         state.key=@(entry.key);state.options=@[];state.value=-1;
@@ -266,10 +274,30 @@ BOOL SavePhrases(id manager) {
         }
         states[state.key]=state;
     }
+    HaoGouSettingState *count=[HaoGouSettingState new];
+    count.key=@"menubar.count";count.kind=HaoGouSettingKindToggle;count.options=@[];
+    count.available=states[@"menubar.total"].available && states[@"menubar.today"].available;
+    count.enabled=states[@"menubar.total"].enabled && states[@"menubar.today"].enabled;
+    count.value=states[@"menubar.total"].value==1 || states[@"menubar.today"].value==1;
+    states[count.key]=count;
     return states;
 }
 - (void)setSettingValue:(NSInteger)value forKey:(NSString *)key {
     PrepareNativePages();
+    if ([key isEqual:@"menubar.count"]) {
+        NSDictionary<NSString *,HaoGouSettingState *> *states=[self settingStates];
+        if (!states[key].enabled) { [self notifyChanged];return; }
+        NSString *selected=states[@"menubar.total"].value==1?@"menubar.total":states[@"menubar.today"].value==1?@"menubar.today":nil;
+        if (selected) [NSUserDefaults.standardUserDefaults setObject:selected forKey:@"HaoGouMenuCounterSource"];
+        if (value) {
+            NSString *source=[NSUserDefaults.standardUserDefaults stringForKey:@"HaoGouMenuCounterSource"];
+            [self setSettingValue:1 forKey:[source isEqual:@"menubar.today"]?source:@"menubar.total"];
+        } else {
+            [self setSettingValue:0 forKey:@"menubar.total"];
+            [self setSettingValue:0 forKey:@"menubar.today"];
+        }
+        return;
+    }
     const Entry *entry=Find(key);
     NSControl *control=entry?Control(*entry):nil;
     if (!control || !control.enabled) { [self notifyChanged];return; }
@@ -291,6 +319,7 @@ BOOL SavePhrases(id manager) {
     } else if ([control isKindOfClass:NSButton.class]) {
         NSButton *button=(NSButton *)control;
         if (value && ([key isEqual:@"menubar.total"] || [key isEqual:@"menubar.today"])) {
+            [NSUserDefaults.standardUserDefaults setObject:key forKey:@"HaoGouMenuCounterSource"];
             NSButton *peer=(NSButton *)Control(*Find([key isEqual:@"menubar.total"]?@"menubar.today":@"menubar.total"));
             // 原 action 只改 sender 对应的位，不会清掉另一个字数来源。
             if (peer.state==NSControlStateValueOn) {
@@ -434,8 +463,14 @@ BOOL SavePhrases(id manager) {
 }
 - (void)leaveApplicationsPage { [self.transientApplications removeAllObjects]; }
 - (NSArray<HaoGouPhraseRow *> *)phraseRows {
+    id manager=PhraseManager();
+    if (!manager || !((BOOL(*)(id,SEL))objc_msgSend)(manager,sel_registerName("haogouPhraseLoadSucceeded"))) {
+        self.phraseLoadingError=@"自定义短语暂未加载，请重新打开此页重试";
+        return @[];
+    }
+    self.phraseLoadingError=nil;
     NSMutableArray *result=[NSMutableArray array];
-    for (NSDictionary *native in IvarValue(PhraseManager(),"m_abbrSetArrayAll")) {
+    for (NSDictionary *native in IvarValue(manager,"m_abbrSetArrayAll")) {
         if ([native[@"type"] isEqual:@"del"]) continue;
         HaoGouPhraseRow *row=[HaoGouPhraseRow new];row.identifier=PhraseIdentity(native);
         row.abbreviation=native[@"abbrPy"] ?: @"";row.phrase=native[@"abbrPhrase"] ?: @"";row.position=[native[@"pos"] description] ?: @"1";
@@ -443,6 +478,7 @@ BOOL SavePhrases(id manager) {
     }
     return result;
 }
+- (NSString *)phraseLoadError {return self.phraseLoadingError;}
 - (NSString *)validatePhrase:(HaoGouPhraseRow *)row column:(NSInteger)column {
     // SGAbbrDetail.saveAbbr: 的边界按原生反汇编核对；字符判断直接调用原生方法。
     if (column==0) {
@@ -489,17 +525,27 @@ BOOL SavePhrases(id manager) {
 }
 - (NSString *)deletePhrases:(NSArray<NSString *> *)identifiers {
     id manager=PhraseManager();NSMutableArray *rows=IvarValue(manager,"m_abbrSetArrayAll");
-    NSMutableArray *deleted=[NSMutableArray array];NSMutableArray *types=[NSMutableArray array];
+    if (!rows) return @"自定义短语暂未加载，当前内容尚未删除";
+    NSArray *previous=[rows copy];
+    NSMutableArray *deleted=[NSMutableArray array],*pending=[NSMutableArray array],*types=[NSMutableArray array];
     for (NSMutableDictionary *row in rows) if ([identifiers containsObject:PhraseIdentity(row)]) {
-        [deleted addObject:row];[types addObject:row[@"type"] ?: NSNull.null];row[@"type"]=@"del";
+        if ([row[@"type"] isEqual:@"add"]) [pending addObject:row];
+        else {[deleted addObject:row];[types addObject:row[@"type"] ?: NSNull.null];row[@"type"]=@"del";}
     }
-    if (!deleted.count) return nil;
+    // 尚未写入的新行没有文件下标，不能作为原生 del 操作提交。
+    for (id row in pending) [rows removeObjectIdenticalTo:row];
+    if (!deleted.count) {
+        if (pending.count) {RebuildPhraseDisplay(manager);[self notifyChanged];}
+        return nil;
+    }
     BOOL saved=SavePhrases(manager);
-    if (!saved) for (NSUInteger i=0;i<deleted.count;i++) {
-        if (types[i]==NSNull.null) [deleted[i] removeObjectForKey:@"type"];else deleted[i][@"type"]=types[i];
+    if (!saved) {
+        for (NSUInteger i=0;i<deleted.count;i++) {
+            if (types[i]==NSNull.null) [deleted[i] removeObjectForKey:@"type"];else deleted[i][@"type"]=types[i];
+        }
+        [rows setArray:previous];RebuildPhraseDisplay(manager);
     }
     if (saved) {
-        for (id row in deleted) ((void(*)(id,SEL,id))objc_msgSend)(manager,sel_registerName("delShowAbbrSetArray:"),row);
         [IvarValue(manager,"m_abbrSetTableView") reloadData];
     }
     [self notifyChanged];return saved?nil:@"短语未删除，内容仍保留在表格中，请重试";

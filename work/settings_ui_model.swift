@@ -134,6 +134,7 @@ enum SettingsCatalog {
                     SettingRow("显示输入状态图标", .toggle("menubar.statusIcon")),
                     SettingRow("显示输入字数", .toggle("menubar.count")),
                     SettingRow("字数类型", .counterSource),
+                    SettingRow("字数前显示图标", .toggle("menubar.countIcon")),
                 ]),
                 SettingSection("输入提示", footer: "开启桌面状态栏后才能调整不透明度。", [
                     SettingRow("切换中英文时提示", .menu("notice.style")),
@@ -278,6 +279,7 @@ final class SettingsModel: ObservableObject {
     @Published var phrases: [HaoGouPhraseRow] = []
     @Published var phraseQuery = ""
     @Published var phraseError: String?
+    var lastPhraseLoadError: String?
     @Published var selectedPhrases = Set<String>()
     var unsavedPhrases = Set<String>()
     var newPhraseIDs = Set<String>()
@@ -337,6 +339,7 @@ final class SettingsModel: ObservableObject {
         states = backend.settingStates()
         message = backend.statusMessage()
         if page == .apps { reloadApplications() }
+        if page == .phrases { loadPhrases() }
     }
 
     func state(_ key: String) -> HaoGouSettingState? { states[key] }
@@ -358,6 +361,8 @@ final class SettingsModel: ObservableObject {
         switch row.control {
         case .counterSource:
             return state("menubar.count")?.value == 1 && state("menubar.today")?.enabled == true
+        case .toggle("menubar.countIcon"):
+            return state("menubar.count")?.value == 1 && state("menubar.countIcon")?.enabled == true
         default: return row.key.flatMap { state($0)?.enabled } ?? false
         }
     }
@@ -379,7 +384,11 @@ final class SettingsModel: ObservableObject {
 
     // 菜单栏字数的“今日 / 累计”在原生页是两个单选按钮。
     var counterSource: Binding<Int> {
-        Binding(get: { self.state("menubar.total")?.value == 1 ? 1 : 0 },
+        Binding(get: {
+            if self.state("menubar.total")?.value == 1 { return 1 }
+            if self.state("menubar.today")?.value == 1 { return 0 }
+            return UserDefaults.standard.string(forKey: "HaoGouMenuCounterSource") == "menubar.today" ? 0 : 1
+        },
                 set: { self.backend.setSettingValue(1, forKey: $0 == 1 ? "menubar.total" : "menubar.today") })
     }
 

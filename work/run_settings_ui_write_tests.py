@@ -8,6 +8,30 @@ import time
 from test_session import stop_process
 
 
+# 这些存储键独立于 Entries，防止新旧对照同时沿用错误的接线。
+EXPECTED_WRITES = {
+    "default.language": "keyDefaultCnEn", "default.script": "keyDefaultJianFan", "default.width": "keyDefaultShape",
+    "menubar.statusIcon": "keyStatusItem", "menubar.countIcon": "keyInputStatStatusItem",
+    "menubar.total": "keyInputStatStatusItem", "menubar.today": "keyInputStatStatusItem",
+    "notice.style": "keyGrowlSwitch", "desktop.bar": "keyStatusBarShow", "desktop.opacity": "keyStatusBarAlpha",
+    "pinyin.mode": "pinYinMode", "pinyin.shuangpinWithQuanpin": "spUseQuanPin", "pinyin.superJianpin": "keySuperJP",
+    "fuzzy.enabled": "keyEnableFuzzyCode", "smart.context": "keyEnableContextAware",
+    "smart.frequency": "keyEnableLearnFrequency", "smart.composite": "keyEnableCompositeWord",
+    "smart.split": "keyEnableSplitInput", "smart.vmode": "keyEnableVMode", "smart.tabFilter": "keyEnableTableFilter",
+    "smart.newWord": "keyEnableLearnNewWord", "punct.smartNumber": "keySmartChangePunctuation",
+    "symbol.enabled": "keyEnableSymbolSubsitute", "format.autoSpace": "keyAutoSpaces",
+    "key.language": "keyEnCnSwitch", "key.script": "keyJianFanSwitch", "key.width": "keyQuanBanSwitch",
+    "key.punctuation": "keyTempCnEnSymbolSwitch", "key.english": "keyEnglishInputSwitch",
+    "key.quickCandidate": "keyQuickCandiSwitch", "keyboard.layout": "keyboardSelected",
+    "apps.englishPunctuation": "keyCnUseCnSymbol", "apps.hideInline": "keyHideInline",
+    "apps.autoEnglish": "keyAutoEngMode", "apps.browserEnglish": "keyAddressInBrower",
+    "phrase.enabled": "keyEnableUserPhrase", "phrase.builtin": "keyEnableSystemUserPhrase",
+    "english.space": "keyInsertWordSpaceEIM",
+    **{key: "keyPressValue" for key in ("page.comma", "page.minus", "page.bracket", "page.tab", "page.arrows")},
+}
+EXPECTED_BITS = {"menubar.countIcon": 8, "menubar.total": 4, "menubar.today": 2,
+                 "page.comma": 4, "page.minus": 2, "page.bracket": 1, "page.tab": 8, "page.arrows": 16}
+
 def compact_report(report):
     for row in report["rows"]:
         for name, value in row["disk"].items():
@@ -60,7 +84,7 @@ def run(session, entries):
                     if process.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError("Isolated settings notification receiver did not start")
                     time.sleep(.05)
-                reports[mode] = compact_report(session.launch([path], probe=probe, preferences=True, timeout=120, environment={
+                reports[mode] = compact_report(session.launch([path], probe=probe, preferences=True, timeout=300, environment={
                     **environment, "HAOGOU_WRITE_MODE": mode, "HAOGOU_WRITE_REPORT": str(path),
                     "HAOGOU_NEW_SETTINGS": "1" if mode == "bridge" else "0",
                     "HAOGOU_BRIDGE_ENTRIES": json.dumps(entries), "SGOFF_SETTINGS_TAB": "1",
@@ -119,12 +143,33 @@ def compare_reports(session, entries, reports):
                 differences.append(mode + "_missing_native_action")
             if row.get("blocked") and (row["actions"] or row["notifications"] or row["state_changes"]):
                 differences.append(mode + "_disabled_control_changed")
+            if not row.get("blocked"):
+                expected_storage = EXPECTED_WRITES.get(row["key"])
+                if expected_storage and expected_storage not in persisted:
+                    differences.append(mode + "_wrong_preference_key")
+                bit = EXPECTED_BITS.get(row["key"])
+                if bit and bool(int(stored.get(expected_storage, 0)) & bit) != bool(row["value"]):
+                    differences.append(mode + "_wrong_preference_bit")
+                action = any(opened.get("request") == "sheet" for opened in row["opened"])
+                if row["key"] in {"pinyin.shuangpinScheme", "fuzzy.manage", "symbol.manage",
+                                  "apps.englishPunctuationList", "apps.hideInlineList",
+                                  "apps.autoEnglishList", "phrase.manage"}:
+                    if not action:
+                        differences.append(mode + "_missing_sheet")
+                else:
+                    field = "title" if "title" in row["own_state"] else "value"
+                    expected = row[field]
+                    if row["own_state"].get(field) != expected:
+                        differences.append(mode + "_requested_value_not_applied")
+                    if row.get("reloaded_states", {}).get(row["key"], {}).get(field) != expected:
+                        differences.append(mode + "_value_bounced_after_reload")
         if differences:
             failures.append({"index": index, "key": left["key"], "value": left["value"], "differences": differences})
     summary = {"passed": not failures, "level": "L1", "settings": len(entries), "steps": len(old["rows"]),
                "personal_data_used": False, "failures": failures, "reports": {mode: str(session.root / ("settings-write-" + mode + ".json")) for mode in reports},
                "ignored_volatile_fields": ["LocalInputStatistics.plist.updated"],
                "runtime_only_messages": ["enModeToSogouInputController"],
+               "reload_required": True, "nonempty_sheet_requests_required": True,
                "limitations": ["Native sheet presentation requests are intercepted to keep windows hidden"]}
     path = session.root / "settings-write-comparison.json"
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")

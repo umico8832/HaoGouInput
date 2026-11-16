@@ -31,6 +31,15 @@ private final class SettingsSemanticProbe {
     }
 
     func checkBackground() throws {
+        if environment["HAOGOU_LIFECYCLE_FOREGROUND"] == "1" {
+            guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
+                  let screen = NSScreen.screens.first(where: {
+                      ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false
+                  }) else { throw SettingsProbeFailure(description: "built-in screen and HT host exist") }
+            try require(screen.frame.intersects(window.frame), "foreground host remains on built-in display")
+            try require(NSApp.windows.filter { $0.isVisible && $0.canBecomeKey }.allSatisfy { $0 === window || $0.sheetParent === window }, "only the HT host and its sheet are visible: \(NSApp.windows.filter(\.isVisible).map { NSStringFromClass(type(of: $0)) + ":" + ($0.identifier?.rawValue ?? "nil") + ":parent=" + ($0.sheetParent?.identifier?.rawValue ?? "nil") })")
+            return
+        }
         try require(NSApp.windows.allSatisfy { !$0.isVisible }, "all test windows stay hidden")
         try require(NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier,
                     "test never becomes the foreground application")
@@ -485,6 +494,256 @@ private final class SettingsSemanticProbe {
         try checkBackground()
     }
 
+    func lifecycleSnapshot() throws -> [String: Any] {
+        typealias Snapshot = @convention(c) () -> UnsafeMutablePointer<CChar>?
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "HaoGouLifecycleSnapshot"),
+              let text = unsafeBitCast(symbol, to: Snapshot.self)() else {
+            throw SettingsProbeFailure(description: "lifecycle snapshot entry exists")
+        }
+        defer { free(text) }
+        return try JSONSerialization.jsonObject(with: Data(String(cString: text).utf8)) as! [String: Any]
+    }
+
+    func reloadNative(_ model: SettingsModel) async throws {
+        try await Task.sleep(nanoseconds: 60_000_000)
+        typealias Reload = @convention(c) () -> Void
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "HaoGouLifecycleReload") else {
+            throw SettingsProbeFailure(description: "native reload entry exists")
+        }
+        unsafeBitCast(symbol, to: Reload.self)()
+        model.reload()
+    }
+
+    func lifecycleSheet(_ key: String, model: SettingsModel, window: NSWindow) async throws {
+        let before = (try lifecycleSnapshot()["sheets"] as? [[String: Any]])?.count ?? 0
+        model.perform(key)
+        let events = try lifecycleSnapshot()["sheets"] as! [[String: Any]]
+        try require(events.count == before + 1 && events.last?["request"] as? Bool == true,
+                    "\(key) sends exactly one native sheet request to the SwiftUI window")
+        try checkBackground()
+    }
+
+    func lifecycle(_ controller: SettingsWindowController) async throws {
+        let model = controller.model
+        let window = controller.window!
+        let full = environment["HAOGOU_LIFECYCLE_FULL"] == "1"
+        let expectedCount = Int(environment["HAOGOU_LIFECYCLE_EXPECT_PHRASES"] ?? "0")!
+        let initialSnapshot = try lifecycleSnapshot()
+        try require(initialSnapshot["early_open_deferred"] as? Bool == true, "cold startup defers a reopen until native initialization completes")
+        try require(initialSnapshot["native_ready"] as? Bool == true, "native pages, phrase manager and fuzzy sheet are ready without opening legacy pages")
+        model.loadPhrases()
+        try require(model.phrases.count == expectedCount, "cold load displays all synthetic existing phrases (expected \(expectedCount), got \(model.phrases.count))")
+        try require(model.phrases.allSatisfy { $0.abbreviation.hasPrefix("htseed") }, "restart retains every seed and does not resurrect the deleted row")
+        report["initial_phrase_count"] = model.phrases.count
+        var checks: [[String: Any]] = []
+        for page in [SettingsPage.statistics] + SettingsPage.groups.flatMap({ $0 }) {
+            try await select(page, in: controller)
+            for section in SettingsCatalog.sections(page) {
+                for row in section.rows {
+                    guard full, model.isVisible(row), let key = row.key else { continue }
+                    if key == "smart.newWord" { model.toggle("smart.frequency").wrappedValue = false; model.reload() }
+                    guard model.isEnabled(row) else { continue }
+                    switch row.control {
+                    case .toggle:
+                        for value in [false, true] {
+                            model.toggle(key).wrappedValue = value
+                            try await reloadNative(model)
+                            try require(model.toggle(key).wrappedValue == value, "\(key) keeps its requested toggle after disk reload")
+                            checks.append(["page": page.rawValue, "key": key, "value": value, "passed": true])
+                        }
+                    case .menu, .segmented:
+                        let titles = model.options(key)
+                        for title in titles {
+                            guard let index = model.options(key).firstIndex(of: title) else { continue }
+                            model.choice(key).wrappedValue = index
+                            try await reloadNative(model)
+                            let state = model.state(key)!
+                            report["last_setting"] = ["key": key, "expected": title, "actual": state.options.indices.contains(state.value) ? model.options(key)[state.value] : "missing"]
+                            try require(state.options.indices.contains(state.value) && model.options(key)[state.value] == title,
+                                        "\(key) keeps option \(title) after disk reload (actual \(state.options.indices.contains(state.value) ? model.options(key)[state.value] : "missing"))")
+                            checks.append(["page": page.rawValue, "key": key, "option": title, "passed": true])
+                        }
+                    case .button:
+                        try await lifecycleSheet(key, model: model, window: window)
+                        checks.append(["page": page.rawValue, "key": key, "sheet_request": true, "passed": true])
+                    default: break
+                    }
+                }
+            }
+            report["checks"] = checks
+            if page == .general {
+                model.toggle("menubar.count").wrappedValue = false
+                UserDefaults.standard.removeObject(forKey: "HaoGouMenuCounterSource")
+                try await reloadNative(model)
+                try require(model.counterSource.wrappedValue == 1, "counter without a saved source defaults to cumulative")
+                model.toggle("menubar.count").wrappedValue = true
+                try await reloadNative(model)
+                let defaultPrefs = try lifecycleSnapshot()["preferences"] as! [String: Any]
+                try require(Int(defaultPrefs["keyInputStatStatusItem"] as? String ?? "-1")! & 6 == 4, "first counter enable writes the cumulative bit")
+                for source in [1, 0] {
+                    model.toggle("menubar.count").wrappedValue = true
+                    model.counterSource.wrappedValue = source
+                    model.toggle("menubar.countIcon").wrappedValue = false
+                    try await reloadNative(model)
+                    var prefs = try lifecycleSnapshot()["preferences"] as! [String: Any]
+                    var bits = Int(prefs["keyInputStatStatusItem"] as? String ?? "-1")!
+                    try require(bits & 6 == (source == 1 ? 4 : 2) && bits & 8 == 0, "counter selects the correct numeric bit independently of its icon")
+                    model.toggle("menubar.count").wrappedValue = false
+                    try await reloadNative(model)
+                    prefs = try lifecycleSnapshot()["preferences"] as! [String: Any]
+                    bits = Int(prefs["keyInputStatStatusItem"] as? String ?? "-1")!
+                    let rows = SettingsCatalog.sections(.general).flatMap(\.rows)
+                    try require(bits & 6 == 0 && !model.toggle("menubar.count").wrappedValue, "counter off clears both numeric bits")
+                    try require(rows.filter { $0.id == "字数类型" || $0.id == "menubar.countIcon" }.allSatisfy { !model.isEnabled($0) }, "counter off disables source and icon rows")
+                    model.toggle("menubar.count").wrappedValue = true
+                    try await reloadNative(model)
+                    try require(model.counterSource.wrappedValue == source, "counter restores the last selected source")
+                }
+                for value in [false, true] {
+                    model.toggle("menubar.statusIcon").wrappedValue = value
+                    try await reloadNative(model)
+                    let prefs = try lifecycleSnapshot()["preferences"] as! [String: Any]
+                    try require(prefs["keyStatusItem"] as? String == (value ? "1" : "0") && model.toggle("menubar.statusIcon").wrappedValue == value,
+                                "status icon persists without an input process")
+                }
+                checks.append(["page": page.rawValue, "key": "menubar.count/source/icon/status", "passed": true])
+            }
+            if page == .pinyin && !full {
+                model.choice("pinyin.mode").wrappedValue = 1
+                model.toggle("fuzzy.enabled").wrappedValue = true
+                model.reload()
+                for key in ["pinyin.shuangpinScheme", "fuzzy.manage"] { try await lifecycleSheet(key, model: model, window: window) }
+            }
+            if page == .punctuation && !full {
+                model.toggle("symbol.enabled").wrappedValue = true
+                model.reload()
+                try await lifecycleSheet("symbol.manage", model: model, window: window)
+            }
+            if page == .apps {
+                for column in 0..<3 {
+                    model.setScope(2, column: column)
+                    try await lifecycleSheet(["apps.englishPunctuationList", "apps.hideInlineList", "apps.autoEnglishList"][column], model: model, window: window)
+                }
+                model.chooseApplications()
+                let pickerEvents = try lifecycleSnapshot()["sheets"] as! [[String: Any]]
+                try require(pickerEvents.last?["kind"] as? String == "applicationPicker", "application plus requests its picker sheet")
+                model.backend.addApplicationURLs([URL(fileURLWithPath: "/System/Applications/Notes.app")])
+                model.reloadApplications()
+                model.setChecked(true, identifier: "com.apple.Notes", column: 0)
+                model.selectedApplication = "com.apple.Notes"
+                model.removeApplication()
+                try require(!model.applications.contains { $0.identifier == "com.apple.Notes" }, "application minus removes the selected fixture")
+                checks.append(["page": page.rawValue, "key": "scopes/lists/plus/minus", "passed": true])
+            }
+            if page == .phrases {
+                model.loadPhrases()
+                try require(model.phrases.count == expectedCount, "sidebar entry retains all existing phrases")
+                setenv("HAOGOU_LIFECYCLE_FAIL_LOAD", "1", 1)
+                model.loadPhrases()
+                try require(model.phraseError != nil && model.phrases.count == expectedCount, "failed phrase load is visible and retains displayed data")
+                unsetenv("HAOGOU_LIFECYCLE_FAIL_LOAD")
+                model.loadPhrases()
+                try require(model.phraseError == nil && model.phrases.count == expectedCount, "phrase load can recover without losing existing data")
+                model.addPhrase()
+                let draft = model.phrases.last!
+                let initialCoordinator = PhrasesTable.Coordinator(model)
+                initialCoordinator.tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification, object: NSTableView()))
+                try require(model.phrases.contains { $0.identifier == draft.identifier }, "initial empty selection cannot discard a newly added draft")
+                try await wait("cold plus retains draft and starts abbreviation editing") {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return model.phraseTable?.editedColumn == 0 && (model.phraseTable?.editedRow ?? -1) >= 0
+                }
+                let table = model.phraseTable!
+                let coordinator = table.delegate as! PhrasesTable.Coordinator
+                let editor = table.currentEditor() as! NSTextView
+                editor.string = "htlifecycletest"
+                _ = coordinator.control(table, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:)))
+                let content = table.currentEditor() as! NSTextView
+                content.string = "冷启动新增合成短语"
+                _ = coordinator.control(table, textView: content, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+                try require(!model.newPhraseIDs.contains(draft.identifier) && model.phraseError == nil, "new row commits through the real editor: error=\(model.phraseError ?? "nil"), abbreviation=\(draft.abbreviation), content=\(draft.phrase), draft=\(model.newPhraseIDs.contains(draft.identifier)), edited=\(table.editedRow)/\(table.editedColumn)")
+                model.loadPhrases()
+                try require(model.phrases.contains { $0.identifier == draft.identifier && $0.abbreviation == "htlifecycletest" }, "saved phrase retains its row identity")
+                try await wait("saved phrase reaches the current table snapshot") {
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    return table.editedRow < 0 && coordinator.rows.count == expectedCount + 1
+                        && coordinator.rows.contains { $0.identifier == draft.identifier }
+                }
+                let selectedIndex = coordinator.rows.firstIndex { $0.identifier == draft.identifier }!
+                table.selectRowIndexes(IndexSet(integer: selectedIndex), byExtendingSelection: false)
+                try require(model.selectedPhrases == [draft.identifier], "table selection targets the newly saved phrase")
+                model.confirmDeletePhrases()
+                let deletionEvents = try lifecycleSnapshot()["sheets"] as! [[String: Any]]
+                try require(deletionEvents.last?["kind"] as? String == "confirmation", "phrase minus requests a confirmation sheet")
+                try require(model.phrases.count == expectedCount, "confirmed deletion preserves every seed row")
+                let failed = HaoGouPhraseRow()
+                failed.identifier = UUID().uuidString
+                failed.abbreviation = "htunwritten"
+                failed.phrase = "未保存的合成短语"
+                failed.position = "1"
+                setenv("HAOGOU_LIFECYCLE_FAIL_WRITE", "1", 1)
+                let failedSave = model.backend.savePhrase(failed)
+                unsetenv("HAOGOU_LIFECYCLE_FAIL_WRITE")
+                try require(failedSave != nil, "fault injection rejects a new phrase save")
+                try require(model.backend.deletePhrases([failed.identifier]) == nil, "discarding an unwritten native add succeeds")
+                model.loadPhrases()
+                try require(model.phrases.count == expectedCount && model.phrases.allSatisfy { $0.abbreviation.hasPrefix("htseed") },
+                            "discarding an unwritten add preserves all existing phrases")
+                report["cold_plus_selection_edit_delete"] = true
+                checks.append(["page": page.rawValue, "key": "existing/plus/selection/edit/minus", "passed": true])
+            }
+        }
+        try await search("字数前显示图标", in: controller)
+        try require(model.searchHits.contains { $0.row.key == "menubar.countIcon" }, "search includes the independent counter icon")
+        report["checks"] = checks
+        report["sheet_requests"] = try lifecycleSnapshot()["sheets"]
+        report["input_process_required"] = false
+        try checkBackground()
+    }
+
+    func lifecyclePresentation(_ controller: SettingsWindowController) async throws {
+        let model = controller.model
+        let window = controller.window!
+        let allKeys = ["pinyin.shuangpinScheme", "fuzzy.manage", "symbol.manage", "apps.englishPunctuationList",
+                    "apps.hideInlineList", "apps.autoEnglishList", "applications.plus", "phrases.minus", "restoreDefaults"]
+        let keys = environment["HAOGOU_LIFECYCLE_PRESENT"] == "all" ? allKeys : [environment["HAOGOU_LIFECYCLE_PRESENT"]!]
+        var results: [[String: Any]] = []
+        for key in keys {
+            report["presenting"] = key
+            if key == "applications.plus" {
+                try await select(.apps, in: controller)
+                model.chooseApplications()
+            } else if key == "phrases.minus" {
+                try await select(.phrases, in: controller)
+                model.loadPhrases()
+                try require(!model.phrases.isEmpty, "confirmation fixture contains synthetic phrases")
+                model.selectedPhrases = [model.phrases[0].identifier]
+                model.confirmDeletePhrases()
+            } else if key == "restoreDefaults" {
+                model.backend.restoreAllDefaults()
+            } else {
+                let page: SettingsPage = key.hasPrefix("apps.") ? .apps : key == "symbol.manage" ? .punctuation : .pinyin
+                try await select(page, in: controller)
+                let prerequisite = ["pinyin.shuangpinScheme": "pinyin.mode", "fuzzy.manage": "fuzzy.enabled",
+                                    "symbol.manage": "symbol.enabled", "apps.englishPunctuationList": "apps.englishPunctuation",
+                                    "apps.hideInlineList": "apps.hideInline", "apps.autoEnglishList": "apps.autoEnglish"][key]!
+                model.backend.setSettingValue(1, forKey: prerequisite)
+                model.reload()
+                model.perform(key)
+            }
+            try await wait("\(key) attaches an actual AppKit sheet") { window.attachedSheet?.sheetParent === window }
+            try checkBackground()
+            let sheet = window.attachedSheet!
+            try require(sheet.isVisible, "\(key) sheet is visibly presented")
+            results.append(["key": key, "attached": true, "visible": true, "passed": true])
+            window.endSheet(sheet, returnCode: key == "applications.plus" ? .cancel : .alertSecondButtonReturn)
+            sheet.orderOut(nil)
+            try await wait("\(key) sheet closes") { window.attachedSheet == nil }
+        }
+        report["presentations"] = results
+        report["sheet_events"] = try lifecycleSnapshot()["sheets"]
+    }
+
     func run() async {
         do {
             guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
@@ -493,16 +752,24 @@ private final class SettingsSemanticProbe {
             }
             report["suite"] = suite
             if suite == "statistics" { try await statistics(controller) }
+            else if suite == "lifecyclePresentation" { try await lifecyclePresentation(controller) }
+            else if suite == "lifecycle" { try await lifecycle(controller) }
             else if suite == "tables" { try await tables(controller) }
             else if suite == "window" { try await self.window(controller) }
             else { try await navigation(controller) }
             try checkBackground()
-            report["background_only"] = true
+            report["background_only"] = environment["HAOGOU_LIFECYCLE_FOREGROUND"] != "1"
             report["failures"] = failures
             report["passed"] = failures.isEmpty
         } catch {
             report["passed"] = false
             report["failure"] = String(describing: error)
+            if suite.hasPrefix("lifecycle") { report["snapshot"] = try? lifecycleSnapshot() }
+        }
+        if environment["HAOGOU_LIFECYCLE_FOREGROUND"] == "1",
+           let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "HaoGouLifecycleRestoreFocus") {
+            typealias RestoreFocus = @convention(c) () -> Void
+            unsafeBitCast(symbol, to: RestoreFocus.self)()
         }
         if let path = environment["HAOGOU_SEMANTIC_REPORT"],
            let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {

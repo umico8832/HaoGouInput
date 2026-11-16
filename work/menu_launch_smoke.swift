@@ -4,27 +4,24 @@ import Foundation
 import Carbon
 func value(_ e:AXUIElement,_ key:String)->Any? {var v:CFTypeRef?;return AXUIElementCopyAttributeValue(e,key as CFString,&v) == .success ? v:nil}
 let action=CommandLine.arguments[1]
-guard ["page","close","menu","settings","statistics"].contains(action) else {exit(2)}
+guard ["preflight","page","close","menu","settings","statistics"].contains(action) else {exit(2)}
 guard CommandLine.arguments.count>2 else {exit(2)}
 let identifier=CommandLine.arguments[2]
 guard identifier.hasPrefix("dev.ht") else {exit(2)}
+if action == "preflight" {
+ let builtin = NSScreen.screens.contains { screen in
+  (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber).map { CGDisplayIsBuiltin($0.uint32Value) != 0 } ?? false
+ }
+ print(String(data:try JSONSerialization.data(withJSONObject:["accessibility":AXIsProcessTrusted(),"builtin_display":builtin]),encoding:.utf8)!)
+ exit(0)
+}
 func windows()->[AXUIElement] {
  guard let app=NSRunningApplication.runningApplications(withBundleIdentifier:identifier).first else {return []}
  return value(AXUIElementCreateApplication(app.processIdentifier),kAXWindowsAttribute) as? [AXUIElement] ?? []
 }
 if action=="page" {
- let w=windows();var stats=false,common=false
- func inspect(_ e:AXUIElement,_ depth:Int) {
-  guard depth<20 else {return}
-  if value(e,kAXRoleAttribute) as? String==kAXStaticTextRole {
-   let label=value(e,kAXValueAttribute) as? String ?? ""
-   stats = stats || label=="本地字数统计"
-   common = common || label=="默认状态"
-  }
-  for c in value(e,kAXChildrenAttribute) as? [AXUIElement] ?? [] {inspect(c,depth+1)}
- }
- for e in w {inspect(e,0)}
- let report:[String:Any]=["windows":w.count,"page":stats ? "statistics":common ? "settings":"none"]
+ let w=windows()
+ let report:[String:Any]=["windows":w.count,"title":w.count == 1 ? value(w[0],kAXTitleAttribute) as? String ?? "none" : "none"]
  print(String(data:try JSONSerialization.data(withJSONObject:report),encoding:.utf8)!)
  exit(0)
 }
@@ -33,7 +30,9 @@ if action=="close" {
  print(AXUIElementPerformAction(raw as! AXUIElement,kAXPressAction as CFString).rawValue);exit(0)
 }
 let apps=["com.apple.TextInputMenuAgent","com.apple.systemuiserver","com.apple.controlcenter"].flatMap{NSRunningApplication.runningApplications(withBundleIdentifier:$0)}
-let sourceID=identifier.replacingOccurrences(of:".preferences",with:".inputmethod.pinyin")
+guard CommandLine.arguments.count>3 else {exit(2)}
+let sourceID=CommandLine.arguments[3]
+guard sourceID.hasPrefix(identifier.replacingOccurrences(of:".preferences",with:".inputmethod")),sourceID.hasSuffix(".pinyin") else {exit(2)}
 guard let source=TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
       let rawID=TISGetInputSourceProperty(source,kTISPropertyInputSourceID),
       Unmanaged<CFString>.fromOpaque(rawID).takeUnretainedValue() as String==sourceID,

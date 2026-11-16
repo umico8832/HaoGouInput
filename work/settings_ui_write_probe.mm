@@ -196,7 +196,7 @@ __attribute__((constructor)) static void CheckWrites(void) {
             for (NSDictionary *entry in entries) if (!Control(entry).enabled)
                 [steps addObject:@{@"key":entry[@"key"],@"value":@1,@"blocked":@YES}];
             // Prerequisites use real actions, so dependent controls retain their native enabled state.
-            for (NSArray *prep in @[@[@"menubar.count",@1],@[@"desktop.bar",@1],@[@"pinyin.mode",@1],@[@"fuzzy.enabled",@1],@[@"symbol.enabled",@1],@[@"apps.englishPunctuation",@1],@[@"apps.hideInline",@1],@[@"apps.autoEnglish",@1],@[@"phrase.enabled",@1]])
+            for (NSArray *prep in @[@[@"menubar.countIcon",@1],@[@"desktop.bar",@1],@[@"pinyin.mode",@1],@[@"fuzzy.enabled",@1],@[@"symbol.enabled",@1],@[@"apps.englishPunctuation",@1],@[@"apps.hideInline",@1],@[@"apps.autoEnglish",@1],@[@"phrase.enabled",@1]])
                 [steps addObject:@{@"key":prep[0],@"value":prep[1],@"preparation":@YES}];
             for (NSDictionary *entry in entries) {
                 if ([entry[@"key"] isEqual:@"smart.newWord"]) [steps addObject:@{@"key":@"smart.frequency",@"value":@0,@"preparation":@YES}];
@@ -256,6 +256,13 @@ __attribute__((constructor)) static void CheckWrites(void) {
                 for (NSString *stateKey in beforeStates) if (![beforeStates[stateKey] isEqual:afterStates[stateKey]]) changes[stateKey]=afterStates[stateKey];
                 row[@"state_changes"]=changes;row[@"own_state"]=afterStates[key];
                 row[@"disk"]=Disk();row[@"notifications"]=Posts;row[@"actions"]=Actions;row[@"opened"]=Opened;row[@"states"]=afterStates;
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.15]];
+                id config=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputConfig"),sel_registerName("sharedInstance"));
+                ((void(*)(id,SEL))objc_msgSend)(config,sel_registerName("loadConfig"));
+                for (NSString *name in @[@"_commonViewViewController",@"m_controllerKeyPress",@"m_controllerAdvance"])
+                    ((void(*)(id,SEL))objc_msgSend)(Field(HaoGouPrefsController(),name),sel_registerName("reloadPreSet"));
+                row[@"reloaded_states"]=States(entries);
+                row[@"reloaded_bridge"]=@([HaoGouSettingsBackendShared() settingStates][key].value);
                 if ([key isEqual:@"menubar.total"] || [key isEqual:@"menubar.today"])
                     Require([afterStates[@"menubar.total"][@"value"] integerValue]+[afterStates[@"menubar.today"][@"value"] integerValue]==1,@"exactly one counter source remains selected");
                 for (NSWindow *candidate in NSApp.windows) Require(!candidate.visible,@"no replay step displays a window");

@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
+#import <Carbon/Carbon.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <initializer_list>
@@ -12,7 +13,9 @@
 #import "settings_ui_bridge.h"
 
 static IMP OriginalInitPage, OriginalSwitchTab, OriginalRefreshTab, OriginalPrefGetter, OriginalRegisterProviders;
-static IMP OriginalAnimationRect;
+static IMP OriginalAnimationRect,OriginalKeyboardReload,OriginalLoadPreferencesNib,OriginalBeginSheet;
+static NSArray *NativePreferenceObjects;
+static BOOL LoadingNativePreferences;
 static IMP OriginalAnimatedFrame,OriginalZoom,OriginalWindowLevel;
 static const CGFloat SettingsContentWidth=540;
 static const CGFloat StatisticsHeadingHeight=50;
@@ -25,7 +28,7 @@ static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
 static BOOL NewSettingsFailed;
-static IMP OriginalPhraseLoad,OriginalPhraseSave,OriginalSynUserPath,OriginalSettingsEngineInit,OriginalPhraseWrite;
+static IMP OriginalPhraseLoad,OriginalPhraseSave,OriginalSynUserPath,OriginalSettingsEngineInit,OriginalPhraseWrite,OriginalChangePreferenceSet;
 static thread_local NSUInteger PhrasePathScope;
 static thread_local NSUInteger PhraseSaveScope;
 static thread_local BOOL PhraseWriteSucceeded;
@@ -56,7 +59,7 @@ static BOOL NewSettingsEnabled(void) {
     return !NewSettingsFailed && ![NSProcessInfo.processInfo.environment[@"HAOGOU_NEW_SETTINGS"] isEqualToString:@"0"];
 }
 static void OrderSettingsWindow(id object,SEL selector,NSWindowOrderingMode mode,NSInteger relative) {
-    if (NewSettingsEnabled() && object==Object(ActiveSettingsController,"m_panel") && mode!=NSWindowOut) return;
+    if (NewSettingsEnabled() && (LoadingNativePreferences || object==Object(ActiveSettingsController,"m_panel")) && mode!=NSWindowOut) return;
     struct objc_super parent={object,class_getSuperclass(objc_getClass("SGDragPanel"))};
     ((void(*)(struct objc_super *,SEL,NSWindowOrderingMode,NSInteger))objc_msgSendSuper)(&parent,selector,mode,relative);
 }
@@ -191,6 +194,7 @@ static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSStri
     return PhraseWriteSucceeded;
 }
 static BOOL PhraseSaveSucceeded(id object,SEL selector) {return [objc_getAssociatedObject(object,&PhraseSaveResultKey) boolValue];}
+static BOOL PhraseLoadSucceeded(id object,SEL selector) {return [objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue];}
 static void LoadLocalPhrases(id object,SEL selector,BOOL reload) {
     if (!EnsureSettingsEngine()) {PreparePhraseDraft(object);ShowPhraseFailure(object,8,YES);return;}
     BOOL loaded=[objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue];
@@ -219,6 +223,37 @@ static void LoadLocalPhrases(id object,SEL selector,BOOL reload) {
 static void LoadLocalPhraseEditor(id object,SEL selector) {
     if (![objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue]) LoadLocalPhrases(object,sel_registerName("loadData:"),NO);
 }
+static NSArray *PhraseContentsKey(NSDictionary *row) {
+    return @[row[@"abbrPy"] ?: @"",row[@"abbrPhrase"] ?: @"",[row[@"pos"] description] ?: @"1",[row[@"isCheck"] description] ?: @"1"];
+}
+static void ReloadSavedPhraseOrder(id object) {
+    NSArray *previous=[PhraseField(object,"m_abbrSetArrayAll") copy];
+    NSMutableDictionary<NSArray *,NSMutableArray *> *originals=[NSMutableDictionary dictionary];
+    for (NSDictionary *row in previous) {
+        NSArray *key=PhraseContentsKey(row);
+        if (!originals[key]) originals[key]=[NSMutableArray array];
+        [originals[key] addObject:row];
+    }
+    // 原生写入会重排文件，而下一次编辑/删除按文件下标处理；重读顺序并保留界面行的对象身份。
+    ((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,sel_registerName("loadData:"),YES);
+    NSMutableArray *loaded=PhraseField(object,"m_abbrSetArrayAll"),*ordered=[NSMutableArray array];
+    NSMapTable *replacements=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
+    for (NSDictionary *row in loaded) {
+        NSMutableArray *matches=originals[PhraseContentsKey(row)];
+        NSMutableDictionary *original=matches.firstObject;
+        if (original) {
+            [matches removeObjectAtIndex:0];[original setDictionary:row];
+            [replacements setObject:original forKey:row];[ordered addObject:original];
+        } else [ordered addObject:row];
+    }
+    [loaded setArray:ordered];
+    NSMutableArray *displayed=PhraseField(object,"m_abbrSetArray");
+    for (NSUInteger index=0;index<displayed.count;index++) {
+        id replacement=[replacements objectForKey:displayed[index]];
+        if (replacement) displayed[index]=replacement;
+    }
+    [PhraseField(object,"m_abbrSetTableView") reloadData];
+}
 static void SaveLocalPhrases(id object,SEL selector) {
     PhraseSaveAttempted=YES;PhraseSaveStage=0;PhraseSystemError=0;
     PhrasePathScope++;PhraseSaveScope++;PhraseWriteSucceeded=NO;
@@ -227,7 +262,10 @@ static void SaveLocalPhrases(id object,SEL selector) {
         else {
             if (![objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue]) LoadLocalPhrases(object,sel_registerName("loadData:"),NO);
             if (![objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue]) PhraseFailure(8,nil);
-            else ((void(*)(id,SEL))OriginalPhraseSave)(object,selector);
+            else {
+                ((void(*)(id,SEL))OriginalPhraseSave)(object,selector);
+                if (PhraseWriteSucceeded) ReloadSavedPhraseOrder(object);
+            }
         }
     }
     @finally {PhrasePathScope--;PhraseSaveScope--;}
@@ -256,11 +294,69 @@ static void InstallLocalPhrases(void) {
     if (!write || strcmp(method_getTypeEncoding(write),"B32@0:8@16@24") || !change || strcmp(method_getTypeEncoding(change),"v16@0:8")) _exit(79);
     OriginalPhraseWrite=method_setImplementation(write,(IMP)WriteLocalPhrases);
     class_addMethod(manager,sel_registerName("haogouPhraseSaveSucceeded"),(IMP)PhraseSaveSucceeded,"B16@0:8");
+    class_addMethod(manager,sel_registerName("haogouPhraseLoadSucceeded"),(IMP)PhraseLoadSucceeded,"B16@0:8");
 }
 static id PreferenceGetter(id self, SEL selector, NSString *key) {
     id value=((id(*)(id,SEL,id))OriginalPrefGetter)(self,selector,key);
     if ([key isEqualToString:@"keyPreferenceTab"] && (!value || [value integerValue]<0 || [value integerValue]>3)) return @"1";
     return value;
+}
+static void ChangeLocalPreferenceSet(id self,SEL selector,NSDictionary *changes) {
+    ((void(*)(id,SEL,id))OriginalChangePreferenceSet)(self,selector,changes);
+    NSString *keyboard=changes[@"keyboardSelected"];
+    if (keyboard.length) {
+        NSPopUpButton *popup=Object(Object(ActiveSettingsController,"m_controllerKeyPress"),"m_keyboardButton");
+        if (popup.titleOfSelectedItem.length) [NSUserDefaults.standardUserDefaults setObject:@{@"id":keyboard,@"title":popup.titleOfSelectedItem} forKey:@"HaoGouKeyboardLayoutSelection"];
+    }
+    // 原 action 只改内存并通知输入进程；设置独立打开或原生回读时也须保留已提交的值。
+    id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
+    ((void(*)(id,SEL))objc_msgSend)(config,sel_registerName("saveConfig"));
+}
+static void ReloadKeyboardControls(id self,SEL selector) {
+    ((void(*)(id,SEL))OriginalKeyboardReload)(self,selector);
+    id config=Object((id)objc_getClass("SGInputConfig"),"sharedInstance");
+    NSString *identifier=((id(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("objectForKey:"),@"keyboardSelected");
+    if (!identifier.length) return;
+    CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)@{(__bridge NSString *)kTISPropertyInputSourceID:identifier},true);
+    if (sources && CFArrayGetCount(sources)) {
+        NSMutableArray *titles=[NSMutableArray array];
+        for (CFIndex index=0;index<CFArrayGetCount(sources);index++) {
+            NSString *title=(__bridge NSString *)TISGetInputSourceProperty((TISInputSourceRef)CFArrayGetValueAtIndex(sources,index),kTISPropertyLocalizedName);
+            if (title.length) [titles addObject:title];
+        }
+        NSDictionary *selection=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"HaoGouKeyboardLayoutSelection"];
+        NSString *title=[selection[@"id"] isEqual:identifier] && [titles containsObject:selection[@"title"]]?selection[@"title"]:titles.firstObject;
+        NSPopUpButton *popup=Object(self,"m_keyboardButton");
+        // 系统存在同 ID、不同名称的布局，原生配置只保存 ID；保留有效的名称选择供回显。
+        if (title.length && popup.selectedItem && ![popup.titleOfSelectedItem isEqual:title]) popup.selectedItem.title=title;
+    }
+    if (sources) CFRelease(sources);
+}
+static void LoadPreferencesNib(id self,SEL selector,NSString *name,NSDictionary *arguments) {
+    if (![name isEqual:@"SGPreferences"]) {
+        ((void(*)(id,SEL,id,id))OriginalLoadPreferencesNib)(self,selector,name,arguments);return;
+    }
+    if (ActiveSettingsController || LoadingNativePreferences) return;
+    NSMutableDictionary *info=Object(self,"userInfo");
+    info[name]=[arguments mutableCopy] ?: [NSMutableDictionary dictionary];
+    // SwiftUI 外壳不持有原生 nib 的对象；显式保留整组对象，避免隐藏页和 sheet 随窗口生命周期释放。
+    NSArray *objects=nil;
+    LoadingNativePreferences=YES;
+    @try {
+        if ([NSBundle.mainBundle loadNibNamed:name owner:NSApp topLevelObjects:&objects]) NativePreferenceObjects=objects;
+    } @finally {LoadingNativePreferences=NO;}
+    dispatch_async(dispatch_get_main_queue(),^{
+        OpenRequestedTab(HasExplicitOpenRequest?RequestedTab:[NSProcessInfo.processInfo.environment[@"SGOFF_SETTINGS_TAB"] isEqual:@"0"]?0:1);
+    });
+}
+static void BeginSettingsSheet(id self,SEL selector,NSWindow *sheet,NSWindow *parent,id delegate,SEL end,void *context) {
+    if (![parent.identifier isEqual:@"HaoGouSettingsUI"]) {
+        ((void(*)(id,SEL,id,id,id,SEL,void *))OriginalBeginSheet)(self,selector,sheet,parent,delegate,end,context);return;
+    }
+    if (!sheet || parent.attachedSheet) return;
+    [parent beginSheet:sheet completionHandler:^(NSModalResponse response){
+        if (delegate && end) ((void(*)(id,SEL,id,NSInteger,void *))objc_msgSend)(delegate,end,sheet,response,context);
+    }];
 }
 static void RegisterLocalProviders(id self, SEL selector) {
     ((void(*)(id,SEL))OriginalRegisterProviders)(self,selector);
@@ -878,6 +974,7 @@ static void InitPage(id self, SEL selector) {
 }
 static BOOL OpenRequestedTab(NSInteger index) {
     RequestedTab=index==0?0:1;
+    if (LoadingNativePreferences) return NO;
     EnsureSettingsEngine();
     id controller=ActiveSettingsController;
     if (!controller) {
@@ -885,7 +982,7 @@ static BOOL OpenRequestedTab(NSInteger index) {
         NSMutableDictionary *info=Object(delegate,"userInfo");
         if (![info isKindOfClass:NSMutableDictionary.class] || ![delegate respondsToSelector:sel_registerName("loadXib:args:")]) return NO;
         [info removeObjectForKey:@"SGPreferences"];
-        ((void(*)(id,SEL,id,id))objc_msgSend)(delegate,sel_registerName("loadXib:args:"),@"SGPreferences",@{@"keyPreferenceTab":@(RequestedTab).stringValue});
+        ((void(*)(id,SEL,id,id))objc_msgSend)(delegate,sel_registerName("loadXib:args:"),@"SGPreferences",[@{@"keyPreferenceTab":@(RequestedTab).stringValue} mutableCopy]);
         controller=ActiveSettingsController;
     }
     if (!controller) return NO;
@@ -921,9 +1018,13 @@ __attribute__((constructor)) static void CustomizePreferences(void) {
         }];
     }
     Class delegate=objc_getClass("SogouPreferenceAppDelegate");
+    OriginalLoadPreferencesNib=method_setImplementation(class_getInstanceMethod(delegate,sel_registerName("loadXib:args:")),(IMP)LoadPreferencesNib);
+    OriginalBeginSheet=method_setImplementation(class_getInstanceMethod(NSApplication.class,@selector(beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:)),(IMP)BeginSettingsSheet);
+    OriginalChangePreferenceSet=method_setImplementation(class_getInstanceMethod(delegate,sel_registerName("changePreferenceSet:")),(IMP)ChangeLocalPreferenceSet);
     class_replaceMethod(delegate,sel_registerName("applicationShouldHandleReopen:hasVisibleWindows:"),(IMP)ReopenPreferences,"B28@0:8@16B24");
     Class config=objc_getClass("SGInputConfig");
     OriginalPrefGetter=method_setImplementation(class_getInstanceMethod(config,sel_registerName("objectForKey:")),(IMP)PreferenceGetter);
+    OriginalKeyboardReload=method_setImplementation(class_getInstanceMethod(objc_getClass("SGKeyPressSet"),sel_registerName("reloadPreSet")),(IMP)ReloadKeyboardControls);
     Class cls=objc_getClass("SGPreferenceController");
     Class panelClass=objc_getClass("SGDragPanel");
     Method order=class_getInstanceMethod(panelClass,@selector(orderWindow:relativeTo:));

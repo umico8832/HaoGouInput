@@ -52,6 +52,7 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 - (void)addApplicationURLs:(NSArray<NSURL *> *)urls;
 - (void)leaveApplicationsPage;
 - (NSArray<HaoGouPhraseRow *> *)phraseRows;
+- (nullable NSString *)phraseLoadError;
 - (nullable NSString *)validatePhrase:(HaoGouPhraseRow *)row;
 - (nullable NSString *)validatePhrase:(HaoGouPhraseRow *)row column:(NSInteger)column;
 - (nullable NSString *)savePhrase:(HaoGouPhraseRow *)row;

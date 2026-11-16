@@ -325,7 +325,7 @@ static id OfflineSettingGetter(id object, SEL selector, NSString *key) {
             @"keyScreenshotSwitch", @"keyOCRSwitch", @"keyPicFaceSwitch",
             @"keyEmojiSwitch", @"keyEnableEmoji", @"keyEnableTextFace",
             @"keyEnableEventMonitor", @"keyShopStatusItem", @"keySpeechStatusItem",
-            @"keyPicFaceStatusItem", @"keyNotiSwitch",
+            @"keyPicFaceStatusItem",
             @"skinRecommendMode", @"keyTranslateInEIM",
             @"keyEnableSyncUserDictWithOtherDevice", @"keyEnableSyncUserMobileDict",
             @"keyEnableSyncUserConfigWithOtherMac", @"keyEnableSyncInputStatisticsWithOtherMac",

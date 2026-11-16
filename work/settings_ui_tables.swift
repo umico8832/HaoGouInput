@@ -43,9 +43,17 @@ extension SettingsModel {
     }
 
     func loadPhrases() {
+        let loaded = backend.phraseRows()
+        let previousLoadError = lastPhraseLoadError
+        lastPhraseLoadError = backend.phraseLoadError()
+        if let error = lastPhraseLoadError {
+            phraseError = error
+            return
+        }
+        if phraseError == previousLoadError { phraseError = nil }
         let retained = phrases.filter { unsavedPhrases.contains($0.identifier) || newPhraseIDs.contains($0.identifier) }
         let retainedIDs = Set(retained.map(\.identifier))
-        phrases = backend.phraseRows().filter { !retainedIDs.contains($0.identifier) } + retained
+        phrases = loaded.filter { !retainedIDs.contains($0.identifier) } + retained
     }
 
     var filteredPhrases: [HaoGouPhraseRow] {
@@ -583,10 +591,12 @@ struct PhrasesTable: NSViewRepresentable {
         context.coordinator.updating = false
         if let identifier = model.pendingPhraseFocus,
            let index = context.coordinator.rows.firstIndex(where: { $0.identifier == identifier }) {
-            model.pendingPhraseFocus = nil
-            DispatchQueue.main.async { [weak table] in
-                table?.scrollRowToVisible(index)
-                table?.editColumn(0, row: index, with: nil, select: true)
+            DispatchQueue.main.async { [weak table, weak model] in
+                guard let table, let model, model.pendingPhraseFocus == identifier,
+                      model.selectedPhrases.contains(identifier) else { return }
+                table.scrollRowToVisible(index)
+                table.editColumn(0, row: index, with: nil, select: true)
+                model.pendingPhraseFocus = nil
             }
         }
     }
@@ -668,7 +678,8 @@ struct PhrasesTable: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.model.objectWillChange.send() }
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !updating, let table = notification.object as? NSTableView else { return }
+            guard !updating, model.pendingPhraseFocus == nil,
+                  let table = notification.object as? NSTableView else { return }
             model.selectedPhrases = Set(table.selectedRowIndexes.filter { rows.indices.contains($0) }.map { rows[$0].identifier })
             model.discardIncompletePhrases(except: table.selectedRow >= 0 && rows.indices.contains(table.selectedRow) ? rows[table.selectedRow].identifier : nil)
         }
