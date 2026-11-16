@@ -327,8 +327,31 @@ static void ReloadKeyboardControls(id self,SEL selector) {
         NSDictionary *selection=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"HaoGouKeyboardLayoutSelection"];
         NSString *title=[selection[@"id"] isEqual:identifier] && [titles containsObject:selection[@"title"]]?selection[@"title"]:titles.firstObject;
         NSPopUpButton *popup=Object(self,"m_keyboardButton");
-        // 系统存在同 ID、不同名称的布局，原生配置只保存 ID；保留有效的名称选择供回显。
-        if (title.length && popup.selectedItem && ![popup.titleOfSelectedItem isEqual:title]) popup.selectedItem.title=title;
+        // 重载回显必须保留原菜单项；直接改名会污染下一次选择。
+        if (title.length && popup.selectedItem && ![popup.titleOfSelectedItem isEqual:title]) {
+            NSMenuItem *match=[popup itemWithTitle:title];
+            if (match) [popup selectItem:match];
+            else for (NSMenuItem *parent in popup.itemArray) {
+                match=[parent.submenu itemWithTitle:title];
+                if (match) {
+                    // 只恢复原生常用区的显示副本；重载不得再次保存或广播设置。
+                    for (NSMenuItem *recent in popup.itemArray) {
+                        if (recent.hasSubmenu || recent.action!=match.action || recent.target!=match.target) continue;
+                        NSInteger index=[popup.menu indexOfItem:recent];
+                        [popup.menu removeItem:recent];
+                        if (index<popup.numberOfItems && [popup itemAtIndex:index].separatorItem) [popup removeItemAtIndex:index];
+                        if (index>0 && [popup itemAtIndex:index-1].separatorItem) [popup removeItemAtIndex:index-1];
+                    }
+                    NSInteger index=[popup.menu indexOfItem:parent];
+                    NSMenuItem *display=[match copy];
+                    [popup.menu insertItem:NSMenuItem.separatorItem atIndex:index];
+                    [popup.menu insertItem:display atIndex:index+1];
+                    [popup.menu insertItem:NSMenuItem.separatorItem atIndex:index+2];
+                    [popup selectItem:display];
+                    break;
+                }
+            }
+        }
     }
     if (sources) CFRelease(sources);
 }

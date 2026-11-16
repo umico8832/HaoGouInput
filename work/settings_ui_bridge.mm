@@ -110,10 +110,16 @@ const Entry *Find(NSString *key) {
 // 弹出菜单的选项按显示顺序展开，子菜单（如“其他键盘”）里的条目也列出。
 NSArray<NSMenuItem *> *MenuChoices(NSPopUpButton *popup) {
     NSMutableArray *items=[NSMutableArray array];
+    BOOL keyboard=popup==IvarValue(OwnerObject(KeyPress),"m_keyboardButton");
+    NSMutableSet *submenuTitles=[NSMutableSet set];
+    if (keyboard) for (NSMenuItem *parent in popup.itemArray)
+        for (NSMenuItem *child in parent.submenu.itemArray)
+            if (!child.separatorItem && !child.hidden) [submenuTitles addObject:child.title];
     for (NSMenuItem *item in popup.itemArray) {
         if (item.separatorItem || item.hidden) continue;
         if (item.hasSubmenu) { for (NSMenuItem *child in item.submenu.itemArray) if (!child.separatorItem && !child.hidden) [items addObject:child]; }
-        else [items addObject:item];
+        // 原生把最近选中的其他布局复制到顶层；展开后保留子菜单里的固定位置。
+        else if (!keyboard || ![submenuTitles containsObject:item.title]) [items addObject:item];
     }
     return items;
 }

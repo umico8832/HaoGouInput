@@ -399,7 +399,7 @@ private final class SettingsSemanticProbe {
         guard var coordinator = table.delegate as? PhrasesTable.Coordinator else {
             throw SettingsProbeFailure(description: "production phrase table delegate")
         }
-        let row = model.phrases.last!
+        var row = model.phrases.last!
         try require(row.position == "1", "new phrase defaults to position 1")
         guard let editor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "cell field editor") }
         editor.string = "invalid1"
@@ -408,6 +408,8 @@ private final class SettingsSemanticProbe {
         editor.string = "uitest"
         _ = coordinator.control(table, textView: editor, doCommandBy: #selector(NSResponder.insertTab(_:)))
         try require(table.editedColumn == 1, "Tab moves within row")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try require(table.editedColumn == 1 && table.currentEditor() != nil, "Tab retains the next field editor after deferred model updates")
         guard let contentEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "content editor") }
         contentEditor.string = ""
         _ = coordinator.control(table, textView: contentEditor, doCommandBy: #selector(NSResponder.insertTab(_:)))
@@ -417,6 +419,8 @@ private final class SettingsSemanticProbe {
         try require(table.editedColumn == 2 && model.phraseError != nil, "incomplete draft still validates position cell")
         draftPosition.string = "1"
         _ = coordinator.control(table, textView: draftPosition, doCommandBy: #selector(NSResponder.insertBacktab(_:)))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try require(table.editedColumn == 1 && table.currentEditor() != nil, "Shift Tab retains the previous field editor after deferred model updates")
         contentEditor.string = "行内合成短语"
         _ = coordinator.control(table, textView: contentEditor, doCommandBy: #selector(NSResponder.insertNewline(_:)))
         try require(!model.unsavedPhrases.contains(row.identifier) && !model.newPhraseIDs.contains(row.identifier), "Return saves complete row")
@@ -433,7 +437,23 @@ private final class SettingsSemanticProbe {
         positionEditor.string = "9"
         _ = coordinator.control(table, textView: positionEditor, doCommandBy: #selector(NSResponder.insertBacktab(_:)))
         try require(table.editedColumn == 1 && row.position == "9", "Shift Tab submits position and moves backward in same row")
-        _ = table.finishEditing()
+        guard let escapeEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "Escape content editor") }
+        escapeEditor.string = "取消的内容"
+        _ = coordinator.control(table, textView: escapeEditor, doCommandBy: #selector(NSResponder.cancelOperation(_:)))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try require(model.phrases.first { $0.identifier == row.identifier }?.phrase == "行内合成短语" && table.editedRow < 0, "Escape discards a valid unsaved edit after deferred updates")
+        table.editColumn(1, row: table.selectedRow, with: nil, select: true)
+        guard let clickEditor = table.currentEditor() as? NSTextView, let otherField = model.searchField else { throw SettingsProbeFailure(description: "focus transfer fixture") }
+        clickEditor.insertText("点击别处保存", replacementRange: NSRange(location: 0, length: clickEditor.string.utf16.count))
+        try require(table.window?.makeFirstResponder(otherField) == true, "clicking elsewhere can end cell editing")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let focusSaved = model.backend.phraseRows().contains { $0.identifier == row.identifier && $0.phrase == "点击别处保存" }
+        try require(table.editedRow < 0 && focusSaved, "focus transfer commits through native phrase storage: edited=\(table.editedRow)/\(table.editedColumn), saved=\(focusSaved), content=\(row.phrase)")
+        let identifier = row.identifier
+        guard let refreshed = model.phrases.first(where: { $0.identifier == identifier }) else { throw SettingsProbeFailure(description: "saved row survives deferred reload") }
+        row = refreshed
+        row.phrase = "行内合成短语"
+        try require(model.commitPhrase(row), "restore synthetic phrase after focus transfer")
         setenv("HAOGOU_TABLE_BLOCK_PHRASE_SAVE", "1", 1)
         table.editColumn(1, row: table.selectedRow, with: nil, select: true)
         guard let failedEditor = table.currentEditor() as? NSTextView else { throw SettingsProbeFailure(description: "failed save editor") }
@@ -490,6 +510,7 @@ private final class SettingsSemanticProbe {
         model.discardIncompletePhrases()
         try require(model.newPhraseIDs.isEmpty, "incomplete draft is discarded when leaving row")
         report["inline_add_return_escape_tab_backtab_validation_search_delete_draft"] = true
+        report["deferred_editor_focus_and_click_away_commit"] = true
         report["failed_edit_add_reload_retry_delete_retention"] = true
         try checkBackground()
     }

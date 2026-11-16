@@ -53,6 +53,14 @@ static NSDictionary *CheckState(NSDictionary *entry,HaoGouSettingState *state,id
         NSPopUpButton *popup=control;
         NSArray *items=Choices(popup);
         NSArray *titles=[items valueForKey:@"title"];
+        if ([entry[@"key"] isEqual:@"keyboard.layout"]) {
+            NSMutableArray *canonical=[NSMutableArray array];
+            NSMutableSet *submenu=[NSMutableSet set];
+            for (NSMenuItem *parent in popup.itemArray)
+                for (NSMenuItem *child in parent.submenu.itemArray) if (!child.hidden && !child.separatorItem) [submenu addObject:child.title];
+            for (NSMenuItem *item in items) if (item.menu!=popup.menu || ![submenu containsObject:item.title]) [canonical addObject:item];
+            items=canonical;titles=[items valueForKey:@"title"];
+        }
         NSUInteger index=[items indexOfObjectIdenticalTo:popup.selectedItem];
         if (index==NSNotFound && popup.titleOfSelectedItem) index=[titles indexOfObject:popup.titleOfSelectedItem];
         matches&=state.kind==HaoGouSettingKindChoice && [state.options isEqual:titles] && state.value==(index==NSNotFound?-1:(NSInteger)index);
@@ -76,6 +84,23 @@ __attribute__((constructor)) static void CheckBridge(void) {
         @try {
             id controller=HaoGouPrefsController();
             Require(controller!=nil,@"native settings controller exists");
+            if (getenv("HAOGOU_KEYBOARD_REGRESSION")) {
+                id owner=IvarObject(controller,@"m_controllerKeyPress");
+                NSArray *baseline=[HaoGouSettingsBackendShared() settingStates][@"keyboard.layout"].options;
+                Require([baseline containsObject:@"ABC"],@"ABC fixture is present");
+                for (NSString *title in @[@"ABC",@"美国",@"ABC",@"美国"]) {
+                    NSInteger index=[[HaoGouSettingsBackendShared() settingStates][@"keyboard.layout"].options indexOfObject:title];
+                    Require(index!=NSNotFound,@"keyboard choice remains present");
+                    [HaoGouSettingsBackendShared() setSettingValue:index forKey:@"keyboard.layout"];
+                    for (NSUInteger reload=0;reload<=3;reload++) {
+                        if (reload) ((void(*)(id,SEL))objc_msgSend)(owner,sel_registerName("reloadPreSet"));
+                        HaoGouSettingState *state=[HaoGouSettingsBackendShared() settingStates][@"keyboard.layout"];
+                        Require([state.options isEqual:baseline],@"keyboard choices retain their count and order after selection and reload");
+                        Require(state.value>=0 && [state.options[state.value] isEqual:title],@"selected keyboard title survives native reload");
+                    }
+                }
+                report[@"keyboard_abc_us_repeated_selection_reload_stable"]=@YES;
+            }
             BOOL expectedNew=[NSProcessInfo.processInfo.environment[@"HAOGOU_EXPECT_NEW_SETTINGS"] isEqual:@"1"];
             NSWindow *window=NewWindow();
             Require((window!=nil)==expectedNew,@"startup selects the requested interface");

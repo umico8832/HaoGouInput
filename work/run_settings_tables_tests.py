@@ -1,6 +1,7 @@
 """在后台 HT 会话对照应用规则表的原生保存、落盘与输入进程通知。"""
 import json
 import os
+import plistlib
 import time
 import subprocess
 
@@ -17,6 +18,10 @@ def run(session):
     probe = session.compile_probe("settings-tables-probe.dylib", ["settings_tables_probe.mm"], preferences=True)
     receiver = session.compile_probe("settings-tables-receiver.dylib", ["settings_ui_write_receiver.mm"])
     baseline = {path.name: path.read_bytes() for path in session.profile.glob("*.plist")}
+    preferences = plistlib.loads(baseline["UserPreferences.plist"])
+    # 原生启动会延迟保存默认页；合成夹具先固定它，避免写入时机混进规则对照。
+    preferences.setdefault("keyPreferenceTab", "1")
+    baseline["UserPreferences.plist"] = plistlib.dumps(preferences)
     reports = {}
     for mode in ("native", "bridge"):
         for name, data in baseline.items():

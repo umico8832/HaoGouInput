@@ -59,7 +59,7 @@ def run(session=None):
         (project.ROOT / "settings_ui_bridge.mm").read_text())]
     probe = session.compile_probe("settings-ui-bridge-probe.dylib", ["settings_ui_bridge_probe.mm"], preferences=True)
     results = {}
-    for phase, flag in [("new_unset", None), ("legacy_zero", "0"), ("new_other", "true"), ("new", "1"), ("new_statistics_start", None)]:
+    for phase, flag in [("new_unset", None), ("legacy_zero", "0"), ("new_other", "true"), ("new", "1"), ("new_statistics_start", None), ("keyboard_regression", "1")]:
         path = session.root / ("settings-ui-bridge-" + phase + ".json")
         path.unlink(missing_ok=True)
         environment = {
@@ -67,6 +67,8 @@ def run(session=None):
             "HAOGOU_EXPECT_NEW_SETTINGS": "0" if flag == "0" else "1",
             "SGOFF_SETTINGS_TAB": "0" if phase == "new_statistics_start" else "1",
         }
+        if phase == "keyboard_regression":
+            environment["HAOGOU_KEYBOARD_REGRESSION"] = "1"
         # An unset flag must stay unset even when the invoking shell enables it.
         previous = os.environ.pop("HAOGOU_NEW_SETTINGS", None)
         try:

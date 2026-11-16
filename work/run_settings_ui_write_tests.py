@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+import plistlib
 import subprocess
 import time
 
@@ -52,6 +53,10 @@ def run(session, entries):
     probe = session.compile_probe("settings-ui-write-probe.dylib", ["settings_ui_write_probe.mm"], preferences=True)
     receiver = session.compile_probe("settings-ui-write-receiver.dylib", ["settings_ui_write_receiver.mm"])
     baseline = {path.name: path.read_bytes() for path in session.profile.glob("*.plist")}
+    preferences = plistlib.loads(baseline["UserPreferences.plist"])
+    # 原生运行态归零可能晚于配置快照；两条对照链从同一个明确的缺省值开始。
+    preferences.setdefault("enModeToSogouInputController", "0")
+    baseline["UserPreferences.plist"] = plistlib.dumps(preferences)
     reports = {}
     for mode in ("legacy", "bridge"):
         for path in session.profile.glob("*.plist"):
