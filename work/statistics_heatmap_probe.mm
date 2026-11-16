@@ -38,7 +38,7 @@ int main(int argc,const char **argv){@autoreleasepool{
         [view layoutSubtreeIfNeeded];[view updateTrackingAreas];
         Require(view.trackingAreas.count==1 && (view.trackingAreas.firstObject.options & NSTrackingMouseMoved) && (view.trackingAreas.firstObject.options & NSTrackingInVisibleRect),@"visible calendar tracks mouse movement");
         Hover(view,@"2026-10-02");
-        Require([[view tooltipForDay:[view hoveredDay]] isEqual:@"2026年10月2日 · 输入 1,234 字"],@"hover shows date and count");
+        Require([[view tooltipForDay:[view hoveredDay]] isEqual:@"10月2日 · 输入 1,234 字"],@"hover shows date and count");
         Hover(view,@"2026-10-01");Hover(view,@"2026-09-01");Hover(view,@"2026-12-01");
         NSRect cell=[view rectangleForDay:@"2026-10-02"];
         [view mouseMoved:Move(view,NSMakePoint(NSMidX(cell),NSMaxY(cell)+1))];

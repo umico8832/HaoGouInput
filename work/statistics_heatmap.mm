@@ -116,7 +116,7 @@ CGFloat HaoGouStatisticsHeatmapHeight(CGFloat width) {return 56+7*(MAX(1,MIN(12,
 - (NSString *)tooltipForDay:(NSString *)day {
     NSString *today=[_dayFormat stringFromDate:_now];
     NSArray *parts=[day componentsSeparatedByString:@"-"];
-    NSString *date=parts.count==3?[NSString stringWithFormat:@"%@年%ld月%ld日",parts[0],(long)[parts[1] integerValue],(long)[parts[2] integerValue]]:day;
+    NSString *date=parts.count==3?[NSString stringWithFormat:@"%ld月%ld日",(long)[parts[1] integerValue],(long)[parts[2] integerValue]]:day;
     if([day compare:today]==NSOrderedDescending)return [date stringByAppendingString:@" · 尚未到达"];
     NSNumber *count=_daily[day];
     if([count isKindOfClass:NSNumber.class])return [NSString stringWithFormat:@"%@ · 输入 %@ 字",date,[NSNumberFormatter localizedStringFromNumber:count numberStyle:NSNumberFormatterDecimalStyle]];

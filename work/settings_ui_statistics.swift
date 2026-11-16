@@ -331,7 +331,7 @@ private struct ActivityHeatmap: View {
 
     private func tooltip(_ key: String, stats: StatisticsSnapshot, today: String) -> String {
         let parts = key.split(separator: "-").compactMap { Int($0) }
-        let date = parts.count == 3 ? "\(parts[0])年\(parts[1])月\(parts[2])日" : key
+        let date = parts.count == 3 ? "\(parts[1])月\(parts[2])日" : key
         if key > today { return date + " · 尚未到达" }
         if let count = stats.daily[key] { return date + " · 输入 \(StatisticsCalendar.number(count)) 字" }
         return date + " · 暂无记录"
