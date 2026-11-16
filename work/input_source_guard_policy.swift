@@ -1,21 +1,22 @@
 import Foundation
+import CoreFoundation
 
 struct InputSourceGuardConfiguration: Codable, Equatable {
     let schema: Int
     let enabled: Bool
-    let applications: [String]
+    let excluded: [String]
     let source: String?
 
-    init(schema: Int, enabled: Bool, applications: [String], source: String? = nil) {
-        self.schema = schema; self.enabled = enabled; self.applications = applications; self.source = source
+    init(schema: Int, enabled: Bool, excluded: [String], source: String? = nil) {
+        self.schema = schema; self.enabled = enabled; self.excluded = excluded; self.source = source
     }
 
-    static let disabled = Self(schema: 1, enabled: false, applications: [])
+    static let disabled = Self(schema: 2, enabled: false, excluded: [])
 
     func validated() throws -> Self {
-        guard schema == 1, applications.count <= 64, !enabled || !applications.isEmpty,
-              Set(applications).count == applications.count,
-              applications.allSatisfy({ value in
+        guard schema == 2, excluded.count <= 64,
+              Set(excluded).count == excluded.count,
+              excluded.allSatisfy({ value in
                   value.utf8.count <= 255 && value.range(
                       of: "^[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+$",
                       options: .regularExpression
@@ -31,9 +32,13 @@ struct InputSourceGuardConfiguration: Codable, Equatable {
 
     static func decode(_ data: Data) throws -> Self {
         guard data.count <= 32_768,
-              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(object.keys).isSubset(of: ["schema", "enabled", "applications", "source"]),
-              Set(object.keys).isSuperset(of: ["schema", "enabled", "applications"])
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { throw GuardError.invalidConfiguration }
+        if let schema = object["schema"] as? NSNumber, CFGetTypeID(schema) != CFBooleanGetTypeID(), schema == 1 {
+            return .disabled
+        }
+        guard Set(object.keys).isSubset(of: ["schema", "enabled", "excluded", "source"]),
+              Set(object.keys).isSuperset(of: ["schema", "enabled", "excluded"])
         else { throw GuardError.invalidConfiguration }
         return try JSONDecoder().decode(Self.self, from: data).validated()
     }
@@ -41,8 +46,8 @@ struct InputSourceGuardConfiguration: Codable, Equatable {
 
 enum GuardError: Error { case invalidConfiguration, invalidSession, invalidProfile }
 
-struct GuardFocus: Equatable {
-    enum Kind { case editable, restricted, unknown }
+struct GuardFocus: Hashable {
+    enum Kind: Hashable { case editable, restricted, unknown }
     let processID: Int32
     let applicationID: String
     let token: UInt64
@@ -65,7 +70,7 @@ struct InputSourceGuardPolicy {
     private(set) var focus: GuardFocus?
     private(set) var state = State.disabled
     private var attempted = false
-    private var attemptedFocus: GuardFocus?
+    private var attemptedFoci = Set<GuardFocus>()
     private var attemptTimes: [TimeInterval] = []
     private var paused = false
     private var suspended = false
@@ -74,7 +79,7 @@ struct InputSourceGuardPolicy {
     mutating func configure(_ value: InputSourceGuardConfiguration) throws {
         configuration = try value.validated()
         invalidate()
-        attemptedFocus = nil
+        attemptedFoci.removeAll()
         attemptTimes.removeAll()
         paused = false
         classify()
@@ -83,14 +88,14 @@ struct InputSourceGuardPolicy {
     mutating func setPaused(_ value: Bool) {
         paused = value
         invalidate()
-        attemptedFocus = nil
+        attemptedFoci.removeAll()
         classify()
     }
 
     mutating func setSuspended(_ value: Bool) {
         suspended = value
         invalidate()
-        attemptedFocus = nil
+        attemptedFoci.removeAll()
         focus = nil
         classify()
     }
@@ -99,9 +104,7 @@ struct InputSourceGuardPolicy {
         guard value != focus else { return }
         invalidate()
         focus = value
-        if let value, let old = attemptedFocus {
-            attempted = value.processID == old.processID && value.applicationID == old.applicationID && value.token == old.token
-        }
+        if let value { attempted = attemptedFoci.contains(value) }
         classify()
     }
 
@@ -119,7 +122,7 @@ struct InputSourceGuardPolicy {
             return nil
         }
         attempted = true
-        attemptedFocus = focus
+        attemptedFoci.insert(focus)
         attemptTimes.removeAll { now - $0 >= 2 }
         guard attemptTimes.count < 3 else { state = .yielded; return nil }
         attemptTimes.append(now)
@@ -140,7 +143,7 @@ struct InputSourceGuardPolicy {
     private var eligible: Bool {
         guard configuration.enabled, !paused, !suspended, let focus else { return false }
         return focus.processID > 0 && focus.kind == .editable &&
-            configuration.applications.contains(focus.applicationID)
+            !configuration.excluded.contains(focus.applicationID)
     }
 
     private mutating func invalidate() {
@@ -151,7 +154,7 @@ struct InputSourceGuardPolicy {
     private mutating func classify() {
         if !configuration.enabled { state = .disabled }
         else if paused || suspended { state = .paused }
-        else if let focus, !configuration.applications.contains(focus.applicationID) {
+        else if let focus, configuration.excluded.contains(focus.applicationID) {
             state = .outsideApplications
         } else if eligible { state = .ready }
         else { state = .unavailable }

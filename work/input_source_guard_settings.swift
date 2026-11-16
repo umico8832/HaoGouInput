@@ -5,8 +5,9 @@ import UniformTypeIdentifiers
 
 final class GuardSettingsController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
     let context: GuardRuntimeContext
-    let checkbox = NSButton(checkboxWithTitle: "在指定应用中保持使用好狗", target: nil, action: nil)
+    let checkbox = NSButton(checkboxWithTitle: "自动换回好狗输入法", target: nil, action: nil)
     let table = NSTableView()
+    let emptyLabel = NSTextField(labelWithString: "所有应用都会自动换回")
     let removeButton = NSButton(title: "移除", target: nil, action: nil)
     let pauseButton = NSButton(title: "临时暂停", target: nil, action: nil)
     let permissionButton = NSButton(title: "授权辅助功能…", target: nil, action: nil)
@@ -32,14 +33,21 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
         super.init(window: window)
         window.delegate = self
         let root = window.contentView!
-        let explanation = NSTextField(wrappingLabelWithString: "只在所选应用中尝试恢复好狗。系统限制的输入框会暂时让步，Shift 切换中英文照常使用。")
+        let explanation = NSTextField(wrappingLabelWithString: "只在系统切成 ABC 时工作。密码框和只能输入英文的输入框会让步，Shift 切换中英文照常使用。")
         explanation.textColor = .secondaryLabelColor
         let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("application"))
-        column.title = "应用"; column.minWidth = 280
+        column.title = "不自动换回的应用"; column.minWidth = 280
         table.addTableColumn(column); table.dataSource = self; table.delegate = self
         table.allowsMultipleSelection = true
         scroll.documentView = table
+        scroll.contentView.addSubview(emptyLabel)
+        emptyLabel.textColor = .secondaryLabelColor
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            emptyLabel.centerXAnchor.constraint(equalTo: scroll.contentView.centerXAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: scroll.contentView.centerYAnchor)
+        ])
         let add = NSButton(title: "添加应用…", target: self, action: #selector(chooseApplications))
         removeButton.target = self; removeButton.action = #selector(removeApplications)
         checkbox.target = self; checkbox.action = #selector(toggleEnabled)
@@ -76,15 +84,16 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
 
     func refresh() {
         checkbox.state = configuration.enabled ? .on : .off
-        checkbox.isEnabled = configuration.enabled || (context.validated && targetAvailable() && permissionAvailable() && !configuration.applications.isEmpty)
+        checkbox.isEnabled = configuration.enabled || (context.validated && targetAvailable() && permissionAvailable())
         pauseButton.isEnabled = configuration.enabled && context.validated && runtimeRunning()
         let paused = runtimeRunning() && runtimePaused()
         pauseButton.title = paused ? "继续保持" : "临时暂停"
-        removeButton.isEnabled = !table.selectedRowIndexes.isEmpty
+        removeButton.isEnabled = !configuration.excluded.isEmpty && !table.selectedRowIndexes.isEmpty
         permissionButton.isHidden = !context.validated || permissionAvailable()
         status.stringValue = operationMessage ?? (!context.validated ? "此版本暂未开放自动保持" :
             !permissionAvailable() ? "需要辅助功能权限" : !targetAvailable() ? "请先启用好狗输入法" :
             configuration.enabled ? (runtimeRunning() ? (paused ? "已临时暂停" : "已开启") : "尚未运行") : "已关闭")
+        emptyLabel.isHidden = !configuration.excluded.isEmpty
         table.reloadData()
     }
 
@@ -92,7 +101,7 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
 
     func addApplications(_ urls: [URL]) throws {
         guard !urls.isEmpty else { throw GuardError.invalidConfiguration }
-        var identifiers = configuration.applications
+        var identifiers = configuration.excluded
         for selected in urls {
             let scoped = selected.startAccessingSecurityScopedResource()
             defer { if scoped { selected.stopAccessingSecurityScopedResource() } }
@@ -104,8 +113,8 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
         }
         let applications = Array(Set(identifiers)).sorted()
         do {
-            try persist(InputSourceGuardConfiguration(schema: 1, enabled: configuration.enabled,
-                                                      applications: applications, source: configuration.source ?? context.source))
+            try persist(InputSourceGuardConfiguration(schema: 2, enabled: configuration.enabled,
+                                                      excluded: applications, source: configuration.source ?? context.source))
         } catch {
             operationMessage = "应用列表未保存，请重试"; refresh(); throw error
         }
@@ -113,23 +122,23 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
 
     func setEnabled(_ enabled: Bool) throws {
         if enabled {
-            guard context.validated, targetAvailable(), permissionAvailable(), !configuration.applications.isEmpty
+            guard context.validated, targetAvailable(), permissionAvailable()
             else { throw GuardError.invalidSession }
             guard let prepareRuntime else { throw GuardError.invalidSession }
-            try persist(InputSourceGuardConfiguration(schema: 1, enabled: false,
-                                                      applications: configuration.applications, source: context.source))
+            try persist(InputSourceGuardConfiguration(schema: 2, enabled: false,
+                                                      excluded: configuration.excluded, source: context.source))
             do {
                 try prepareRuntime()
-                try persist(InputSourceGuardConfiguration(schema: 1, enabled: true,
-                                                          applications: configuration.applications, source: context.source))
+                try persist(InputSourceGuardConfiguration(schema: 2, enabled: true,
+                                                          excluded: configuration.excluded, source: context.source))
             } catch {
                 stopPreparedRuntime?()
                 reload()
                 throw error
             }
         } else {
-            try persist(InputSourceGuardConfiguration(schema: 1, enabled: false,
-                                                      applications: configuration.applications, source: configuration.source ?? context.source))
+            try persist(InputSourceGuardConfiguration(schema: 2, enabled: false,
+                                                      excluded: configuration.excluded, source: configuration.source ?? context.source))
             stopPreparedRuntime?()
         }
     }
@@ -156,11 +165,10 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
         }
     }
     @objc private func removeApplications() {
-        let applications = configuration.applications.enumerated().filter { !table.selectedRowIndexes.contains($0.offset) }.map(\.element)
+        let applications = configuration.excluded.enumerated().filter { !table.selectedRowIndexes.contains($0.offset) }.map(\.element)
         do {
-            try persist(InputSourceGuardConfiguration(schema: 1, enabled: configuration.enabled && !applications.isEmpty,
-                                                      applications: applications, source: configuration.source))
-            if applications.isEmpty { stopPreparedRuntime?() }
+            try persist(InputSourceGuardConfiguration(schema: 2, enabled: configuration.enabled,
+                                                      excluded: applications, source: configuration.source))
         } catch { operationMessage = "应用列表未保存，请重试"; refresh() }
     }
     @objc private func togglePause() {
@@ -170,14 +178,14 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
     @objc private func requestPermission() {
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
     }
-    func numberOfRows(in tableView: NSTableView) -> Int { configuration.applications.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { configuration.excluded.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let id = configuration.applications[row]
+        let id = configuration.excluded[row]
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
         let name = url.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String } ?? url?.deletingPathExtension().lastPathComponent ?? id
         return NSTextField(labelWithString: name)
     }
-    func tableViewSelectionDidChange(_ notification: Notification) { removeButton.isEnabled = !table.selectedRowIndexes.isEmpty }
+    func tableViewSelectionDidChange(_ notification: Notification) { removeButton.isEnabled = !configuration.excluded.isEmpty && !table.selectedRowIndexes.isEmpty }
     func windowDidBecomeKey(_ notification: Notification) { refresh() }
     func windowWillClose(_ notification: Notification) { onClose?() }
 }

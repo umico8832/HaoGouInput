@@ -521,9 +521,9 @@ private struct GuardPage: View {
                 CardRow(divider: false) {
                     HStack(spacing: 12) {
                         FeatureIcon(symbol: "arrow.left.arrow.right", tint: Color(nsColor: .systemPurple))
-                        RowLabel("在指定应用中恢复好狗输入法", detail: "系统在这些应用里切回 ABC 时，自动换回好狗。")
+                        RowLabel("自动换回好狗输入法", detail: "系统把输入法切成 ABC 时，在普通输入框里自动换回好狗。")
                     }
-                    .background(SettingHighlight(model: model, id: "在指定应用中恢复好狗输入法").padding(-6))
+                    .background(SettingHighlight(model: model, id: "自动换回好狗输入法").padding(-6))
                 } control: {
                     HStack(spacing: 8) {
                         PendingTag()

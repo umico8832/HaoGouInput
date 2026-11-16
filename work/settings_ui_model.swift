@@ -229,7 +229,7 @@ enum SettingsCatalog {
         case .backup:
             return [SettingSection("", [SettingRow("导出备份", .reference), SettingRow("从备份恢复", .reference)])]
         case .inputSourceGuard:
-            return [SettingSection("", [SettingRow("在指定应用中恢复好狗输入法", .reference)])]
+            return [SettingSection("", [SettingRow("自动换回好狗输入法", .reference, detail: "系统把输入法切成 ABC 时，在普通输入框里自动换回好狗。")])]
         case .about:
             return [SettingSection("", [
                 SettingRow("版本", .reference), SettingRow("输入引擎", .reference),

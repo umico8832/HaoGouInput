@@ -49,14 +49,14 @@ def prepare_tools(session, expected_hashes=None):
     names = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift",
              "input_source_guard_mac.swift", "input_source_guard_storage.swift",
              "input_source_guard_service.swift", "input_source_guard_frontend_main.swift"]
-    subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
+    subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-D", "HAOGOU_GUARD_FRONTEND", "-target", "arm64-apple-macos13.0",
                     "-import-objc-header", str(project.ROOT / "input_source_guard_platform.h"),
                     *[str(project.ROOT / name) for name in names], str(native), "-o", str(executable)],
                    check=True, capture_output=True, text=True)
     for app, role, identifier, name in [
         (helper, "helper", session.prefix + ".guardfrontend", "好狗输入源保持取证 " + session.namespace),
         (helper.parent / "GuardFixture.app", "fixture", session.prefix + ".guardfixture", "HT 输入测试 " + session.namespace),
-        (helper.parent / "GuardOutside.app", "outside", session.prefix + ".guardoutside", "HT 名单外测试 " + session.namespace),
+        (helper.parent / "GuardOutside.app", "outside", session.prefix + ".guardoutside", "HT 排除应用测试 " + session.namespace),
     ]:
         binary = app / "Contents/MacOS" / ("HaoGouGuardFrontend" if role == "helper" else "GuardFrontendClient")
         binary.parent.mkdir(parents=True, exist_ok=True)
@@ -117,11 +117,11 @@ def stop_app(app):
                 pass
 
 
-def evidence_passed(preflight, runtime, client):
-    return (preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
+def evidence_passed(preflight, runtime, client, idle=None):
+    return (guard_build.idle_evidence_valid(idle) and preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
             client.get("restore_chinese_committed") is True and client.get("application_switch_verified") is True and
-            client.get("same_field_yielded") is True and client.get("outside_abc_preserved") is True and
+            client.get("same_field_yielded") is True and client.get("excluded_abc_preserved") is True and
             client.get("return_same_field_yielded") is True and client.get("source_restored") is True and
             client.get("return_source_restored") is True and client.get("posted_key_pairs") == 14 and
             client.get("actual_text") == "美国" and client.get("return_actual_text") == "美国" and
@@ -198,7 +198,7 @@ def run(session, pending_only=False):
             result.update(status=runtime.get("status", "failed_runtime"), passed=None)
             return result
         try:
-            client = read_response(directory / "client.json", run_id, client_process, timeout=35)
+            client = read_response(directory / "client.json", run_id, client_process, timeout=115)
             client_process.wait(5)
         finally:
             if client_process.poll() is None:
@@ -207,9 +207,11 @@ def run(session, pending_only=False):
         result.update(client=client, level="L2", window_opened=client.get("window_opened", False),
                       key_events_posted=client.get("posted_key_pairs", 0) > 0,
                       input_source_selection_attempted=client.get("input_source_selection_attempted", False))
+        idle = read_response(directory / "idle.json", run_id, process)
+        result["idle"] = idle
         helper_live = process.poll() is None
         unchanged = source_hashes() == manifest["source_hashes"] and inventory(session.app) == manifest["app_hashes"]
-        passed = evidence_passed(preflight, runtime, client) and helper_live and unchanged and client_process.returncode == 0
+        passed = evidence_passed(preflight, runtime, client, idle) and helper_live and unchanged and client_process.returncode == 0
         result.update(passed=passed, status="completed" if passed else "failed_frontend",
                       restore_chinese_committed=passed and client["restore_chinese_committed"],
                       application_switch_verified=passed and client["application_switch_verified"],

@@ -34,9 +34,9 @@ enum GuardSettingsTests {
         check("missing_directory_path_is_canonical", GuardFileStore.isCanonical(firstDirectory))
         let first = GuardSettingsController(context: SettingsFixtureContext(directory: firstDirectory, validated: false), targetAvailable: { true })
         try first.addApplication(app)
-        check("first_application_creates_nested_configuration", (try GuardFileStore.load(firstDirectory)).applications == ["dev.ht999t.guardfixture"])
+        check("first_application_creates_nested_configuration", (try GuardFileStore.load(firstDirectory)).excluded == ["dev.ht999t.guardfixture"])
         let reopened = GuardSettingsController(context: SettingsFixtureContext(directory: firstDirectory, validated: false), targetAvailable: { true })
-        check("first_application_survives_reopen", reopened.configuration.applications == first.configuration.applications && reopened.table.numberOfRows == 1)
+        check("first_application_survives_reopen", reopened.configuration.excluded == first.configuration.excluded && reopened.table.numberOfRows == 1)
         let invalid = root.appendingPathComponent("invalid.app", isDirectory: true)
         do { try first.addApplications([app, invalid]); check("invalid_selection_rejected", false) }
         catch { check("invalid_selection_rejected", true) }
@@ -50,7 +50,7 @@ enum GuardSettingsTests {
         check("save_error_survives_focus_return", first.status.stringValue == "应用列表未保存，请重试")
         chmod(firstDirectory.path, 0o700)
         try first.addApplication(app)
-        check("retry_clears_error_without_duplicates", first.status.stringValue == "此版本暂未开放自动保持" && first.configuration.applications.count == 1)
+        check("retry_clears_error_without_duplicates", first.status.stringValue == "此版本暂未开放自动保持" && first.configuration.excluded.count == 1)
         let blocked = GuardSettingsController(context: SettingsFixtureContext(directory: root.appendingPathComponent("blocked", isDirectory: true), validated: false), targetAvailable: { true })
         blocked.permissionAvailable = { true }; blocked.refresh()
         check("unverified_build_cannot_enable", !blocked.checkbox.isEnabled)
@@ -62,7 +62,7 @@ enum GuardSettingsTests {
         check("default_off", controller.configuration == .disabled)
         try controller.addApplication(app)
         try controller.addApplication(app)
-        check("application_ids_saved_without_duplicates", controller.configuration.applications == ["dev.ht999t.guardfixture"])
+        check("application_ids_saved_without_duplicates", controller.configuration.excluded == ["dev.ht999t.guardfixture"])
         check("adding_application_does_not_enable", !controller.configuration.enabled)
         var prepared = false
         var paused = false
@@ -100,9 +100,15 @@ enum GuardSettingsTests {
         chmod(context.directory.path, 0o700)
         let afterFailure = try Data(contentsOf: context.directory.appendingPathComponent("configuration.json"))
         check("save_failure_preserves_disabled_configuration", !controller.configuration.enabled && before == afterFailure)
+        try controller.setEnabled(true)
         controller.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         controller.removeButton.performClick(nil)
-        check("removing_last_application_disables", controller.configuration.applications.isEmpty && !controller.configuration.enabled)
+        check("removing_last_exclusion_keeps_enabled", controller.configuration.excluded.isEmpty && controller.configuration.enabled && prepared)
+        check("empty_exclusion_message_visible", !controller.emptyLabel.isHidden && controller.emptyLabel.stringValue == "所有应用都会自动换回")
+        try controller.setEnabled(false)
+        try controller.setEnabled(true)
+        check("empty_exclusions_can_enable", controller.configuration.enabled && controller.checkbox.isEnabled)
+        check("guard_copy_matches_contract", controller.checkbox.title == "自动换回好狗输入法" && controller.table.tableColumns.first?.title == "不自动换回的应用")
         for size in [NSSize(width: 480, height: 350), NSSize(width: 540, height: 380), NSSize(width: 680, height: 460)] {
             controller.window!.setContentSize(size)
             controller.window!.contentView!.layoutSubtreeIfNeeded()

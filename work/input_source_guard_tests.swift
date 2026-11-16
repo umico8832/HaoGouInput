@@ -6,7 +6,7 @@ enum GuardPolicyTests {
         let app = "dev.haogou.fixture"
         let focus = GuardFocus(processID: 123, applicationID: app, token: 1, kind: .editable)
         let next = GuardFocus(processID: 123, applicationID: app, token: 2, kind: .editable)
-        let configuration = InputSourceGuardConfiguration(schema: 1, enabled: true, applications: [app])
+        let configuration = InputSourceGuardConfiguration(schema: 2, enabled: true, excluded: ["dev.other.app"])
         var checks: [String: Bool] = [:]
         func check(_ name: String, _ passed: Bool) {
             precondition(passed, name)
@@ -20,7 +20,7 @@ enum GuardPolicyTests {
         check("target_unchanged", policy.observe(.target, targetAvailable: true) == nil)
         check("other_input_methods_unchanged", policy.observe(.other, targetAvailable: true) == nil)
         let request = policy.observe(.abc, targetAvailable: true)!
-        check("whitelisted_abc_can_restore", policy.permits(request, freshFocus: focus, source: .abc))
+        check("ordinary_application_abc_can_restore", policy.permits(request, freshFocus: focus, source: .abc))
         check("duplicate_events_do_not_retry", policy.observe(.abc, targetAvailable: true) == nil)
         check("duplicate_events_keep_pending_request", policy.permits(request, freshFocus: focus, source: .abc))
         policy.completed(request, selected: true)
@@ -37,6 +37,8 @@ enum GuardPolicyTests {
         policy.updateFocus(next)
         check("transient_unknown_does_not_reset_attempt", policy.observe(.abc, targetAvailable: true) == nil)
         policy.updateFocus(focus)
+        check("return_to_earlier_field_yields", policy.observe(.abc, targetAvailable: true) == nil)
+        policy.updateFocus(GuardFocus(processID: 123, applicationID: app, token: 3, kind: .editable))
         let third = policy.observe(.abc, targetAvailable: true)!
         try policy.configure(.disabled)
         check("disable_cancels_pending", !policy.permits(third, freshFocus: focus, source: .abc))
@@ -56,19 +58,23 @@ enum GuardPolicyTests {
             check("focus_\(kind)_does_not_select", policy.observe(.abc, targetAvailable: true) == nil)
         }
         policy.updateFocus(GuardFocus(processID: 123, applicationID: "dev.other.app", token: 1, kind: .editable))
-        check("outside_whitelist_does_not_select", policy.observe(.abc, targetAvailable: true) == nil)
+        check("excluded_application_does_not_select", policy.observe(.abc, targetAvailable: true) == nil)
         policy.updateFocus(focus)
         check("missing_target_does_not_select", policy.observe(.abc, targetAvailable: false) == nil)
         policy.updateFocus(GuardFocus(processID: -1, applicationID: app, token: 1, kind: .editable))
         check("invalid_process_does_not_select", policy.observe(.abc, targetAvailable: true) == nil)
         let encoded = try JSONEncoder().encode(configuration)
         check("configuration_round_trip", try InputSourceGuardConfiguration.decode(encoded) == configuration)
+        check("empty_exclusions_can_enable", try InputSourceGuardConfiguration(schema: 2, enabled: true, excluded: []).validated().enabled)
+        let legacy = Data(#"{"schema":1,"enabled":true,"applications":["dev.old.app"],"source":"dev.old.source"}"#.utf8)
+        check("schema_1_reads_disabled_empty_exclusions", try InputSourceGuardConfiguration.decode(legacy) == .disabled)
         let malformed = [
-            "{}", "{\"schema\":1,\"enabled\":1,\"applications\":[]}",
-            "{\"schema\":2,\"enabled\":true,\"applications\":[]}",
-            "{\"schema\":1,\"enabled\":true,\"applications\":[\"../escape\"]}",
-            "{\"schema\":1,\"enabled\":true,\"applications\":[\"dev.a\",\"dev.a\"]}",
-            "{\"schema\":1,\"enabled\":true,\"applications\":[],\"target\":\"other\"}"
+            #"{}"#, #"{"schema":2,"enabled":1,"excluded":[]}"#,
+            #"{"schema":3,"enabled":true,"excluded":[]}"#,
+            #"{"schema":2,"enabled":true,"excluded":["../escape"]}"#,
+            #"{"schema":2,"enabled":true,"excluded":["dev.a","dev.a"]}"#,
+            #"{"schema":2,"enabled":true,"excluded":[],"target":"other"}"#,
+            #"{"schema":true,"enabled":true,"excluded":[]}"#
         ]
         for (index, json) in malformed.enumerated() {
             do {

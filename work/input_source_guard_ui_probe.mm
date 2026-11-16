@@ -35,7 +35,7 @@ static NSTableView *FindApplicationTable(NSView *view) {
 }
 
 static NSButton *FindSwitch(NSView *view) {
-    if ([view isKindOfClass:NSButton.class] && [[(NSButton *)view title] isEqual:@"在指定应用中保持使用好狗"]) return (NSButton *)view;
+    if ([view isKindOfClass:NSButton.class] && [[(NSButton *)view title] isEqual:@"自动换回好狗输入法"]) return (NSButton *)view;
     for (NSView *child in view.subviews) { NSButton *button=FindSwitch(child);if (button) return button; }
     return nil;
 }
@@ -81,7 +81,7 @@ static void InspectGuardWindow(NSUInteger attempt) {
                         NSDictionary *configuration=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
                         report[@"application_picker_confirmed"]=@(window.attachedSheet==nil);
                         NSString *identifier=[@"dev." stringByAppendingString:[root.lastPathComponent.lowercaseString stringByAppendingString:@"t.guardfixture"]];
-                        report[@"application_added_and_saved"]=@([configuration[@"applications"] isEqual:@[identifier]] && ![configuration[@"enabled"] boolValue]);
+                        report[@"application_added_and_saved"]=@([configuration[@"excluded"] isEqual:@[identifier]] && ![configuration[@"enabled"] boolValue]);
                         report[@"application_list_updated"]=@(FindApplicationTable(window.contentView).numberOfRows==1);
                         report[@"passed"]=@([report[@"passed"] boolValue] && [report[@"application_picker_confirmed"] boolValue] && [report[@"application_added_and_saved"] boolValue] && [report[@"application_list_updated"] boolValue]);
                         if(window.attachedSheet)[picker cancel:nil];

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import platform
 import re
 from pathlib import Path
@@ -30,6 +31,19 @@ def source_hashes():
     return result
 
 
+def idle_evidence_valid(value):
+    if not isinstance(value, dict):
+        return False
+    def number(key, minimum):
+        item = value.get(key)
+        return type(item) in (int, float) and math.isfinite(item) and item >= minimum
+    return (value.get("passed") is True and value.get("source_stayed_target") is True and
+            value.get("resources_measured") is True and number("duration_seconds", 60) and
+            type(value.get("focus_queries")) is int and value["focus_queries"] == 0 and
+            type(value.get("application_subscriptions")) is int and value["application_subscriptions"] == 0 and
+            number("cpu_seconds", 0) and number("phys_footprint_start", 1) and number("phys_footprint_end", 1))
+
+
 def frontend_validated():
     path = project.ROOT / "build/input-source-guard/frontend-verification.json"
     if not path.is_file() or path.resolve()!=path or path.stat().st_size>131072: return False
@@ -37,7 +51,7 @@ def frontend_validated():
     except (ValueError,OSError): return False
     if not isinstance(value,dict):return False
     if not isinstance(value.get("test_source"),str):return False
-    return (value.get("passed") is True and value.get("formal_profile_used") is False and
+    return (value.get("passed") is True and idle_evidence_valid(value.get("idle")) and value.get("formal_profile_used") is False and
             re.fullmatch(r"dev\.ht[0-9]{3}t\.inputmethod\.test\.pinyin",value.get("test_source","")) is not None and
             value.get("restore_chinese_committed") is True and value.get("application_switch_verified") is True and
             value.get("source_hashes") == source_hashes() and value.get("macos_version") == validation_os())

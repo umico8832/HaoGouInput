@@ -86,6 +86,17 @@ static void Write(NSString *name, NSDictionary *value) {
     if (NSProcessInfo.processInfo.systemUptime>=deadline) { [self finish:@"observation_timed_out"]; return; }
     [self later:0.05 action:^{[self waitFor:condition deadline:deadline next:next];}];
 }
+- (void)waitForIdle:(NSTimeInterval)deadline {
+    if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"interrupted_idle"]; return; }
+    NSDictionary *idle=Read(@"idle.json");
+    if (idle) {
+        if (![idle[@"passed"] boolValue]) { [self finish:@"idle_measurement_failed"]; return; }
+        [self recover:NO];
+        return;
+    }
+    if (NSProcessInfo.processInfo.systemUptime>=deadline) { [self finish:@"idle_timed_out"]; return; }
+    [self later:0.05 action:^{[self waitForIdle:deadline];}];
+}
 - (void)observeABC:(NSTimeInterval)deadline next:(void (^)(void))next {
     if (![self focused] || ![CurrentSource() isEqual:@"com.apple.keylayout.ABC"]) { [self finish:@"abc_not_preserved"]; return; }
     if (NSProcessInfo.processInfo.systemUptime>=deadline) { next(); return; }
@@ -101,7 +112,7 @@ static void Write(NSString *name, NSDictionary *value) {
             self.report[returning?@"return_marked_text":@"marked_text"]=@(self.text.hasMarkedText);
             if (![self.text.string isEqual:@"美国"] || self.text.hasMarkedText) { [self finish:@"chinese_commit_failed"]; return; }
             if (returning) {
-                self.report[@"application_switch_verified"]=@([self.report[@"outside_abc_preserved"] boolValue]);
+                self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
                 [self finish:@"completed"];
             } else {
                 self.report[@"restore_chinese_committed"]=@YES;
@@ -146,10 +157,10 @@ static void Write(NSString *name, NSDictionary *value) {
             [self waitFor:^BOOL {return Read(@"outside.json")!=nil;}
                   deadline:NSProcessInfo.processInfo.systemUptime+5 next:^{
                 NSDictionary *outside=Read(@"outside.json");
-                if (![outside[@"outside_abc_preserved"] boolValue] || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=app.processIdentifier) {
+                if (![outside[@"excluded_abc_preserved"] boolValue] || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=app.processIdentifier) {
                     [self finish:@"outside_check_failed_or_interrupted"]; return;
                 }
-                self.report[@"outside_abc_preserved"]=@YES;
+                self.report[@"excluded_abc_preserved"]=@YES;
                 [self.window makeKeyAndOrderFront:nil];
                 [NSApp activateIgnoringOtherApps:YES];
                 [self.window makeFirstResponder:self.text];
@@ -157,12 +168,15 @@ static void Write(NSString *name, NSDictionary *value) {
                     if (![self select:@"com.apple.keylayout.ABC"]) return;
                     [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
                         self.report[@"return_same_field_yielded"]=@YES;
-                        if (![self select:Target]) return;
                         NSTextView *next=[[NSTextView alloc] initWithFrame:self.window.contentView.bounds];
                         next.font=[NSFont systemFontOfSize:20];
                         self.window.contentView=next;self.text=next;
                         [self.window makeFirstResponder:next];
-                        [self later:0.5 action:^{[self recover:YES];}];
+                        [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
+                              deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
+                            self.report[@"return_source_restored"]=@YES;
+                            [self later:0.8 action:^{[self sendKey:0 returning:YES];}];
+                        }];
                     }];
                 }];
             }];
@@ -173,7 +187,7 @@ static void Write(NSString *name, NSDictionary *value) {
     self.report=[@{@"window_opened":@NO,@"posted_key_pairs":@0,@"input_source_selection_attempted":@NO} mutableCopy];
     if (!HaoGouDeveloperScreen()) { [self finish:@"pending_builtin_display"]; return; }
     self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,540,180) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    self.window.title=[Role isEqual:@"fixture"]?@"HT 输入源保持取证":@"HT 名单外输入框";
+    self.window.title=[Role isEqual:@"fixture"]?@"HT 输入源保持取证":@"HT 排除应用输入框";
     self.text=[[NSTextView alloc] initWithFrame:self.window.contentView.bounds];
     self.text.font=[NSFont systemFontOfSize:20];self.window.contentView=self.text;
     if (!HaoGouPlaceDeveloperWindow(self.window)) { [self finish:@"pending_builtin_display"]; return; }
@@ -183,7 +197,7 @@ static void Write(NSString *name, NSDictionary *value) {
         if ([Role isEqual:@"outside"]) {
             if (![self select:@"com.apple.keylayout.ABC"]) return;
             [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
-                self.report[@"outside_abc_preserved"]=@YES;
+                self.report[@"excluded_abc_preserved"]=@YES;
                 [self finish:@"outside_completed"];
             }];
         } else {
@@ -196,12 +210,12 @@ static void Write(NSString *name, NSDictionary *value) {
                 [self waitFor:^BOOL {return Read(@"runtime.json")!=nil;}
                       deadline:NSProcessInfo.processInfo.systemUptime+8 next:^{
                     if (![Read(@"runtime.json")[@"runtime_started"] boolValue]) { [self finish:@"runtime_not_started"]; return; }
-                    [self later:0.3 action:^{[self recover:NO];}];
+                    [self waitForIdle:NSProcessInfo.processInfo.systemUptime+65];
                 }];
             }];
         }
     }];
-    [self later:28 action:^{[self finish:@"frontend_timeout"];}];
+    [self later:105 action:^{[self finish:@"frontend_timeout"];}];
 }
 @end
 

@@ -7,7 +7,7 @@ import Foundation
 private struct FrontendContext: GuardRuntimeContext {
     let source: String
     let directory: URL
-    let fixtureID: String
+    let excludedID: String
     let owner: pid_t? = nil
     let validated = true
     let additionalProtectedPaths: [String] = []
@@ -15,7 +15,7 @@ private struct FrontendContext: GuardRuntimeContext {
 
     func configuration() throws -> InputSourceGuardConfiguration {
         let value = try GuardFileStore.load(directory)
-        guard value.source == source, value.applications == [fixtureID] else { throw GuardError.invalidSession }
+        guard value.source == source, value.excluded == [excludedID] else { throw GuardError.invalidSession }
         return value
     }
 }
@@ -40,7 +40,7 @@ private enum GuardFrontendMain {
                   let source = info["HaoGouGuardTargetSource"] as? String,
                   source == prefix + ".inputmethod.test.pinyin", request["test_source"] as? String == source
             else { throw GuardError.invalidSession }
-            func write(_ name: String, _ value: [String: Any]) throws {
+            nonisolated func write(_ name: String, _ value: [String: Any]) throws {
                 var report = value
                 report["run_id"] = runID
                 report["helper_pid"] = getpid()
@@ -50,9 +50,7 @@ private enum GuardFrontendMain {
             }
             let trusted = AXIsProcessTrusted()
             if mode == "preflight" {
-                var focused: CFTypeRef?
-                let status = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute as CFString, &focused)
-                try write("preflight.json", ["accessibility_trusted": trusted, "ax_status": status.rawValue,
+                try write("preflight.json", ["accessibility_trusted": trusted,
                                              "window_opened": false, "input_source_selection_attempted": false,
                                              "key_events_posted": false])
                 return
@@ -63,28 +61,60 @@ private enum GuardFrontendMain {
             }
             let runtimeDirectory = directory.appendingPathComponent("runtime")
             try FileManager.default.createDirectory(at: runtimeDirectory, withIntermediateDirectories: true)
-            let config = InputSourceGuardConfiguration(schema: 1, enabled: true, applications: [prefix + ".guardfixture"], source: source)
+            let config = InputSourceGuardConfiguration(schema: 2, enabled: true, excluded: [prefix + ".guardoutside"], source: source)
             try JSONEncoder().encode(config).write(to: runtimeDirectory.appendingPathComponent("configuration.json"), options: .atomic)
-            let context = FrontendContext(source: source, directory: runtimeDirectory, fixtureID: prefix + ".guardfixture")
+            let context = FrontendContext(source: source, directory: runtimeDirectory, excludedID: prefix + ".guardoutside")
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
             let runtime = GuardRuntime(session: context)
+            runtime.environment.frontendApplications = [prefix + ".guardfixture", prefix + ".guardoutside"]
             runtime.onFinish = { app.terminate(nil) }
+            let baseline = runtime.environment.activitySnapshot()
+            let resources = HaoGouGuardReadResources()
+            let started = ProcessInfo.processInfo.systemUptime
             do { try runtime.start() }
             catch {
                 try write("runtime.json", ["runtime_started": false, "accessibility_trusted": trusted, "status": "pending_runtime_preconditions"])
                 return
             }
             try write("runtime.json", ["runtime_started": true, "accessibility_trusted": trusted])
-            let started = ProcessInfo.processInfo.systemUptime
+            var idleFinished = false
+            var sourceStayedTarget = runtime.environment.currentSource() == .target
+            let sourceObserver = DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
+            ) { _ in
+                if !idleFinished && runtime.environment.currentSource() != .target { sourceStayedTarget = false }
+            }
             let timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+                let elapsed = ProcessInfo.processInfo.systemUptime - started
+                if !idleFinished {
+                    sourceStayedTarget = sourceStayedTarget && runtime.environment.currentSource() == .target
+                    if elapsed >= 60 {
+                        let activity = runtime.environment.activitySnapshot()
+                        let end = HaoGouGuardReadResources()
+                        let queries = activity.focusQueries - baseline.focusQueries
+                        let subscriptions = activity.applicationSubscriptions - baseline.applicationSubscriptions
+                        let measured = resources.valid == 1 && end.valid == 1
+                        let passed = sourceStayedTarget && queries == 0 && subscriptions == 0 && measured
+                        do {
+                            try write("idle.json", ["passed": passed, "duration_seconds": elapsed,
+                                "source_stayed_target": sourceStayedTarget, "focus_queries": queries,
+                                "application_subscriptions": subscriptions, "resources_measured": measured,
+                                "cpu_seconds": end.cpu_seconds - resources.cpu_seconds,
+                                "phys_footprint_start": resources.phys_footprint,
+                                "phys_footprint_end": end.phys_footprint])
+                        } catch { runtime.finish() }
+                        idleFinished = true
+                    }
+                }
                 let stop = try? JSONSerialization.jsonObject(with: Data(contentsOf: directory.appendingPathComponent("stop.json"))) as? [String: Any]
-                if stop?["run_id"] as? String == runID || kill(owner, 0) != 0 || ProcessInfo.processInfo.systemUptime - started > 45 {
+                if stop?["run_id"] as? String == runID || kill(owner, 0) != 0 || elapsed > 125 {
                     runtime.finish()
                 }
             }
             app.run()
             timer.invalidate()
+            DistributedNotificationCenter.default().removeObserver(sourceObserver)
             runtime.finish()
         } catch { exit(78) }
     }

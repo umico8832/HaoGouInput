@@ -8,9 +8,14 @@ private final class FixtureEnvironment: GuardEnvironment {
     var latency: TimeInterval = 0
     var selections = 0
     var reads = 0
+    var subscriptions = 0
+    var observing = false
 
-    func readFocus(applications: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void) {
+    func stopObservingFocus() { observing = false }
+
+    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void) {
         reads += 1
+        if !observing { subscriptions += 1; observing = true }
         let result = focus
         DispatchQueue.main.asyncAfter(deadline: .now() + latency) { completion(result) }
     }
@@ -28,13 +33,35 @@ enum GuardCoordinatorTests {
     static func main() throws {
         let app = "dev.haogou.fixture"
         let focus = GuardFocus(processID: 123, applicationID: app, token: 1, kind: .editable)
-        let configuration = InputSourceGuardConfiguration(schema: 1, enabled: true, applications: [app])
+        let configuration = InputSourceGuardConfiguration(schema: 2, enabled: true, excluded: ["dev.outside.app"])
         var checks: [String: Bool] = [:]
         func pump(_ duration: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(duration)) }
         func check(_ name: String, _ result: Bool) { precondition(result, name); checks[name] = result }
         func fixture() -> (FixtureEnvironment, GuardCoordinator) {
             let e = FixtureEnvironment(); e.focus = focus
             return (e, GuardCoordinator(environment: e, delay: 0.02))
+        }
+        do {
+            let (e, c) = fixture()
+            e.source = .target
+            try c.configure(configuration)
+            for _ in 0..<1000 { c.refresh() }
+            c.pause(true); c.pause(false); c.suspend(true); c.suspend(false)
+            pump(0.03)
+            check("non_abc_idle_zero_focus_queries", e.reads == 0)
+            check("non_abc_idle_zero_application_subscriptions", e.subscriptions == 0 && !e.observing)
+            e.source = .abc; c.refresh(); pump(0.08)
+            check("abc_restores_then_releases_observer", e.selections == 1 && !e.observing)
+            let reads = e.reads, subscriptions = e.subscriptions
+            for _ in 0..<1000 { c.refresh() }
+            check("restored_idle_zero_additional_activity", e.reads == reads && e.subscriptions == subscriptions)
+            e.source = .abc; c.refresh(); pump(0.04)
+            e.focus = nil; c.refresh(); pump(0.02)
+            e.focus = focus; c.refresh(); pump(0.04)
+            check("return_same_field_yields", e.selections == 1)
+            e.source = .other; c.refresh()
+            check("other_source_cancels_application_subscription", !e.observing)
+            c.stop()
         }
         do {
             let (e, c) = fixture()

@@ -24,7 +24,7 @@ def run(session, executable):
     directory.mkdir(mode=0o700, exist_ok=True)
     config = directory / "configuration.json"
     if config.exists() or config.is_symlink(): raise ValueError("Existing guard configuration must be preserved")
-    contents = json.dumps({"schema": 1, "enabled": False, "applications": []}).encode()
+    contents = json.dumps({"schema": 2, "enabled": False, "excluded": []}).encode()
     config.write_bytes(contents)
     checks = {}
     processes = []

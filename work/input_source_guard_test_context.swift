@@ -46,7 +46,7 @@ struct GuardTestSession: GuardRuntimeContext {
     func configuration() throws -> InputSourceGuardConfiguration {
         let value = try InputSourceGuardConfiguration.decode(
             Self.readRegularFile(directory.appendingPathComponent("configuration.json"), limit: 32_768))
-        guard Set(value.applications).isSubset(of: [fixtureID]), value.source == nil || value.source == source else { throw GuardError.invalidConfiguration }
+        guard Set(value.excluded).isSubset(of: [fixtureID]), value.source == nil || value.source == source else { throw GuardError.invalidConfiguration }
         return value
     }
 }

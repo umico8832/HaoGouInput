@@ -58,6 +58,21 @@ def run():
             checks["changed_helper_invalidates_stale_proof"] = json.loads(proof.read_text())["passed"] is None
     finally:
         subprocess.run(["/usr/bin/trash", "-s", temporary], check=True, capture_output=True)
+    idle = {"passed": True, "source_stayed_target": True, "resources_measured": True,
+            "duration_seconds": 60, "focus_queries": 0, "application_subscriptions": 0,
+            "cpu_seconds": 0.02, "phys_footprint_start": 1000, "phys_footprint_end": 1100}
+    client = dict(passed=True, restore_chinese_committed=True, application_switch_verified=True,
+                  same_field_yielded=True, excluded_abc_preserved=True, return_same_field_yielded=True,
+                  source_restored=True, return_source_restored=True, posted_key_pairs=14,
+                  actual_text="美国", return_actual_text="美国", marked_text=False, return_marked_text=False)
+    preflight = {"accessibility_trusted": True}
+    runtime = {"runtime_started": True, "accessibility_trusted": True}
+    checks["complete_synthetic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, idle)
+    for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "return_source_restored"]:
+        checks[field + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{field: False}), idle)
+    checks["idle_evidence_required"] = not frontend.evidence_passed(preflight, runtime, client)
+    checks["idle_query_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, focus_queries=1))
+    checks["idle_subscription_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, application_subscriptions=1))
     checks["partial_evidence_cannot_pass"] = not frontend.evidence_passed({"accessibility_trusted": True}, {"runtime_started": True}, {"passed": True})
     if not all(checks.values()):
         raise RuntimeError("Frontend safety checks failed: " + json.dumps(checks))

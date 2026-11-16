@@ -43,7 +43,24 @@ enum GuardSandboxTests {
             networkDenied = sent < 0 && (errno == EPERM || errno == EACCES)
             close(socketFD)
         }
-        let checks = ["own_configuration_first_creation_allowed": true,"own_configuration_read_write_allowed": loaded == .disabled,
+        func cpuTime() -> Double {
+            var sample = timespec()
+            precondition(clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &sample) == 0)
+            return Double(sample.tv_sec) + Double(sample.tv_nsec) / 1e9
+        }
+        let referenceStart = cpuTime()
+        let resourcesStart = HaoGouGuardReadResources()
+        var checksum = 0
+        while cpuTime() - referenceStart < 0.1 {
+            for value in 1...1000 { checksum &+= value }
+        }
+        let resourcesEnd = HaoGouGuardReadResources()
+        let referenceElapsed = cpuTime() - referenceStart
+        let measuredCPU = resourcesEnd.cpu_seconds - resourcesStart.cpu_seconds
+        let checks = ["resource_reads_allowed_in_guard_sandbox": resourcesStart.valid == 1 && resourcesEnd.valid == 1,
+                      "resource_phys_footprint_is_positive": resourcesStart.phys_footprint > 0 && resourcesEnd.phys_footprint > 0,
+                      "resource_cpu_seconds_match_process_clock": checksum > 0 && measuredCPU >= 0.08 && abs(measuredCPU - referenceElapsed) < 0.02,
+"own_configuration_first_creation_allowed": true,"own_configuration_read_write_allowed": loaded == .disabled,
                       "synthetic_dictionary_read_denied": denied, "ancestor_metadata_allowed": metadata,
                       "repeated_runtime_uses_existing_sandbox": true, "network_outbound_denied": networkDenied]
         precondition(checks.values.allSatisfy { $0 })

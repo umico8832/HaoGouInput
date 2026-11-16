@@ -3,7 +3,8 @@ import Foundation
 enum GuardReadPurpose { case context, verification }
 
 protocol GuardEnvironment: AnyObject {
-    func readFocus(applications: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void)
+    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void)
+    func stopObservingFocus()
     func currentSource() -> InputSourceGuardPolicy.Source
     func targetAvailable() -> Bool
     func selectTarget() -> Bool
@@ -44,11 +45,16 @@ final class GuardCoordinator {
 
     func refresh() {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard policy.configuration.enabled, policy.state != .paused else { return }
+        guard policy.configuration.enabled, policy.state != .paused, environment.currentSource() == .abc else {
+            cancel()
+            policy.updateFocus(nil)
+            return
+        }
         refreshRevision &+= 1
         let revision = refreshRevision
-        environment.readFocus(applications: Set(policy.configuration.applications), purpose: .context) { [weak self] focus in
+        environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .context) { [weak self] focus in
             guard let self, self.refreshRevision == revision else { return }
+            guard self.environment.currentSource() == .abc else { self.refresh(); return }
             let oldRevision = self.policy.revision
             self.policy.updateFocus(focus)
             if oldRevision != self.policy.revision {
@@ -67,6 +73,7 @@ final class GuardCoordinator {
 
     private func cancel() {
         refreshRevision &+= 1
+        environment.stopObservingFocus()
         pending?.cancel()
         pending = nil
     }
@@ -83,7 +90,7 @@ final class GuardCoordinator {
     private func verifyAndSelect(_ request: GuardRestoreRequest) {
         guard policy.configuration.enabled, policy.state == .pending else { return }
         guard policy.permits(request, freshFocus: policy.focus, source: environment.currentSource()) else { return }
-        environment.readFocus(applications: Set(policy.configuration.applications), purpose: .verification) { [weak self] focus in
+        environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .verification) { [weak self] focus in
             guard let self else { return }
             guard self.policy.configuration.enabled, self.policy.state == .pending else { return }
             guard self.environment.targetAvailable(),
@@ -95,6 +102,7 @@ final class GuardCoordinator {
             let selected = self.environment.selectTarget()
             self.policy.completed(request, selected: selected)
             self.pending = nil
+            if self.environment.currentSource() != .abc { self.refresh() }
         }
     }
 }

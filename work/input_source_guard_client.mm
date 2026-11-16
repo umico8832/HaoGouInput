@@ -66,11 +66,11 @@ BOOL HaoGouGuardConfigurationEnabled(NSString *profile,NSString *source) {
     if (![value isKindOfClass:NSDictionary.class]) return NO;
     id enabled=value[@"enabled"],schema=value[@"schema"];
     if (![enabled isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)enabled)!=CFBooleanGetTypeID() || ![enabled boolValue] ||
-        ![schema isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)schema)==CFBooleanGetTypeID() || [schema compare:@1]!=NSOrderedSame ||
-        ![value[@"source"] isEqual:source] || ![value[@"applications"] isKindOfClass:NSArray.class]) return NO;
-    if (![[NSSet setWithArray:@[@"schema",@"enabled",@"applications",@"source"]] isEqualToSet:[NSSet setWithArray:value.allKeys]]) return NO;
-    NSArray *applications=value[@"applications"];
-    if (!applications.count || applications.count>64 || [NSSet setWithArray:applications].count!=applications.count) return NO;
+        ![schema isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)schema)==CFBooleanGetTypeID() || [schema compare:@2]!=NSOrderedSame ||
+        ![value[@"source"] isEqual:source] || ![value[@"excluded"] isKindOfClass:NSArray.class]) return NO;
+    if (![[NSSet setWithArray:@[@"schema",@"enabled",@"excluded",@"source"]] isEqualToSet:[NSSet setWithArray:value.allKeys]]) return NO;
+    NSArray *applications=value[@"excluded"];
+    if (applications.count>64 || [NSSet setWithArray:applications].count!=applications.count) return NO;
     for (id application in applications) if (![application isKindOfClass:NSString.class] || [application length]>255 ||
         [application rangeOfString:@"^[A-Za-z0-9][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+$" options:NSRegularExpressionSearch].location==NSNotFound) return NO;
     return YES;
