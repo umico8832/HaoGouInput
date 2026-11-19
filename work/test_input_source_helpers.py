@@ -1,20 +1,118 @@
 import json
+from contextlib import nullcontext
 from pathlib import Path
 import subprocess
 import tempfile
 import uuid
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import project
+import accept_keyboard
 import test_input_source
 from app_update import inventory
 
 
-def run():
+def keyboard_tooling_checks():
     checks = {}
+    with tempfile.TemporaryDirectory(prefix="keyboard-tool-tests-", dir=project.ROOT / "build") as temporary:
+        root = Path(temporary)
+        profile = root / "profile"
+        profile.mkdir()
+        session = SimpleNamespace(root=root, profile=profile, app=root / "HaoGouInput.app", foreground=True,
+                                  bundle_id="dev.ht999t.inputmethod.test", source_id="dev.ht999t.inputmethod.test.pinyin",
+                                  check_isolation=Mock(return_value={"passed": True}))
+        with patch("sys.argv", ["accept_keyboard.py", "--session", str(root)]), \
+             patch.object(accept_keyboard.TestSession, "load", return_value=session), \
+             patch.object(accept_keyboard.deploy, "current_source", return_value="com.apple.keylayout.ABC"), \
+             patch.object(accept_keyboard.test_input_source, "register", return_value={"available": False}) as register, \
+             patch.object(accept_keyboard.test_input_source, "enable", return_value={"ready": False}) as enable, \
+             patch.object(accept_keyboard.test_input_source, "restore_source") as restore, \
+             patch.object(accept_keyboard.test_input_source, "stop", return_value={"removed": True}) as stop, \
+             patch.object(accept_keyboard.test_input_source, "running_input_method") as start, \
+             patch.object(accept_keyboard.subprocess, "run") as command:
+            accept_keyboard.main()
+            result = json.loads((root / "keyboard.json").read_text())
+            checks["missing_source_stays_pending_without_launch_or_keys"] = result["passed"] is None and result["status"] == "pending_system_registration" and not any(mock.called for mock in [enable, start, command])
+            checks["pending_registration_is_cleaned_up"] = restore.called and stop.called
+            register.return_value = {"available": True}
+            accept_keyboard.main()
+            result = json.loads((root / "keyboard.json").read_text())
+            checks["unready_mode_never_opens_window_or_sends_keys"] = result["status"] == "pending_system_enablement" and not result["window_opened"] and not result["key_events_posted"] and not start.called and not command.called
+            enable.return_value = {"ready": True}
+            command.side_effect = subprocess.CalledProcessError(1, ["synthetic compiler"])
+            restore.reset_mock()
+            stop.reset_mock()
+            try:
+                accept_keyboard.main()
+            except SystemExit as error:
+                checks["compiler_failure_is_reported_and_cleaned_up"] = error.code == 1 and restore.called and stop.called and not start.called
+            result = json.loads((root / "keyboard.json").read_text())
+            checks["compiler_failure_cannot_reuse_previous_pass"] = result["passed"] is False and result["status"] == "failed" and result["level"] == "L1"
+            def unavailable_client(arguments, **kwargs):
+                if arguments[0] != "xcrun":
+                    (root / "keyboard.json").write_text(json.dumps({"status": "isolated input source unavailable", "passed": False, "window_opened": False}))
+            command.side_effect = unavailable_client
+            start.return_value = nullcontext({"alive_through_test": True})
+            accept_keyboard.main()
+            result = json.loads((root / "keyboard.json").read_text())
+            checks["client_discovery_failure_remains_pending_without_l2_pass"] = result["status"] == "pending_system_enablement" and result["passed"] is None and result["level"] == "L1" and not result["window_opened"] and not result["key_events_posted"]
+            def crashed_client(arguments, **kwargs):
+                if arguments[0] != "xcrun":
+                    raise subprocess.CalledProcessError(-5, arguments)
+            command.side_effect = crashed_client
+            start.return_value = nullcontext({"alive_through_test": True})
+            try:
+                accept_keyboard.main()
+            except SystemExit:
+                pass
+            result = json.loads((root / "keyboard.json").read_text())
+            checks["client_crash_preserves_unknown_window_and_event_state"] = result["passed"] is False and result["probe_started"] and result["window_opened"] is None and result["key_events_posted"] is None
+    return checks
+
+
+def run():
+    checks = keyboard_tooling_checks()
+    session = SimpleNamespace(foreground=True, bundle_id="dev.ht999t.inputmethod.test",
+                              source_id="dev.ht999t.inputmethod.test.pinyin", validate=lambda: None)
+    missing = {"ready": False, "properties_before": [], "properties_after": []}
+    ready = {"ready": True, "mode_enabled": True, "select_capable": True, "parent_enabled": False}
+    with patch.object(test_input_source.subprocess, "check_output", side_effect=[json.dumps(missing), json.dumps(ready)]) as query, \
+         patch.object(test_input_source, "install_registration_copy", return_value=Path("/synthetic/owned-registration.app")) as install, \
+         patch.object(test_input_source.time, "monotonic", side_effect=[0, 1]), \
+         patch.object(test_input_source.time, "sleep"):
+        result = test_input_source.enable(session)
+        checks["registration_visibility_retry_preserves_initial_evidence"] = result["ready"] and result["discovery_attempts"] == [missing, ready]
+        checks["missing_sources_register_in_the_consuming_process"] = query.call_args.args[0][-2:] == ["register", "/synthetic/owned-registration.app"] and install.call_args.args == (session,)
+    with patch.object(test_input_source.subprocess, "check_output", return_value=json.dumps(missing)) as query, \
+         patch.object(test_input_source.time, "monotonic", side_effect=[0, 6]), \
+         patch.object(test_input_source.time, "sleep") as sleep:
+        result = test_input_source.enable(session)
+        checks["discovery_deadline_stops_without_keys_or_selection"] = not result["ready"] and query.call_count == 1 and not sleep.called
     with tempfile.TemporaryDirectory(prefix="input-guard-tooling-", dir=project.ROOT / "private") as temporary:
         root = Path(temporary)
+        startup_session = SimpleNamespace(foreground=True, bundle_id="dev.ht999t.inputmethod.test", root=root)
+        process = Mock(pid=12345)
+        process.poll.return_value = None
+        with patch.object(test_input_source, "install_registration_copy", return_value=root / "registered.app"), \
+             patch.object(test_input_source.subprocess, "Popen", return_value=process), \
+             patch.object(test_input_source.subprocess, "check_output", return_value="false\n"), \
+             patch("test_session.stop_process") as stop:
+            try:
+                with test_input_source.running_input_method(startup_session):
+                    raise AssertionError("unready input method was yielded")
+            except RuntimeError:
+                checks["unready_input_method_is_stopped_before_frontend"] = stop.call_args.args == (process,)
+        with patch.object(test_input_source, "install_registration_copy", return_value=root / "registered.app"), \
+             patch.object(test_input_source.subprocess, "Popen", return_value=process), \
+             patch.object(test_input_source.subprocess, "check_output", return_value="true\n"), \
+             patch("test_session.stop_process") as stop:
+            try:
+                with test_input_source.running_input_method(startup_session) as startup:
+                    checks["startup_evidence_requires_finished_launching"] = startup["finished_launching"] and startup["started_by_controller"]
+                    raise RuntimeError("synthetic client failure")
+            except RuntimeError:
+                checks["client_failure_stops_owned_input_process"] = stop.call_args.args == (process,)
         app = root / "HaoGouTestHT999.app"
         session = SimpleNamespace(root=root, source_id="dev.ht999t.inputmethod.test.pinyin")
         marker = root / "registration-copy.json"

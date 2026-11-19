@@ -1,9 +1,11 @@
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import plistlib
 import shlex
+import shutil
 import subprocess
 import time
 import uuid
@@ -97,6 +99,15 @@ def refresh_clients(session):
         raise ValueError("Client refresh requires unchanged helper and input-method sources")
     helper = helper_app(session)
     helper_before = inventory(helper)
+    import test_input_source
+    registered = test_input_source.registration_path(session)
+    if registered.exists():
+        test_input_source.install_registration_copy(session)
+        if test_input_source.current_source() == session.source_id:
+            raise ValueError("Cannot refresh clients while their test input source is selected")
+        for line in subprocess.check_output(["ps", "-axo", "comm="], text=True).splitlines():
+            if line.strip().startswith(str(registered / "Contents/MacOS") + "/"):
+                raise ValueError("Cannot refresh the registration copy while its input method is running")
     for name in ["GuardFixture.app", "GuardOutside.app"]:
         app = helper.parent / name
         binary = app / "Contents/MacOS/GuardFrontendClient"
@@ -105,11 +116,18 @@ def refresh_clients(session):
                         "-o", str(binary)], check=True, capture_output=True, text=True)
         sign(app)
     sign(session.app)
+    if registered.exists():
+        for name in ["GuardFixture.app", "GuardOutside.app"]:
+            shutil.copytree(helper.parent / name, registered / "Contents/Helpers" / name, dirs_exist_ok=True)
+        sign(registered)
+        if inventory(registered) != inventory(session.app) or inventory(registered / "Contents/Helpers/HaoGouGuardFrontend.app") != helper_before:
+            raise RuntimeError("Refreshed registration clients differ or changed the authorized helper")
+        write_json(session.root / "registration-copy.json", {"path": str(registered), "hashes": inventory(registered)})
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)], check=True, capture_output=True)
     if inventory(helper) != helper_before or source_hashes() != current:
         raise RuntimeError("Authorized helper or sources changed during client refresh")
     record = {"changed_sources": sorted(changed), "authorized_helper_unchanged": True,
-              "authorized_helper_hashes": helper_before}
+              "authorized_helper_hashes": helper_before, "registration_clients_refreshed": registered.exists()}
     write_json(data_directory(session) / "tools.json",
                {"source_hashes": current, "app_hashes": inventory(session.app), "client_refresh": record})
     return record
@@ -145,8 +163,8 @@ def stop_app(app):
                 pass
 
 
-def evidence_passed(preflight, runtime, client, idle=None):
-    return (guard_build.idle_evidence_valid(idle) and preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
+def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False):
+    return (not diagnostic and guard_build.idle_evidence_valid(idle) and preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
             client.get("restore_chinese_committed") is True and client.get("application_switch_verified") is True and
             client.get("same_field_yielded") is True and client.get("excluded_abc_preserved") is True and
@@ -156,7 +174,7 @@ def evidence_passed(preflight, runtime, client, idle=None):
             client.get("marked_text") is False and client.get("return_marked_text") is False)
 
 
-def run(session, pending_only=False):
+def run(session, pending_only=False, trace_input_method=False):
     DIRECTORY.mkdir(parents=True, exist_ok=True)
     write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
     if not session.foreground:
@@ -171,6 +189,7 @@ def run(session, pending_only=False):
     helper = helper_app(session)
     result = {"status": "failed", "passed": False, "level": "L1", "session": str(session.root),
               "run_id": run_id, "test_source": session.source_id, "formal_profile_used": False,
+              "diagnostic_mode": trace_input_method,
               "production_programs_modified": False, "window_opened": False, "key_events_posted": False,
               "input_source_selection_attempted": False, "restore_chinese_committed": False,
               "application_switch_verified": False, "source_hashes": manifest["source_hashes"],
@@ -185,6 +204,7 @@ def run(session, pending_only=False):
     original_source = None
     clients = [helper.parent / name for name in ["GuardFixture.app", "GuardOutside.app"]]
     client_process = None
+    input_stack = ExitStack()
     try:
         process = launch(helper)
         preflight = read_response(directory / "preflight.json", run_id, process)
@@ -213,6 +233,7 @@ def run(session, pending_only=False):
         if not result["enablement"]["ready"]:
             result.update(status="pending_system_enablement", passed=None)
             return result
+        result["input_method_startup"] = input_stack.enter_context(test_input_source.running_input_method(session, trace=trace_input_method))
         request["mode"] = "runtime"
         write_json(directory / "request.json", request)
         result.update(level="L2", window_opened=None, input_source_selection_attempted=None)
@@ -241,8 +262,8 @@ def run(session, pending_only=False):
         result["idle"] = idle
         helper_live = process.poll() is None
         unchanged = source_hashes() == manifest["source_hashes"] and inventory(session.app) == manifest["app_hashes"]
-        passed = evidence_passed(preflight, runtime, client, idle) and helper_live and unchanged and client_process.returncode == 0
-        result.update(passed=passed, status="completed" if passed else "failed_frontend",
+        passed = evidence_passed(preflight, runtime, client, idle, diagnostic=trace_input_method) and helper_live and unchanged and client_process.returncode == 0
+        result.update(passed=passed, status="diagnostic_only" if trace_input_method else ("completed" if passed else "failed_frontend"),
                       restore_chinese_committed=passed and client["restore_chinese_committed"],
                       application_switch_verified=passed and client["application_switch_verified"],
                       helper_alive_through_test=helper_live, sources_unchanged=unchanged)
@@ -272,6 +293,10 @@ def run(session, pending_only=False):
                 client_process.wait(5)
             if original_source:
                 test_input_source.restore_source(session, original_source)
+            input_stack.close()
+            if result.get("passed") is True and result["input_method_startup"].get("alive_through_test") is not True:
+                result.update(status="failed_input_method_exit", passed=False,
+                              restore_chinese_committed=False, application_switch_verified=False)
             result["registration_cleanup"] = test_input_source.stop(session)
         trace_path = directory / "trace.json"
         try:
@@ -296,6 +321,7 @@ def main():
     parser.add_argument("--session", help="复用会话及已签名辅助程序")
     parser.add_argument("--pending-only", action="store_true", help="仅检查权限，即使已授权也不进入前台")
     parser.add_argument("--refresh-clients", action="store_true", help="只刷新测试客户端，保持授权辅助程序原样")
+    parser.add_argument("--trace-input-method", action="store_true", help="仅诊断隔离引擎接收状态，不生成通过资格")
     args = parser.parse_args()
     if args.refresh_clients and (not args.session or args.pending_only):
         parser.error("--refresh-clients requires --session and cannot run preflight")
@@ -310,7 +336,7 @@ def main():
     if args.refresh_clients:
         print(json.dumps(refresh_clients(session), ensure_ascii=False, indent=2))
         return 0
-    result = run(session, pending_only=args.pending_only)
+    result = run(session, pending_only=args.pending_only, trace_input_method=args.trace_input_method)
     print(json.dumps({key: value for key, value in result.items() if key != "source_hashes"}, ensure_ascii=False, indent=2))
     return 1 if result["passed"] is False else 0
 

@@ -7,6 +7,9 @@ static IMP ActivateOriginal;
 static IMP HandleOriginal;
 static NSMutableArray *States;
 static unsigned long Activations, Events, Consumed;
+static IMP ServerAllocOriginal, ServerInitOriginal;
+static NSString *ServerName, *ServerBundle;
+static BOOL ServerCreated;
 
 static id Object(id target, const char *selector) {
     return ((id(*)(id,SEL))objc_msgSend)(target,sel_registerName(selector));
@@ -29,6 +32,9 @@ static void WriteState(NSString *phase) {
             @"autoEnStatus":@(Integer(status,"autoEnStatus")),
             @"events_received":@(Events), @"events_consumed":@(Consumed), @"activations":@(Activations)
         }];
+        state[@"server_name"]=ServerName ?: @"";
+        state[@"server_bundle"]=ServerBundle ?: @"";
+        state[@"server_created"]=@(ServerCreated);
         for (NSString *key in @[@"keyEnCnSwitch",@"keyEnglishInputSwitch",@"keyAutoEngMode",@"keyPressValue"]) {
             id value=((id(*)(id,SEL,id))objc_msgSend)(config,sel_registerName("objectForKey:"),key);
             if ([value isKindOfClass:[NSString class]] || [value isKindOfClass:[NSNumber class]]) state[key]=value;
@@ -51,7 +57,31 @@ static BOOL TraceHandleEvent(id self, SEL selector, NSEvent *event, id client) {
     WriteState(@"event");
     return handled;
 }
+static id TraceServerInit(id self,SEL selector,NSString *name,NSString *bundle) {
+    ServerName=[name copy];ServerBundle=[bundle copy];
+    id result=((id(*)(id,SEL,id,id))ServerInitOriginal)(self,selector,name,bundle);
+    ServerCreated=result!=nil;
+    WriteState(@"server_initialized");
+    return result;
+}
+static id TraceServerAlloc(id self,SEL selector) {
+    id instance=((id(*)(id,SEL))ServerAllocOriginal)(self,selector);
+    Class concrete=object_getClass(instance);
+    SEL initialize=sel_registerName("initWithName:bundleIdentifier:");
+    Method method=class_getInstanceMethod(concrete,initialize);
+    if (method && !ServerInitOriginal) {
+        ServerInitOriginal=method_getImplementation(method);
+        class_replaceMethod(concrete,initialize,(IMP)TraceServerInit,method_getTypeEncoding(method));
+    }
+    return instance;
+}
 __attribute__((constructor)) static void InstallTrace(void) {
+    Class server=objc_getClass("IMKServer");
+    Method allocation=class_getClassMethod(server,@selector(alloc));
+    if (allocation) {
+        ServerAllocOriginal=method_getImplementation(allocation);
+        class_replaceMethod(object_getClass(server),@selector(alloc),(IMP)TraceServerAlloc,method_getTypeEncoding(allocation));
+    }
     Class cls=objc_getClass("SogouInputController");
     ActivateOriginal=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("activateServer:")),(IMP)Activate);
     HandleOriginal=method_setImplementation(class_getInstanceMethod(cls,sel_registerName("handleEvent:client:")),(IMP)TraceHandleEvent);

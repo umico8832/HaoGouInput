@@ -1,14 +1,53 @@
 import json
+from contextlib import contextmanager
+import os
 from pathlib import Path
 import plistlib
 import re
 import subprocess
+import time
 
 from app_update import inventory
 from deploy import current_source
 
 
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+@contextmanager
+def running_input_method(session, trace=False):
+    from test_session import stop_process
+    if not session.foreground or not re.fullmatch(r"dev\.ht[0-9]{3}t\.inputmethod\.test", session.bundle_id):
+        raise ValueError("Input-method startup is restricted to foreground HT identities")
+    installed = install_registration_copy(session)
+    executable = installed / "Contents/MacOS/HaoGouInput"
+    environment = dict(os.environ, HAOGOU_TEST_QUIET_STARTUP="1")
+    if trace:
+        environment.update(DYLD_INSERT_LIBRARIES=str(session.compile_probe("keyboard-trace.dylib", ["frontend_trace.mm"])),
+                           SGOFF_FRONTEND_REPORT=str(session.root / "keyboard-input-method.json"))
+    with (session.root / "frontend-input-method.log").open("wb") as log:
+        process = subprocess.Popen([str(executable)], env=environment, cwd=executable.parent,
+                                   stdout=log, stderr=log, start_new_session=True)
+    try:
+        code = '''import AppKit
+let pid=pid_t(CommandLine.arguments[1])!,path=CommandLine.arguments[2],bundle=CommandLine.arguments[3]
+let deadline=Date().addingTimeInterval(5)
+var ready=false
+while Date()<deadline {
+ if let app=NSRunningApplication(processIdentifier:pid),!app.isTerminated,
+    app.executableURL?.path==path,app.bundleIdentifier==bundle,app.isFinishedLaunching {ready=true;break}
+ RunLoop.current.run(until:Date().addingTimeInterval(0.05))
+}
+print(ready ? "true":"false")'''
+        ready = subprocess.check_output(["xcrun", "swift", "-e", code, str(process.pid), str(executable), session.bundle_id], text=True).strip() == "true"
+        if not ready or process.poll() is not None:
+            raise RuntimeError("Isolated input method did not finish launching")
+        startup = {"pid": process.pid, "finished_launching": ready, "executable": str(executable),
+                   "started_by_controller": True, "diagnostic_trace": trace}
+        yield startup
+        startup["alive_through_test"] = process.poll() is None
+    finally:
+        stop_process(process)
 
 
 def third_party_registration(session, action):
@@ -107,8 +146,18 @@ def enable(session):
     session.validate()
     code = '''import Carbon;import Foundation
 let bundle=CommandLine.arguments[1],id=CommandLine.arguments[2]
-func list()->[TISInputSource]{TISCreateInputSourceList([kTISPropertyBundleID as String:bundle] as CFDictionary,true)?.takeRetainedValue() as? [TISInputSource] ?? []}
 func value(_ s:TISInputSource,_ key:CFString)->AnyObject?{guard let p=TISGetInputSourceProperty(s,key) else{return nil};return Unmanaged<AnyObject>.fromOpaque(p).takeUnretainedValue()}
+func list()->[TISInputSource]{
+ var rows=[TISInputSource](),seen=Set<String>()
+ let filters=[[kTISPropertyBundleID as String:bundle],[kTISPropertyInputSourceID as String:bundle],[kTISPropertyInputSourceID as String:id]]
+ for filter in filters {
+  for s in TISCreateInputSourceList(filter as CFDictionary,true)?.takeRetainedValue() as? [TISInputSource] ?? [] {
+   guard let identity=value(s,kTISPropertyInputSourceID) as? String,[bundle,id].contains(identity),seen.insert(identity).inserted else {continue}
+   rows.append(s)
+  }
+ }
+ return rows
+}
 func snapshot()->[[String:Any]] {list().map{s in
  var row=[String:Any]()
  let keys:[(String,CFString)]=[("id",kTISPropertyInputSourceID),("bundle_id",kTISPropertyBundleID),("type",kTISPropertyInputSourceType),("mode_id",kTISPropertyInputModeID),("enabled",kTISPropertyInputSourceIsEnabled),("enable_capable",kTISPropertyInputSourceIsEnableCapable),("select_capable",kTISPropertyInputSourceIsSelectCapable),("selected",kTISPropertyInputSourceIsSelected)]
@@ -117,7 +166,12 @@ func snapshot()->[[String:Any]] {list().map{s in
 }}
 let before=snapshot()
 var statuses=[Int32]()
-if CommandLine.arguments[3] == "enable" {
+var registrationStatus:Int32?
+if CommandLine.arguments[3] == "register" {
+ registrationStatus=TISRegisterInputSource(URL(fileURLWithPath:CommandLine.arguments[4]) as CFURL)
+ RunLoop.current.run(until:Date().addingTimeInterval(0.2))
+}
+if CommandLine.arguments[3] != "observe" {
 for source in list() where value(source,kTISPropertyInputSourceID) as? String == bundle {statuses.append(TISEnableInputSource(source))}
 RunLoop.current.run(until:Date().addingTimeInterval(0.2))
 for source in list() where value(source,kTISPropertyInputSourceID) as? String == id {statuses.append(TISEnableInputSource(source))}
@@ -127,12 +181,23 @@ let all=list(),parent=all.first{value($0,kTISPropertyInputSourceID) as? String =
 let parentEnabled=parent.flatMap{value($0,kTISPropertyInputSourceIsEnabled) as? Bool} ?? false
 let modeEnabled=mode.flatMap{value($0,kTISPropertyInputSourceIsEnabled) as? Bool} ?? false
 let selectable=mode.flatMap{value($0,kTISPropertyInputSourceIsSelectCapable) as? Bool} ?? false
-print(String(data:try JSONSerialization.data(withJSONObject:["ready":parentEnabled && modeEnabled && selectable,"parent_enabled":parentEnabled,"mode_enabled":modeEnabled,"select_capable":selectable,"enable_statuses":statuses,"properties_before":before,"properties_after":snapshot()]),encoding:.utf8)!)'''
+print(String(data:try JSONSerialization.data(withJSONObject:["ready":modeEnabled && selectable,"parent_enabled":parentEnabled,"mode_enabled":modeEnabled,"select_capable":selectable,"enable_statuses":statuses,"registration_status":registrationStatus.map{$0 as Any} ?? NSNull(),"properties_before":before,"properties_after":snapshot()]),encoding:.utf8)!)'''
     def query(action):
-        return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, session.bundle_id, session.source_id, action], text=True))
+        path = str(install_registration_copy(session)) if action == "register" else ""
+        return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, session.bundle_id, session.source_id, action, path], text=True))
+    deadline = time.monotonic() + 5
+    attempts = []
+    re_registered = False
     result = query("observe")
-    if not result["ready"]:
-        result = query("enable")
+    while True:
+        attempts.append(dict(result))
+        if result["ready"] or time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+        action = "register" if not re_registered and not result["properties_after"] else "enable"
+        re_registered |= action == "register"
+        result = query(action)
+    result["discovery_attempts"] = attempts
     return result
 
 

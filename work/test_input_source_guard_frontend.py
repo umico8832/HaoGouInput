@@ -2,11 +2,14 @@ import json
 from pathlib import Path
 import tempfile
 import subprocess
+import shutil
 from unittest.mock import Mock, patch
 
 import build_input_source_guard
 import project
 import run_input_source_guard_frontend as frontend
+import test_input_source
+from app_update import inventory
 
 
 def run():
@@ -77,6 +80,7 @@ def run():
     preflight = {"accessibility_trusted": True}
     runtime = {"runtime_started": True, "accessibility_trusted": True}
     checks["complete_synthetic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, idle)
+    checks["instrumented_diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, idle, diagnostic=True)
     for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "return_source_restored"]:
         checks[field + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{field: False}), idle)
     checks["idle_evidence_required"] = not frontend.evidence_passed(preflight, runtime, client)
@@ -88,6 +92,7 @@ def run():
     updated = dict(initial, **{"run_input_source_guard_frontend.py": "new", "input_source_guard_frontend_probe.m": "new"})
     with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
          patch.object(frontend, "source_hashes", return_value=updated), \
+         patch("test_input_source.registration_path", return_value=Path("/synthetic/absent-registration.app")), \
          patch.object(frontend, "inventory", return_value={"synthetic": "unchanged"}), \
          patch.object(frontend.subprocess, "run"), patch.object(frontend, "sign") as sign, \
          patch.object(frontend, "write_json"):
@@ -101,6 +106,47 @@ def run():
             frontend.refresh_clients(session)
         except ValueError:
             checks["helper_source_change_rejects_client_refresh"] = not command.called
+    with tempfile.TemporaryDirectory(prefix="guard-client-refresh-", dir=project.ROOT / "build") as temporary:
+        root = Path(temporary)
+        session = Mock(root=root, app=root / "HaoGouInput.app", data_root=root,
+                       source_id="dev.ht999t.inputmethod.test.pinyin")
+        helper = frontend.helper_app(session)
+        helper.mkdir(parents=True)
+        (helper / "authorized-helper").write_text("synthetic authorized program and signature")
+        for name in ["GuardFixture.app", "GuardOutside.app"]:
+            binary = helper.parent / name / "Contents/MacOS/GuardFrontendClient"
+            binary.parent.mkdir(parents=True)
+            binary.write_text("old synthetic client")
+        registered = root / "registered.app"
+        shutil.copytree(session.app, registered)
+        before = inventory(helper)
+        def compile_fixture(command, **kwargs):
+            if "-o" in command:
+                Path(command[command.index("-o") + 1]).write_text("new synthetic client")
+        with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
+             patch.object(frontend, "source_hashes", return_value=updated), \
+             patch.object(test_input_source, "registration_path", return_value=registered), \
+             patch.object(test_input_source, "install_registration_copy", return_value=registered), \
+             patch.object(test_input_source, "current_source", return_value="com.apple.keylayout.ABC") as current, \
+             patch.object(frontend.subprocess, "check_output", return_value="") as processes, \
+             patch.object(frontend.subprocess, "run", side_effect=compile_fixture) as command, \
+             patch.object(frontend, "sign") as sign, patch.object(frontend, "write_json") as write:
+            refreshed = frontend.refresh_clients(session)
+            checks["registered_clients_match_refreshed_original"] = inventory(registered) == inventory(session.app) and refreshed["registration_clients_refreshed"]
+            checks["registered_authorized_helper_preserved"] = inventory(registered / "Contents/Helpers/HaoGouGuardFrontend.app") == before and all(call.args[0].name != "HaoGouGuardFrontend.app" for call in sign.call_args_list)
+            checks["registration_marker_tracks_verified_copy"] = write.call_args_list[0].args == (root / "registration-copy.json", {"path": str(registered), "hashes": inventory(registered)})
+            current.return_value = session.source_id
+            command.reset_mock()
+            try:
+                frontend.refresh_clients(session)
+            except ValueError:
+                checks["selected_registration_copy_cannot_be_refreshed"] = not command.called
+            current.return_value = "com.apple.keylayout.ABC"
+            processes.return_value = str(registered / "Contents/MacOS/HaoGouInput") + "\n"
+            try:
+                frontend.refresh_clients(session)
+            except ValueError:
+                checks["running_registration_copy_cannot_be_refreshed"] = not command.called
     if not all(checks.values()):
         raise RuntimeError("Frontend safety checks failed: " + json.dumps(checks))
     return {"passed": True, "checks": checks, "level": "L1", "scope": "synthetic safety paths; no windows, registration, input selection or keyboard events"}

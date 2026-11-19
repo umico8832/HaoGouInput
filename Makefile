@@ -17,7 +17,7 @@ release:
 	$(MAKE) package
 
 accept:
-	$(DEV_RUN) python3 work/accept_keyboard.py
+	$(DEV_RUN) python3 work/accept_keyboard.py $(if $(SESSION),--session "$(SESSION)")
 
 status:
 	python3 work/status.py

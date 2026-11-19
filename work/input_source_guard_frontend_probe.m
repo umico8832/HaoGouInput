@@ -8,6 +8,23 @@ static NSRunningApplication *OriginalApplication;
 static AXUIElementRef OriginalWindow;
 static pid_t OwnerPID;
 
+static OSStatus PostKey(UInt32 code, UniChar character, BOOL down) {
+    EventRef event=NULL;
+    OSStatus status=CreateEvent(NULL,kEventClassKeyboard,down?kEventRawKeyDown:kEventRawKeyUp,
+        GetCurrentEventTime(),kEventAttributeUserEvent,&event);
+    if (status!=noErr) return status;
+    UInt32 modifiers=0,keyboardType=LMGetKbdType();
+    char macCharacter=(char)character;
+    status=SetEventParameter(event,kEventParamKeyCode,typeUInt32,sizeof(code),&code);
+    if (status==noErr) status=SetEventParameter(event,kEventParamKeyMacCharCodes,typeChar,sizeof(macCharacter),&macCharacter);
+    if (status==noErr) status=SetEventParameter(event,kEventParamKeyModifiers,typeUInt32,sizeof(modifiers),&modifiers);
+    if (status==noErr) status=SetEventParameter(event,kEventParamKeyboardType,typeUInt32,sizeof(keyboardType),&keyboardType);
+    if (status==noErr) status=SetEventParameter(event,kEventParamKeyUnicodes,typeUnicodeText,sizeof(character),&character);
+    if (status==noErr) status=PostEventToQueue(GetMainEventQueue(),event,kEventPriorityStandard);
+    ReleaseEvent(event);
+    return status;
+}
+
 static NSString *CurrentSource(void) {
     TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
     CFStringRef value=source?TISGetInputSourceProperty(source,kTISPropertyInputSourceID):NULL;
@@ -47,8 +64,8 @@ static void Write(NSString *name, NSDictionary *value) {
     self.finished=YES;
     self.generation++;
     self.report[@"status"]=status;
-    self.report[@"passed"]=@([status isEqual:@"completed"] && [self.report[@"restore_chinese_committed"] boolValue] &&
-                             [self.report[@"application_switch_verified"] boolValue]);
+    self.report[@"passed"]=([status isEqual:@"completed"] && [self.report[@"restore_chinese_committed"] boolValue] &&
+                             [self.report[@"application_switch_verified"] boolValue])?@YES:@NO;
     if ([Role isEqual:@"outside"]) {
         Write(@"outside.json",self.report);
         return;
@@ -130,12 +147,11 @@ static void Write(NSString *name, NSDictionary *value) {
         }];
         return;
     }
-    // 事件仅进入本测试窗口的队列，经系统输入法框架上屏，不能投递给其他应用。
+    // 事件仅进入本进程的主队列，在 AppKit 分发前经过系统文本服务。
     for (NSNumber *down in @[@YES,@NO]) {
-        CGEventRef event=CGEventCreateKeyboardEvent(NULL,[codes[index] unsignedShortValue],down.boolValue);
-        CGEventSetFlags(event,0);
-        [NSApp postEvent:[NSEvent eventWithCGEvent:event] atStart:NO];
-        CFRelease(event);
+        OSStatus status=PostKey([codes[index] unsignedIntValue],[@"meiguo " characterAtIndex:index],down.boolValue);
+        [self.report[@"key_post_statuses"] addObject:@(status)];
+        if (status!=noErr) { [self finish:@"key_post_failed"];return; }
     }
     self.report[@"posted_key_pairs"]=@([self.report[@"posted_key_pairs"] unsignedIntegerValue]+1);
     [self later:0.12 action:^{[self sendKey:index+1 returning:returning];}];
@@ -147,6 +163,7 @@ static void Write(NSString *name, NSDictionary *value) {
           deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
         if (![self focused]) { [self finish:@"interrupted_during_restore"]; return; }
         self.report[returning?@"return_source_restored":@"source_restored"]=@YES;
+        self.report[returning?@"return_context_source":@"context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
         [self later:0.8 action:^{[self sendKey:0 returning:returning];}];
     }];
 }
@@ -180,6 +197,7 @@ static void Write(NSString *name, NSDictionary *value) {
                         [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
                               deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
                             self.report[@"return_source_restored"]=@YES;
+                            self.report[@"return_context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
                             [self later:0.8 action:^{[self sendKey:0 returning:YES];}];
                         }];
                     }];
@@ -189,7 +207,8 @@ static void Write(NSString *name, NSDictionary *value) {
     }];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    self.report=[@{@"window_opened":@NO,@"posted_key_pairs":@0,@"input_source_selection_attempted":@NO} mutableCopy];
+    self.report=[@{@"window_opened":@NO,@"posted_key_pairs":@0,@"input_source_selection_attempted":@NO,
+                   @"event_route":@"carbon_main_queue",@"key_post_statuses":[NSMutableArray array]} mutableCopy];
     if (!HaoGouDeveloperScreen()) { [self finish:@"pending_builtin_display"]; return; }
     self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,540,180) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     self.window.title=[Role isEqual:@"fixture"]?@"HT 输入源保持取证":@"HT 排除应用输入框";
