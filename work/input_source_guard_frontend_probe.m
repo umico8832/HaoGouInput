@@ -75,7 +75,12 @@ static void Write(NSString *name, NSDictionary *value) {
     NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceID:identifier};
     CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,false);
     self.report[@"input_source_selection_attempted"]=@YES;
-    OSStatus status=(sources && CFArrayGetCount(sources))?TISSelectInputSource((TISInputSourceRef)CFArrayGetValueAtIndex(sources,0)):-1;
+    BOOL found=sources && CFArrayGetCount(sources);
+    OSStatus status=found?TISSelectInputSource((TISInputSourceRef)CFArrayGetValueAtIndex(sources,0)):paramErr;
+    NSMutableArray *attempts=self.report[@"selection_attempts"];
+    if (!attempts) { attempts=[NSMutableArray array];self.report[@"selection_attempts"]=attempts; }
+    [attempts addObject:@{@"source":identifier,@"source_found":@(found),@"osstatus":@(status),@"current_source":CurrentSource()}];
+    self.report[@"selection_osstatus"]=@(status);
     if (sources) CFRelease(sources);
     if (status!=noErr) { [self finish:@"selection_failed"]; return NO; }
     if (![CurrentSource() isEqual:identifier]) { [self finish:@"selection_not_observed"]; return NO; }

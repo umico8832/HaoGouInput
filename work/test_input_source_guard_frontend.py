@@ -74,6 +74,24 @@ def run():
     checks["idle_query_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, focus_queries=1))
     checks["idle_subscription_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, application_subscriptions=1))
     checks["partial_evidence_cannot_pass"] = not frontend.evidence_passed({"accessibility_trusted": True}, {"runtime_started": True}, {"passed": True})
+    session = Mock(app=Path("/synthetic/HaoGouInput.app"), data_root=Path("/synthetic/data"))
+    initial = {"run_input_source_guard_frontend.py": "old", "input_source_guard_frontend_probe.m": "old", "input_source_guard_mac.swift": "frozen"}
+    updated = dict(initial, **{"run_input_source_guard_frontend.py": "new", "input_source_guard_frontend_probe.m": "new"})
+    with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
+         patch.object(frontend, "source_hashes", return_value=updated), \
+         patch.object(frontend, "inventory", return_value={"synthetic": "unchanged"}), \
+         patch.object(frontend.subprocess, "run"), patch.object(frontend, "sign") as sign, \
+         patch.object(frontend, "write_json"):
+        refreshed = frontend.refresh_clients(session)
+        checks["client_refresh_never_signs_authorized_helper"] = refreshed["authorized_helper_unchanged"] and [call.args[0] for call in sign.call_args_list] == [frontend.helper_app(session).parent / "GuardFixture.app", frontend.helper_app(session).parent / "GuardOutside.app", session.app]
+    with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
+         patch.object(frontend, "source_hashes", return_value=dict(updated, **{"input_source_guard_mac.swift": "changed"})), \
+         patch.object(frontend.subprocess, "run") as command:
+        checks["helper_source_change_rejects_client_refresh"] = False
+        try:
+            frontend.refresh_clients(session)
+        except ValueError:
+            checks["helper_source_change_rejects_client_refresh"] = not command.called
     if not all(checks.values()):
         raise RuntimeError("Frontend safety checks failed: " + json.dumps(checks))
     return {"passed": True, "checks": checks, "level": "L1", "scope": "synthetic safety paths; no windows, registration, input selection or keyboard events"}

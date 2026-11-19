@@ -87,6 +87,34 @@ def validate_tools(session):
     return manifest
 
 
+def refresh_clients(session):
+    manifest = validate_tools(session)
+    current = source_hashes()
+    changed = {name for name in current.keys() | manifest["source_hashes"].keys()
+               if current.get(name) != manifest["source_hashes"].get(name)}
+    allowed = {"run_input_source_guard_frontend.py", "input_source_guard_frontend_probe.m"}
+    if not changed or not changed <= allowed:
+        raise ValueError("Client refresh requires unchanged helper and input-method sources")
+    helper = helper_app(session)
+    helper_before = inventory(helper)
+    for name in ["GuardFixture.app", "GuardOutside.app"]:
+        app = helper.parent / name
+        binary = app / "Contents/MacOS/GuardFrontendClient"
+        subprocess.run(["xcrun", "clang", "-arch", "arm64", "-fobjc-arc", "-framework", "AppKit",
+                        "-framework", "Carbon", str(project.ROOT / "input_source_guard_frontend_probe.m"),
+                        "-o", str(binary)], check=True, capture_output=True, text=True)
+        sign(app)
+    sign(session.app)
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)], check=True, capture_output=True)
+    if inventory(helper) != helper_before or source_hashes() != current:
+        raise RuntimeError("Authorized helper or sources changed during client refresh")
+    record = {"changed_sources": sorted(changed), "authorized_helper_unchanged": True,
+              "authorized_helper_hashes": helper_before}
+    write_json(data_directory(session) / "tools.json",
+               {"source_hashes": current, "app_hashes": inventory(session.app), "client_refresh": record})
+    return record
+
+
 def launch(app):
     return subprocess.Popen(["/usr/bin/open", "-g", "-j", "-n", "-W", str(app)],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -150,6 +178,8 @@ def run(session, pending_only=False):
               "authorization": {"name": "好狗输入源保持取证 " + session.namespace, "path": str(helper),
                                 "settings": "系统设置 → 隐私与安全性 → 辅助功能"},
               "resume_command": "make accept-input-guard SESSION=" + shlex.quote(str(session.root))}
+    if "client_refresh" in manifest:
+        result["client_refresh"] = manifest["client_refresh"]
     process = None
     registered = False
     original_source = None
@@ -250,9 +280,12 @@ def run(session, pending_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description="HT 输入源保持资格取证；先检查辅助程序权限，缺权限时无前台动作")
-    parser.add_argument("--session", help="复用会话及已签名辅助程序，绝不重编译")
+    parser.add_argument("--session", help="复用会话及已签名辅助程序")
     parser.add_argument("--pending-only", action="store_true", help="仅检查权限，即使已授权也不进入前台")
+    parser.add_argument("--refresh-clients", action="store_true", help="只刷新测试客户端，保持授权辅助程序原样")
     args = parser.parse_args()
+    if args.refresh_clients and (not args.session or args.pending_only):
+        parser.error("--refresh-clients requires --session and cannot run preflight")
     DIRECTORY.mkdir(parents=True, exist_ok=True)
     write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
     if args.session:
@@ -261,6 +294,9 @@ def main():
         expected_hashes = source_hashes()
         session = TestSession(foreground=True).prepare()
         prepare_tools(session, expected_hashes)
+    if args.refresh_clients:
+        print(json.dumps(refresh_clients(session), ensure_ascii=False, indent=2))
+        return 0
     result = run(session, pending_only=args.pending_only)
     print(json.dumps({key: value for key, value in result.items() if key != "source_hashes"}, ensure_ascii=False, indent=2))
     return 1 if result["passed"] is False else 0

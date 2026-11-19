@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 
 from app_update import inventory
@@ -8,6 +9,18 @@ from deploy import current_source
 
 
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+
+def third_party_registration(session, action):
+    session.validate()
+    if not session.foreground or not re.fullmatch(r"dev\.ht[0-9]{3}t\.inputmethod\.test", session.bundle_id):
+        raise ValueError("Third-party registration is restricted to foreground HT identities")
+    marker = session.root / "third-party-registration.json"
+    if marker.is_symlink():
+        raise ValueError("Third-party registration marker must not redirect")
+    return json.loads(subprocess.check_output([
+        "xcrun", "swift", str(Path(__file__).with_name("test_input_source_preferences.swift")),
+        action, session.bundle_id, session.source_id, str(marker)], text=True))
 
 
 def registration_path(session):
@@ -67,6 +80,7 @@ def register(session):
     session.validate()
     session.lease()
     installed = install_registration_copy(session)
+    third_party = third_party_registration(session, "prepare")
     subprocess.run([LSREGISTER, "-f", str(installed)], check=True, capture_output=True)
     code = '''import Carbon; import Foundation
 let path=CommandLine.arguments[1], id=CommandLine.arguments[2]
@@ -80,6 +94,7 @@ let sources=TISCreateInputSourceList(filter,true)?.takeRetainedValue() as? [TISI
 print(String(data:try! JSONSerialization.data(withJSONObject:["registration_status":status,"available":!sources.isEmpty,"current_source":original]),encoding:.utf8)!)'''
     result=json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, str(installed), session.source_id], text=True))
     result["standard_directory_used"] = True
+    result["third_party_registration"] = third_party
     if not result["available"]: result["registration_cleanup"] = remove_registration_copy(session)
     if result["current_source"]!=session.source_id:
         path=session.root/"session.json";data=json.loads(path.read_text());data["restore_source_id"]=result["current_source"]
@@ -94,17 +109,31 @@ def enable(session):
 let bundle=CommandLine.arguments[1],id=CommandLine.arguments[2]
 func list()->[TISInputSource]{TISCreateInputSourceList([kTISPropertyBundleID as String:bundle] as CFDictionary,true)?.takeRetainedValue() as? [TISInputSource] ?? []}
 func value(_ s:TISInputSource,_ key:CFString)->AnyObject?{guard let p=TISGetInputSourceProperty(s,key) else{return nil};return Unmanaged<AnyObject>.fromOpaque(p).takeUnretainedValue()}
+func snapshot()->[[String:Any]] {list().map{s in
+ var row=[String:Any]()
+ let keys:[(String,CFString)]=[("id",kTISPropertyInputSourceID),("bundle_id",kTISPropertyBundleID),("type",kTISPropertyInputSourceType),("mode_id",kTISPropertyInputModeID),("enabled",kTISPropertyInputSourceIsEnabled),("enable_capable",kTISPropertyInputSourceIsEnableCapable),("select_capable",kTISPropertyInputSourceIsSelectCapable),("selected",kTISPropertyInputSourceIsSelected)]
+ for (name,key) in keys {row[name]=value(s,key) ?? NSNull()}
+ return row
+}}
+let before=snapshot()
 var statuses=[Int32]()
+if CommandLine.arguments[3] == "enable" {
 for source in list() where value(source,kTISPropertyInputSourceID) as? String == bundle {statuses.append(TISEnableInputSource(source))}
 RunLoop.current.run(until:Date().addingTimeInterval(0.2))
 for source in list() where value(source,kTISPropertyInputSourceID) as? String == id {statuses.append(TISEnableInputSource(source))}
 RunLoop.current.run(until:Date().addingTimeInterval(0.2))
+}
 let all=list(),parent=all.first{value($0,kTISPropertyInputSourceID) as? String == bundle},mode=all.first{value($0,kTISPropertyInputSourceID) as? String == id}
 let parentEnabled=parent.flatMap{value($0,kTISPropertyInputSourceIsEnabled) as? Bool} ?? false
 let modeEnabled=mode.flatMap{value($0,kTISPropertyInputSourceIsEnabled) as? Bool} ?? false
 let selectable=mode.flatMap{value($0,kTISPropertyInputSourceIsSelectCapable) as? Bool} ?? false
-print(String(data:try JSONSerialization.data(withJSONObject:["ready":modeEnabled && selectable,"parent_enabled":parentEnabled,"mode_enabled":modeEnabled,"select_capable":selectable,"enable_statuses":statuses]),encoding:.utf8)!)'''
-    return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, session.bundle_id, session.source_id], text=True))
+print(String(data:try JSONSerialization.data(withJSONObject:["ready":parentEnabled && modeEnabled && selectable,"parent_enabled":parentEnabled,"mode_enabled":modeEnabled,"select_capable":selectable,"enable_statuses":statuses,"properties_before":before,"properties_after":snapshot()]),encoding:.utf8)!)'''
+    def query(action):
+        return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, session.bundle_id, session.source_id, action], text=True))
+    result = query("observe")
+    if not result["ready"]:
+        result = query("enable")
+    return result
 
 
 def stop(session):
@@ -119,4 +148,7 @@ if active != id {
  if let sources=TISCreateInputSourceList(filter,true)?.takeRetainedValue() as? [TISInputSource] {for source in sources {TISDisableInputSource(source)}}
 }'''
     subprocess.run(["xcrun", "swift", "-e", code, session.source_id, session.bundle_id, session.settings_id], check=True)
-    return remove_registration_copy(session)
+    result = remove_registration_copy(session)
+    if current_source() != session.source_id and (session.root / "third-party-registration.json").is_file():
+        result["third_party_registration"] = third_party_registration(session, "restore")
+    return result
