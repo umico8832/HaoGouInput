@@ -48,14 +48,22 @@ private enum GuardFrontendMain {
                 try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
                     .write(to: directory.appendingPathComponent(name), options: .atomic)
             }
+            nonisolated func writeTrace() throws {
+                var trace = GuardFrontendTrace.shared.snapshot()
+                trace["mode"] = mode
+                try write("trace.json", trace)
+            }
             let trusted = AXIsProcessTrusted()
+            GuardFrontendTrace.shared.record("helper_start", ["mode": mode, "accessibility_trusted": trusted])
             if mode == "preflight" {
+                try writeTrace()
                 try write("preflight.json", ["accessibility_trusted": trusted,
                                              "window_opened": false, "input_source_selection_attempted": false,
                                              "key_events_posted": false])
                 return
             }
             guard trusted else {
+                try writeTrace()
                 try write("runtime.json", ["runtime_started": false, "accessibility_trusted": false, "status": "pending_accessibility"])
                 return
             }
@@ -68,12 +76,21 @@ private enum GuardFrontendMain {
             app.setActivationPolicy(.accessory)
             let runtime = GuardRuntime(session: context)
             runtime.environment.frontendApplications = [prefix + ".guardfixture", prefix + ".guardoutside"]
-            runtime.onFinish = { app.terminate(nil) }
+            runtime.onFinish = {
+                runtime.environment.flushTrace {
+                    GuardFrontendTrace.shared.record("helper_finish")
+                    do { try writeTrace() }
+                    catch { exit(74) }
+                    app.terminate(nil)
+                }
+            }
             let baseline = runtime.environment.activitySnapshot()
             let resources = HaoGouGuardReadResources()
             let started = ProcessInfo.processInfo.systemUptime
             do { try runtime.start() }
             catch {
+                GuardFrontendTrace.shared.record("runtime_start_failed")
+                try writeTrace()
                 try write("runtime.json", ["runtime_started": false, "accessibility_trusted": trusted, "status": "pending_runtime_preconditions"])
                 return
             }

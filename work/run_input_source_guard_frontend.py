@@ -177,7 +177,7 @@ def run(session, pending_only=False):
               "macos_version": guard_build.validation_os(),
               "authorization": {"name": "好狗输入源保持取证 " + session.namespace, "path": str(helper),
                                 "settings": "系统设置 → 隐私与安全性 → 辅助功能"},
-              "resume_command": "make accept-input-guard SESSION=" + shlex.quote(str(session.root))}
+              "resume_command": "make accept-input-guard DEV_RUN= SESSION=" + shlex.quote(str(session.root))}
     if "client_refresh" in manifest:
         result["client_refresh"] = manifest["client_refresh"]
     process = None
@@ -273,6 +273,19 @@ def run(session, pending_only=False):
             if original_source:
                 test_input_source.restore_source(session, original_source)
             result["registration_cleanup"] = test_input_source.stop(session)
+        trace_path = directory / "trace.json"
+        try:
+            trace = json.loads(trace_path.read_text())
+            expected_mode = "runtime" if "runtime" in result else "preflight"
+            if (trace.get("run_id") != run_id or trace.get("helper_bundle") != str(helper) or
+                    trace.get("mode") != expected_mode):
+                raise ValueError("Trace belongs to another helper, run or phase")
+            result["guard_trace"] = {key: value for key, value in trace.items() if key != "events"}
+            result["guard_trace"]["path"] = str(trace_path)
+        except (OSError, ValueError) as error:
+            result["guard_trace_error"] = str(error)
+            if result.get("passed") is True:
+                result.update(status="failed_trace", passed=False)
         DIRECTORY.mkdir(parents=True, exist_ok=True)
         write_json(directory / "verification.json", result)
         write_json(DIRECTORY / "frontend-verification.json", result)

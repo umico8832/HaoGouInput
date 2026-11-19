@@ -49,13 +49,17 @@ def run(session=None, register_source=True):
                     "input_source_guard_frontend_probe.m", "test_input_source_guard_frontend.py", "developer_window.h"]
     hashes = {name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in audit_names}
     executable = build()
-    results = {}
-    for kind in ["policy", "coordinator"]:
+    symbols = subprocess.check_output(["nm", str(executable)], text=True)
+    if "GuardFrontendTrace" in symbols:
+        raise RuntimeError("Frontend tracing leaked into a normal guard build")
+    results = {"normal_build_has_no_frontend_trace": True}
+    for kind in ["policy", "coordinator", "coordinator-frontend"]:
         binary = DIRECTORY / (kind + "-tests")
         names = ["input_source_guard_policy.swift"]
-        if kind == "coordinator": names.append("input_source_guard_coordinator.swift")
-        names.append("input_source_guard_" + ("coordinator_tests.swift" if kind == "coordinator" else "tests.swift"))
-        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", *[str(project.ROOT / name) for name in names],
+        if kind.startswith("coordinator"): names.append("input_source_guard_coordinator.swift")
+        names.append("input_source_guard_" + ("coordinator_tests.swift" if kind.startswith("coordinator") else "tests.swift"))
+        flags = ["-D", "HAOGOU_GUARD_FRONTEND"] if kind == "coordinator-frontend" else []
+        subprocess.run(["xcrun", "swiftc", "-swift-version", "5", *flags, *[str(project.ROOT / name) for name in names],
                         "-o", str(binary)], check=True, capture_output=True, text=True)
         report = json.loads(subprocess.check_output([str(binary)], text=True, timeout=12))
         if not report.get("passed"): raise RuntimeError(kind + " checks failed")

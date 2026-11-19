@@ -1,9 +1,57 @@
 import Foundation
 
-enum GuardReadPurpose { case context, verification }
+enum GuardReadPurpose: String { case context, verification }
+
+enum GuardFocusReadReason: String {
+    case focused, stopped, notABC, untrusted, excluded, nonFrontendApplication, frontmostUnavailable, ownProcess
+    case stale, secureInput, focusedApplicationFailed, pidMismatch, axFailure, timeout, unknownFocus
+
+    var retryable: Bool { self == .focusedApplicationFailed || self == .axFailure || self == .timeout }
+}
+
+struct GuardFocusRead {
+    let focus: GuardFocus?
+    let reason: GuardFocusReadReason
+    var stage: String? = nil
+    var axStatus: Int32? = nil
+    var axElapsed: TimeInterval? = nil
+    var role: String? = nil
+    var subrole: String? = nil
+}
+
+#if HAOGOU_GUARD_FRONTEND
+final class GuardFrontendTrace {
+    static let shared = GuardFrontendTrace()
+    private let lock = NSLock()
+    private var events: [[String: Any]] = []
+    private var dropped = 0
+    private var counts: [String: Int] = [:]
+    private var reasons: [String: Int] = [:]
+    private var statuses: [String: Int] = [:]
+
+    func snapshot() -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        return ["events": events, "event_count": events.count + dropped, "stored_event_count": events.count,
+                "dropped_events": dropped, "event_counts": counts, "focus_result_counts": reasons,
+                "selection_status_counts": statuses]
+    }
+
+    func record(_ event: String, _ fields: [String: Any] = [:]) {
+        lock.lock(); defer { lock.unlock() }
+        counts[event, default: 0] += 1
+        if event == "focus_read", let reason = fields["reason"] as? String { reasons[reason, default: 0] += 1 }
+        if let status = fields["osstatus"] as? Int32 { statuses[String(status), default: 0] += 1 }
+        guard events.count < 512 else { dropped += 1; return }
+        var value = fields
+        value["event"] = event
+        value["uptime"] = ProcessInfo.processInfo.systemUptime
+        events.append(value)
+    }
+}
+#endif
 
 protocol GuardEnvironment: AnyObject {
-    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void)
+    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocusRead) -> Void)
     func stopObservingFocus()
     func currentSource() -> InputSourceGuardPolicy.Source
     func targetAvailable() -> Bool
@@ -13,13 +61,28 @@ protocol GuardEnvironment: AnyObject {
 final class GuardCoordinator {
     private let environment: GuardEnvironment
     private let delay: TimeInterval
+    private let retryDelays: [TimeInterval]
     private var pending: DispatchWorkItem?
+    private var retry: DispatchWorkItem?
+    private var retryCount = 0
+    private var retryStarted: TimeInterval?
     private var refreshRevision: UInt64 = 0
-    private(set) var policy = InputSourceGuardPolicy()
+    private(set) var policy = InputSourceGuardPolicy() {
+        didSet {
+#if HAOGOU_GUARD_FRONTEND
+            if oldValue.state != policy.state {
+                GuardFrontendTrace.shared.record("policy_state", ["from": oldValue.state.rawValue,
+                    "to": policy.state.rawValue, "revision": policy.revision])
+            }
+#endif
+        }
+    }
 
-    init(environment: GuardEnvironment, delay: TimeInterval = 0.08) {
+    init(environment: GuardEnvironment, delay: TimeInterval = 0.08,
+         retryDelays: [TimeInterval] = [0.15, 0.4, 1.0]) {
         self.environment = environment
         self.delay = delay
+        self.retryDelays = Array(retryDelays.prefix(3))
     }
 
     func configure(_ value: InputSourceGuardConfiguration) throws {
@@ -45,22 +108,28 @@ final class GuardCoordinator {
 
     func refresh() {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard policy.configuration.enabled, policy.state != .paused, environment.currentSource() == .abc else {
+        let source = environment.currentSource()
+#if HAOGOU_GUARD_FRONTEND
+        GuardFrontendTrace.shared.record("refresh", ["source": String(describing: source), "state": policy.state.rawValue])
+#endif
+        guard policy.configuration.enabled, policy.state != .paused, source == .abc else {
             cancel()
             policy.updateFocus(nil)
             return
         }
         refreshRevision &+= 1
         let revision = refreshRevision
-        environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .context) { [weak self] focus in
+        environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .context) { [weak self] result in
             guard let self, self.refreshRevision == revision else { return }
             guard self.environment.currentSource() == .abc else { self.refresh(); return }
             let oldRevision = self.policy.revision
-            self.policy.updateFocus(focus)
+            self.policy.updateFocus(result.focus)
             if oldRevision != self.policy.revision {
                 self.pending?.cancel()
                 self.pending = nil
             }
+            if result.focus == nil && result.reason.retryable { self.scheduleRetry() }
+            else { self.cancelRetry() }
             self.evaluate()
         }
     }
@@ -71,8 +140,38 @@ final class GuardCoordinator {
         try? policy.configure(.disabled)
     }
 
+    private func cancelRetry() {
+#if HAOGOU_GUARD_FRONTEND
+        if retry != nil { GuardFrontendTrace.shared.record("focus_retry_cancelled") }
+#endif
+        retry?.cancel()
+        retry = nil
+    }
+
+    private func scheduleRetry() {
+        // 同一段 ABC 状态共用预算，重复系统通知不能补充次数或推迟期限。
+        guard retry == nil, retryCount < retryDelays.count else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if retryStarted == nil { retryStarted = now }
+        let wait = max(0, retryStarted! + retryDelays[retryCount] - now)
+        retryCount += 1
+#if HAOGOU_GUARD_FRONTEND
+        GuardFrontendTrace.shared.record("focus_retry_scheduled", ["attempt": retryCount, "delay": wait])
+#endif
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.retry = nil
+            self.refresh()
+        }
+        retry = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+    }
+
     private func cancel() {
         refreshRevision &+= 1
+        cancelRetry()
+        retryCount = 0
+        retryStarted = nil
         environment.stopObservingFocus()
         pending?.cancel()
         pending = nil
@@ -82,20 +181,34 @@ final class GuardCoordinator {
         guard policy.shouldObserveSource else { return }
         guard let request = policy.observe(environment.currentSource(), targetAvailable: environment.targetAvailable())
         else { return }
+#if HAOGOU_GUARD_FRONTEND
+        GuardFrontendTrace.shared.record("restore_requested", ["revision": request.revision, "focus_token": request.focus.token])
+#endif
         let item = DispatchWorkItem { [weak self] in self?.verifyAndSelect(request) }
         pending = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func verifyAndSelect(_ request: GuardRestoreRequest) {
-        guard policy.configuration.enabled, policy.state == .pending else { return }
-        guard policy.permits(request, freshFocus: policy.focus, source: environment.currentSource()) else { return }
-        environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .verification) { [weak self] focus in
+        let permitted = policy.configuration.enabled && policy.state == .pending &&
+            policy.permits(request, freshFocus: policy.focus, source: environment.currentSource())
+#if HAOGOU_GUARD_FRONTEND
+        GuardFrontendTrace.shared.record("verification_precheck", ["permitted": permitted, "revision": request.revision])
+#endif
+        guard permitted else { return }
+        environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .verification) { [weak self] result in
             guard let self else { return }
+            let available = self.environment.targetAvailable()
+            let source = self.environment.currentSource()
+            let permitted = available && self.policy.permits(request, freshFocus: result.focus, source: source)
+#if HAOGOU_GUARD_FRONTEND
+            GuardFrontendTrace.shared.record("verification_result", ["permitted": permitted,
+                "reason": result.reason.rawValue, "revision": request.revision, "policy_revision": self.policy.revision,
+                "state": self.policy.state.rawValue, "source": String(describing: source),
+                "target_available": available, "focus_matches": result.focus == request.focus])
+#endif
             guard self.policy.configuration.enabled, self.policy.state == .pending else { return }
-            guard self.environment.targetAvailable(),
-                  self.policy.permits(request, freshFocus: focus, source: self.environment.currentSource())
-            else {
+            guard permitted else {
                 self.policy.completed(request, selected: false)
                 return
             }

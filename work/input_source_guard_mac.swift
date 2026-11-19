@@ -45,7 +45,8 @@ final class GuardMacEnvironment: GuardEnvironment {
         let pid: pid_t
         let applicationID: String
         let watchRevision: UInt64
-        let completion: (GuardFocus?) -> Void
+        let purpose: GuardReadPurpose
+        let completion: (GuardFocusRead) -> Void
     }
     private let targetID: String
     private let worker = DispatchQueue(label: "dev.haogou.inputguard.focus", qos: .utility)
@@ -70,33 +71,48 @@ final class GuardMacEnvironment: GuardEnvironment {
 
     init(targetID: String) { self.targetID = targetID }
 
-    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void) {
-        guard !stopped, currentSource() == .abc, AXIsProcessTrusted(),
-              let app = NSWorkspace.shared.frontmostApplication,
-              let id = app.bundleIdentifier, !excluded.contains(id), app.processIdentifier > 0, app.processIdentifier != getpid()
-        else {
-            changeSubscription(pid: 0)
-            deliveredFocus = nil
-            completion(nil)
-            return
+    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocusRead) -> Void) {
+        func reject(_ reason: GuardFocusReadReason) {
+            stopObservingFocus()
+            let result = GuardFocusRead(focus: nil, reason: reason)
+            trace(result, purpose: purpose)
+            completion(result)
         }
+        guard !stopped else { reject(.stopped); return }
+        guard currentSource() == .abc else { reject(.notABC); return }
+        guard AXIsProcessTrusted() else { reject(.untrusted); return }
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let id = app.bundleIdentifier, app.processIdentifier > 0 else { reject(.frontmostUnavailable); return }
+        guard !excluded.contains(id) else { reject(.excluded); return }
+        guard app.processIdentifier != getpid() else { reject(.ownProcess); return }
 #if HAOGOU_GUARD_FRONTEND
         // 取证期间用户切走时，只允许本会话合成客户端进入 AX 查询与恢复路径。
-        guard frontendApplications.contains(id) else {
-            stopObservingFocus()
-            completion(nil)
-            return
-        }
+        guard frontendApplications.contains(id) else { reject(.nonFrontendApplication); return }
 #endif
         changeSubscription(pid: app.processIdentifier)
         mailbox.lock()
-        let request = Read(pid: app.processIdentifier, applicationID: id, watchRevision: watchRevision, completion: completion)
+        let request = Read(pid: app.processIdentifier, applicationID: id, watchRevision: watchRevision,
+                           purpose: purpose, completion: completion)
         if purpose == .verification { verificationRead = request }
         else { nextRead = request }
         let start = !running
         running = true
         mailbox.unlock()
         if start { worker.async { [weak self] in self?.drain() } }
+    }
+
+    private func trace(_ result: GuardFocusRead, purpose: GuardReadPurpose) {
+#if HAOGOU_GUARD_FRONTEND
+        var fields: [String: Any] = ["purpose": purpose.rawValue, "reason": result.reason.rawValue,
+            "retryable": result.reason.retryable, "kind": result.focus.map { String(describing: $0.kind) } ?? "none"]
+        if let focus = result.focus { fields["focus_token"] = focus.token; fields["pid"] = focus.processID }
+        if let stage = result.stage { fields["stage"] = stage }
+        if let status = result.axStatus { fields["ax_status"] = status }
+        if let elapsed = result.axElapsed { fields["ax_elapsed_seconds"] = elapsed }
+        if let role = result.role { fields["role"] = role }
+        if let subrole = result.subrole { fields["subrole"] = subrole }
+        GuardFrontendTrace.shared.record("focus_read", fields)
+#endif
     }
 
     private func drain() {
@@ -108,8 +124,12 @@ final class GuardMacEnvironment: GuardEnvironment {
             if request == nil { running = false }
             mailbox.unlock()
             guard let request else { return }
-            guard currentSource() == .abc, isCurrent(request) else { continue }
-            let focus = query(request)
+            guard currentSource() == .abc, isCurrent(request) else {
+                trace(GuardFocusRead(focus: nil, reason: .stale), purpose: request.purpose)
+                continue
+            }
+            let result = query(request)
+            trace(result, purpose: request.purpose)
             guard currentSource() == .abc, isCurrent(request) else { continue }
             var watcher: GuardAXSubscription?
             let prepareWatch = preparedWatchRevision != request.watchRevision
@@ -130,38 +150,68 @@ final class GuardMacEnvironment: GuardEnvironment {
                 let current = NSWorkspace.shared.frontmostApplication
                 let valid = current?.processIdentifier == request.pid &&
                     current?.bundleIdentifier == request.applicationID && AXIsProcessTrusted()
-                self.deliveredFocus = valid ? focus : nil
-                request.completion(valid ? focus : nil)
+                let delivered = valid ? result : GuardFocusRead(focus: nil,
+                    reason: AXIsProcessTrusted() ? .pidMismatch : .untrusted, stage: "delivery")
+                if !valid { self.trace(delivered, purpose: request.purpose) }
+                self.deliveredFocus = delivered.focus
+                request.completion(delivered)
             }
         }
     }
 
-    private func attribute(_ object: AXUIElement, _ name: String) -> CFTypeRef? {
+    private func attribute(_ object: AXUIElement, _ name: String) -> (value: CFTypeRef?, status: AXError, elapsed: TimeInterval) {
         AXUIElementSetMessagingTimeout(object, 0.08)
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(object, name as CFString, &value) == .success else { return nil }
-        return value
+        let started = ProcessInfo.processInfo.systemUptime
+        let status = AXUIElementCopyAttributeValue(object, name as CFString, &value)
+        return (value, status, ProcessInfo.processInfo.systemUptime - started)
     }
 
-    private func query(_ request: Read) -> GuardFocus? {
-        guard isCurrent(request), currentSource() == .abc, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return nil }
+    private func query(_ request: Read) -> GuardFocusRead {
+        func blocked(_ reason: GuardFocusReadReason, _ stage: String? = nil) -> GuardFocusRead {
+            GuardFocusRead(focus: nil, reason: reason, stage: stage)
+        }
+        func failed(_ read: (value: CFTypeRef?, status: AXError, elapsed: TimeInterval), _ stage: String) -> GuardFocusRead {
+            let reason: GuardFocusReadReason
+            if read.status == .apiDisabled { reason = .untrusted }
+            else if read.status == .success || read.status == .noValue || read.status == .attributeUnsupported { reason = .unknownFocus }
+            else if read.status == .cannotComplete && read.elapsed >= 0.075 { reason = .timeout }
+            else { reason = stage == "focused_application" ? .focusedApplicationFailed : .axFailure }
+            return GuardFocusRead(focus: nil, reason: reason, stage: stage, axStatus: read.status.rawValue, axElapsed: read.elapsed)
+        }
+        guard isCurrent(request) else { return blocked(.stale) }
+        guard currentSource() == .abc else { return blocked(.notABC) }
+        guard AXIsProcessTrusted() else { return blocked(.untrusted) }
+        guard !IsSecureEventInputEnabled() else { return blocked(.secureInput) }
         mailbox.lock(); focusQueries &+= 1; mailbox.unlock()
         let deadline = ProcessInfo.processInfo.systemUptime + 0.32
-        let system = AXUIElementCreateSystemWide()
-        guard let appValue = attribute(system, kAXFocusedApplicationAttribute),
-              CFGetTypeID(appValue) == AXUIElementGetTypeID() else { return nil }
+        let appRead = attribute(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute)
+        guard appRead.status == .success, let appValue = appRead.value,
+              CFGetTypeID(appValue) == AXUIElementGetTypeID() else { return failed(appRead, "focused_application") }
         let app = unsafeBitCast(appValue, to: AXUIElement.self)
         var focusedPID: pid_t = 0
-        guard AXUIElementGetPid(app, &focusedPID) == .success, focusedPID == request.pid,
-              ProcessInfo.processInfo.systemUptime < deadline,
-              let elementValue = attribute(app, kAXFocusedUIElementAttribute),
-              CFGetTypeID(elementValue) == AXUIElementGetTypeID() else { return nil }
+        let pidStatus = AXUIElementGetPid(app, &focusedPID)
+        guard pidStatus == .success else {
+            return GuardFocusRead(focus: nil, reason: .axFailure, stage: "pid", axStatus: pidStatus.rawValue)
+        }
+        guard focusedPID == request.pid else { return blocked(.pidMismatch, "pid") }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return blocked(.timeout, "focused_application") }
+        let elementRead = attribute(app, kAXFocusedUIElementAttribute)
+        guard elementRead.status == .success, let elementValue = elementRead.value,
+              CFGetTypeID(elementValue) == AXUIElementGetTypeID() else { return failed(elementRead, "focused_element") }
         let element = unsafeBitCast(elementValue, to: AXUIElement.self)
-        guard ProcessInfo.processInfo.systemUptime < deadline,
-              let role = attribute(element, kAXRoleAttribute) as? String,
-              ProcessInfo.processInfo.systemUptime < deadline else { return nil }
-        let subrole = attribute(element, kAXSubroleAttribute) as? String
-        guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return blocked(.timeout, "focused_element") }
+        let roleRead = attribute(element, kAXRoleAttribute)
+        guard roleRead.status == .success, let role = roleRead.value as? String else { return failed(roleRead, "role") }
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return blocked(.timeout, "role") }
+        let subroleRead = attribute(element, kAXSubroleAttribute)
+        if ![.success, .noValue, .attributeUnsupported].contains(subroleRead.status) {
+            var result = failed(subroleRead, "subrole")
+            result.role = role
+            return result
+        }
+        let subrole = subroleRead.value as? String
+        guard ProcessInfo.processInfo.systemUptime < deadline else { return blocked(.timeout, "subrole") }
         let kind: GuardFocus.Kind
         if subrole == kAXSecureTextFieldSubrole { kind = .restricted }
         else if [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) &&
@@ -175,7 +225,8 @@ final class GuardMacEnvironment: GuardEnvironment {
             elements.append((request.pid, element, token))
             identity = token
         }
-        return GuardFocus(processID: request.pid, applicationID: request.applicationID, token: identity, kind: kind)
+        let focus = GuardFocus(processID: request.pid, applicationID: request.applicationID, token: identity, kind: kind)
+        return GuardFocusRead(focus: focus, reason: .focused, role: role, subrole: subrole)
     }
 
     private func isCurrent(_ request: Read) -> Bool {
@@ -233,9 +284,24 @@ final class GuardMacEnvironment: GuardEnvironment {
               let focus = deliveredFocus, focus.kind == .editable,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == focus.processID,
               currentSource() == .abc,
-              let source = target() else { return false }
-        return TISSelectInputSource(source) == noErr
+              let source = target() else {
+#if HAOGOU_GUARD_FRONTEND
+            GuardFrontendTrace.shared.record("selection_blocked")
+#endif
+            return false
+        }
+        let status = TISSelectInputSource(source)
+#if HAOGOU_GUARD_FRONTEND
+        GuardFrontendTrace.shared.record("tis_select", ["osstatus": status, "current_source": String(describing: currentSource())])
+#endif
+        return status == noErr
     }
+
+#if HAOGOU_GUARD_FRONTEND
+    func flushTrace(completion: @escaping () -> Void) {
+        worker.async { DispatchQueue.main.async(execute: completion) }
+    }
+#endif
 
     func stop() {
         stopObservingFocus()

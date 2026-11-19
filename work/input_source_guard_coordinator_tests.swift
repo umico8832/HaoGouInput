@@ -2,6 +2,9 @@ import Foundation
 
 private final class FixtureEnvironment: GuardEnvironment {
     var focus: GuardFocus?
+    var failure = GuardFocusReadReason.unknownFocus
+    var contextReads = 0
+    var onContextRead: ((Int) -> Void)?
     var source = InputSourceGuardPolicy.Source.abc
     var available = true
     var succeeds = true
@@ -13,10 +16,11 @@ private final class FixtureEnvironment: GuardEnvironment {
 
     func stopObservingFocus() { observing = false }
 
-    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocus?) -> Void) {
+    func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocusRead) -> Void) {
         reads += 1
         if !observing { subscriptions += 1; observing = true }
-        let result = focus
+        if purpose == .context { contextReads += 1; onContextRead?(contextReads) }
+        let result = GuardFocusRead(focus: focus, reason: focus == nil ? failure : .focused)
         DispatchQueue.main.asyncAfter(deadline: .now() + latency) { completion(result) }
     }
     func currentSource() -> InputSourceGuardPolicy.Source { source }
@@ -160,6 +164,103 @@ enum GuardCoordinatorTests {
             check("duplicate_during_verification_preserves_valid_action", e.selections == 1)
             c.stop()
         }
+        for reason in [GuardFocusReadReason.axFailure, .timeout, .focusedApplicationFailed] {
+            let e = FixtureEnvironment(); e.focus = nil; e.failure = reason
+            let c = GuardCoordinator(environment: e, delay: 0.005, retryDelays: [0.01, 0.03, 0.06])
+            e.onContextRead = { if $0 == 4 { e.focus = focus } }
+            try c.configure(configuration); pump(0.12)
+            check(reason.rawValue + "_retries_and_recovers", e.contextReads == 4 && e.selections == 1)
+            c.stop()
+        }
+        do {
+            let e = FixtureEnvironment(); e.failure = .timeout
+            let c = GuardCoordinator(environment: e, retryDelays: [0.01, 0.03, 0.06])
+            try c.configure(configuration)
+            for _ in 0..<5 { c.refresh() }
+            pump(0.15)
+            check("notification_burst_has_only_three_supplemental_reads", e.contextReads == 9 && e.selections == 0)
+            let exhausted = e.contextReads
+            for _ in 0..<5 { c.refresh() }
+            pump(0.12)
+            check("notifications_do_not_replenish_retry_budget", e.contextReads == exhausted + 5)
+            e.source = .other; c.refresh(); e.source = .abc; c.refresh(); pump(0.12)
+            check("new_abc_episode_gets_fresh_budget", e.contextReads == exhausted + 9)
+            c.stop()
+        }
+        for reason in [GuardFocusReadReason.unknownFocus, .excluded, .untrusted, .nonFrontendApplication,
+                       .pidMismatch, .frontmostUnavailable, .secureInput, .stale, .notABC, .ownProcess, .stopped] {
+            let e = FixtureEnvironment(); e.failure = reason
+            let c = GuardCoordinator(environment: e, retryDelays: [0.01, 0.03, 0.06])
+            try c.configure(configuration); pump(0.12)
+            check(reason.rawValue + "_does_not_retry", e.reads == 1 && e.selections == 0)
+            c.stop()
+        }
+        for kind in [GuardFocus.Kind.restricted, .unknown] {
+            let e = FixtureEnvironment()
+            e.focus = GuardFocus(processID: 123, applicationID: app, token: 1, kind: kind)
+            let c = GuardCoordinator(environment: e, retryDelays: [0.01, 0.03, 0.06])
+            try c.configure(configuration); pump(0.12)
+            check(String(describing: kind) + "_focus_does_not_retry", e.reads == 1 && e.selections == 0)
+            c.stop()
+        }
+        for action in ["leave_abc", "pause", "suspend", "stop", "disable", "configuration"] {
+            let e = FixtureEnvironment(); e.failure = .timeout
+            let c = GuardCoordinator(environment: e, retryDelays: [0.04, 0.08, 0.12])
+            try c.configure(configuration); pump(0.01)
+            switch action {
+            case "leave_abc": e.source = .other; c.refresh()
+            case "pause": c.pause(true)
+            case "suspend": c.suspend(true)
+            case "stop": c.stop()
+            case "disable": try c.configure(.disabled)
+            default:
+                e.failure = .excluded
+                try c.configure(InputSourceGuardConfiguration(schema: 2, enabled: true, excluded: [app]))
+            }
+            let reads = e.reads
+            pump(0.18)
+            check(action + "_cancels_scheduled_retry", e.reads == reads && e.selections == 0)
+            c.stop()
+        }
+        do {
+            let e = FixtureEnvironment(); e.failure = .timeout; e.latency = 0.04
+            let c = GuardCoordinator(environment: e, retryDelays: [0.01, 0.03, 0.06])
+            try c.configure(configuration); c.pause(true); pump(0.15)
+            check("cancelled_inflight_failure_cannot_enqueue_retry", e.reads == 1 && e.selections == 0)
+            c.stop()
+        }
+        do {
+            let e = FixtureEnvironment(); e.failure = .timeout
+            let c = GuardCoordinator(environment: e, retryDelays: [0.04, 0.08, 0.12])
+            try c.configure(configuration); pump(0.01)
+            e.failure = .unknownFocus; c.refresh(); pump(0.18)
+            check("known_nonretryable_result_cancels_existing_retry", e.reads == 2 && e.selections == 0)
+            c.stop()
+        }
+        do {
+            let e = FixtureEnvironment(); e.failure = .timeout
+            var times: [TimeInterval] = []
+            e.onContextRead = { _ in times.append(ProcessInfo.processInfo.systemUptime) }
+            let c = GuardCoordinator(environment: e)
+            try c.configure(configuration); pump(1.16)
+            check("default_retry_deadlines", times.count == 4 && zip(times.dropFirst(), [0.15, 0.4, 1.0]).allSatisfy {
+                $0.0 - times[0] >= $0.1 - 0.01 && $0.0 - times[0] < $0.1 + 0.12
+            })
+            c.stop()
+        }
+#if HAOGOU_GUARD_FRONTEND
+        GuardFrontendTrace.shared.record("selection_result", ["osstatus": Int32(-50)])
+        let trace = GuardFrontendTrace.shared.snapshot()
+        let counts = trace["event_counts"] as! [String: Int]
+        let statuses = trace["selection_status_counts"] as! [String: Int]
+        check("frontend_traces_policy_retry_restore_and_verification", ["policy_state", "focus_retry_scheduled",
+            "restore_requested", "verification_precheck", "verification_result"].allSatisfy { counts[$0, default: 0] > 0 })
+        check("frontend_trace_preserves_selection_status", statuses["-50"] == 1)
+        for _ in 0..<600 { GuardFrontendTrace.shared.record("bounded_fixture") }
+        let bounded = GuardFrontendTrace.shared.snapshot()
+        check("frontend_trace_is_bounded", bounded["stored_event_count"] as? Int == 512 && (bounded["dropped_events"] as? Int ?? 0) > 0)
+        _ = try JSONSerialization.data(withJSONObject: bounded)
+#endif
         print(String(data: try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks,
             "scope": "asynchronous coordinator tests; synthetic environment, no system selection"], options: [.sortedKeys]), encoding: .utf8)!)
     }

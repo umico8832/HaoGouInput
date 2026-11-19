@@ -26,7 +26,12 @@ def run():
         proof = root / "build/input-source-guard/frontend-verification.json"
         proof.parent.mkdir(parents=True)
         proof.write_text(json.dumps({"passed": True}))
-        with patch.object(frontend, "DIRECTORY", proof.parent), \
+        trace = {"run_id": "fixture-run", "mode": "preflight", "helper_bundle": str(frontend.helper_app(session)),
+                 "events": [{"event": "focus_read", "reason": "timeout"}], "event_count": 1,
+                 "focus_result_counts": {"timeout": 1}, "selection_status_counts": {"0": 1}}
+        frontend.write_json(directory / "trace.json", trace)
+        with patch.object(frontend.uuid, "uuid4", return_value="fixture-run"), \
+             patch.object(frontend, "DIRECTORY", proof.parent), \
              patch.object(frontend, "validate_tools", return_value={"source_hashes": {"fixture": "known"}}), \
              patch.object(frontend, "prepare_tools") as prepare, \
              patch.object(frontend, "launch", return_value=process) as launch, \
@@ -35,6 +40,9 @@ def run():
              patch("test_input_source.restore_source") as restore, patch("test_input_source.stop") as stop:
             value = frontend.run(session)
             saved = json.loads(proof.read_text())
+            checks["trace_summary_collected_without_event_payload"] = saved["guard_trace"]["focus_result_counts"] == {"timeout": 1} and "events" not in saved["guard_trace"] and saved["guard_trace"]["selection_status_counts"] == {"0": 1}
+            trace["run_id"] = "old-run"
+            frontend.write_json(directory / "trace.json", trace)
             checks["missing_permission_is_pending_not_pass"] = value["status"] == "pending_accessibility" and saved["passed"] is None
             checks["no_foreground_actions"] = all(saved[key] is False for key in ["window_opened", "key_events_posted", "input_source_selection_attempted"])
             checks["no_registration_or_source_operations"] = not any(mock.called for mock in [register, enable, restore, stop, session.check_isolation])
@@ -45,6 +53,7 @@ def run():
             checks["pending_replaces_previous_proof"] = not saved["restore_chinese_committed"] and not saved["application_switch_verified"]
             preflight["accessibility_trusted"] = True
             value = frontend.run(session, pending_only=True)
+            checks["stale_trace_not_mixed_into_current_run"] = "guard_trace" not in value and "guard_trace_error" in value
             checks["pending_only_never_opens_frontend_even_when_trusted"] = value["status"] == "pending_frontend_authorization" and launch.call_count == 2 and not register.called
         with patch.object(build_input_source_guard.project, "ROOT", root):
             checks["pending_is_rejected_by_build_gate"] = not build_input_source_guard.frontend_validated()
