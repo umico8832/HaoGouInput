@@ -174,7 +174,7 @@ def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False):
             client.get("marked_text") is False and client.get("return_marked_text") is False)
 
 
-def run(session, pending_only=False, trace_input_method=False):
+def run(session, pending_only=False, trace_input_method=False, manual=False):
     DIRECTORY.mkdir(parents=True, exist_ok=True)
     write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
     if not session.foreground:
@@ -184,12 +184,12 @@ def run(session, pending_only=False, trace_input_method=False):
     directory = data_directory(session)
     manifest = validate_tools(session)
     run_id = str(uuid.uuid4())
-    request = {"run_id": run_id, "mode": "preflight", "owner_pid": os.getpid(), "test_source": session.source_id}
+    request = {"run_id": run_id, "mode": "preflight", "owner_pid": os.getpid(), "test_source": session.source_id, "manual": manual}
     write_json(directory / "request.json", request)
     helper = helper_app(session)
     result = {"status": "failed", "passed": False, "level": "L1", "session": str(session.root),
               "run_id": run_id, "test_source": session.source_id, "formal_profile_used": False,
-              "diagnostic_mode": trace_input_method,
+              "diagnostic_mode": trace_input_method, "manual_mode": manual,
               "production_programs_modified": False, "window_opened": False, "key_events_posted": False,
               "input_source_selection_attempted": False, "restore_chinese_committed": False,
               "application_switch_verified": False, "source_hashes": manifest["source_hashes"],
@@ -238,7 +238,7 @@ def run(session, pending_only=False, trace_input_method=False):
         write_json(directory / "request.json", request)
         result.update(level="L2", window_opened=None, input_source_selection_attempted=None)
         client_process = launch(clients[0])
-        ready = read_response(directory / "client-ready.json", run_id, client_process)
+        ready = read_response(directory / "client-ready.json", run_id, client_process, timeout=75 if manual else 12)
         result.update(window_opened=ready.get("window_opened"), input_source_selection_attempted=ready.get("input_source_selection_attempted"))
         process = launch(helper)
         runtime = read_response(directory / "runtime.json", run_id, process)
@@ -249,7 +249,7 @@ def run(session, pending_only=False, trace_input_method=False):
             result.update(status=runtime.get("status", "failed_runtime"), passed=None)
             return result
         try:
-            client = read_response(directory / "client.json", run_id, client_process, timeout=115)
+            client = read_response(directory / "client.json", run_id, client_process, timeout=125 if manual else 115)
             client_process.wait(5)
         finally:
             if client_process.poll() is None:
@@ -258,6 +258,12 @@ def run(session, pending_only=False, trace_input_method=False):
         result.update(client=client, level="L2", window_opened=client.get("window_opened", False),
                       key_events_posted=client.get("posted_key_pairs", 0) > 0,
                       input_source_selection_attempted=client.get("input_source_selection_attempted", False))
+        if manual:
+            # 人工输入只作观察记录：不测空闲开销，也不产生自动取证的通过资格。
+            result.update(status=client.get("status", "manual_failed"), passed=None,
+                          restore_chinese_committed=client.get("restore_chinese_committed") is True,
+                          helper_alive_through_test=process.poll() is None)
+            return result
         idle = read_response(directory / "idle.json", run_id, process)
         result["idle"] = idle
         helper_live = process.poll() is None
@@ -322,7 +328,10 @@ def main():
     parser.add_argument("--pending-only", action="store_true", help="仅检查权限，即使已授权也不进入前台")
     parser.add_argument("--refresh-clients", action="store_true", help="只刷新测试客户端，保持授权辅助程序原样")
     parser.add_argument("--trace-input-method", action="store_true", help="仅诊断隔离引擎接收状态，不生成通过资格")
+    parser.add_argument("--manual", action="store_true", help="由人用实体键盘切 ABC 并输入，只记录观察结果，不生成通过资格")
     args = parser.parse_args()
+    if args.manual and (not args.session or args.pending_only or args.refresh_clients):
+        parser.error("--manual requires --session and a full run")
     if args.refresh_clients and (not args.session or args.pending_only):
         parser.error("--refresh-clients requires --session and cannot run preflight")
     DIRECTORY.mkdir(parents=True, exist_ok=True)
@@ -336,7 +345,7 @@ def main():
     if args.refresh_clients:
         print(json.dumps(refresh_clients(session), ensure_ascii=False, indent=2))
         return 0
-    result = run(session, pending_only=args.pending_only, trace_input_method=args.trace_input_method)
+    result = run(session, pending_only=args.pending_only, trace_input_method=args.trace_input_method, manual=args.manual)
     print(json.dumps({key: value for key, value in result.items() if key != "source_hashes"}, ensure_ascii=False, indent=2))
     return 1 if result["passed"] is False else 0
 

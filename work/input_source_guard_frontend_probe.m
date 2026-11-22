@@ -7,6 +7,7 @@ static TISInputSourceRef OriginalSource;
 static NSRunningApplication *OriginalApplication;
 static AXUIElementRef OriginalWindow;
 static pid_t OwnerPID;
+static BOOL Manual;
 
 static OSStatus PostKey(UInt32 code, UniChar character, BOOL down) {
     EventRef event=NULL;
@@ -53,6 +54,10 @@ static void Write(NSString *name, NSDictionary *value) {
 @property NSRunningApplication *outside;
 @property BOOL finished;
 @property NSUInteger generation;
+@property NSTimeInterval started;
+@property NSString *lastSource;
+@property NSString *lastText;
+@property NSTimeInterval textChanged;
 @end
 
 @implementation GuardFrontendClient
@@ -206,6 +211,55 @@ static void Write(NSString *name, NSDictionary *value) {
         });
     }];
 }
+// 手动模式不发模拟按键：人按回车开始，客户端切到 ABC，之后由人用实体键盘输入，这里只记录输入源和文字的变化。
+// 不让人去点菜单栏，因为本客户端是辅助类应用，点菜单栏会让前台离开测试窗口。
+- (void)manualWaitForStart {
+    if ([self focused] && [self.text.string containsString:@"\n"] && !self.text.hasMarkedText) {
+        self.text.string=@"";
+        self.started=NSProcessInfo.processInfo.systemUptime;
+        if (![self select:@"com.apple.keylayout.ABC"]) return;
+        self.lastSource=@"com.apple.keylayout.ABC";self.lastText=@"";
+        self.report[@"abc_seen"]=@YES;self.report[@"abc_seen_at"]=@0;
+        [self.report[@"source_timeline"] addObject:@{@"t":@0,@"source":self.lastSource,@"focused":@YES}];
+        self.window.title=@"③ 已切到 ABC，等它自动换回……";
+        [self manualObserve];
+        return;
+    }
+    [self later:0.05 action:^{[self manualWaitForStart];}];
+}
+- (void)manualObserve {
+    NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+    NSString *source=CurrentSource(),*text=[self.text.string copy];
+    BOOL marked=self.text.hasMarkedText;
+    NSNumber *elapsed=@(round((now-self.started)*1000)/1000);
+    if (![source isEqual:self.lastSource]) {
+        self.lastSource=source;
+        [self.report[@"source_timeline"] addObject:@{@"t":elapsed,@"source":source,@"focused":@([self focused])}];
+        if ([source isEqual:@"com.apple.keylayout.ABC"] && ![self.report[@"abc_seen"] boolValue]) {
+            self.report[@"abc_seen"]=@YES;self.report[@"abc_seen_at"]=elapsed;
+            self.window.title=@"③ 已切到 ABC，等它自动换回……";
+        } else if ([source isEqual:Target] && [self.report[@"abc_seen"] boolValue] && ![self.report[@"source_restored"] boolValue]) {
+            self.report[@"source_restored"]=@YES;self.report[@"source_restored_at"]=elapsed;
+            self.report[@"context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
+            self.window.title=@"④ 已换回。现在用键盘打 meiguo 再按空格";
+        }
+    }
+    if (![text isEqual:self.lastText] || marked!=[self.report[@"marked_text"] boolValue]) {
+        self.lastText=text;self.textChanged=now;
+        self.report[@"marked_text"]=@(marked);
+        if ([self.report[@"text_timeline"] count]<200)
+            [self.report[@"text_timeline"] addObject:@{@"t":elapsed,@"text":text,@"marked":@(marked),@"source":source}];
+    }
+    // 切过 ABC 且已有上屏文字、停止变化 3 秒后结束。
+    if ([self.report[@"abc_seen"] boolValue] && text.length && !marked && now-self.textChanged>=3) {
+        self.report[@"actual_text"]=text;
+        self.report[@"restore_chinese_committed"]=@([self.report[@"source_restored"] boolValue] && [text isEqual:@"美国"]);
+        self.window.title=@"完成，正在收尾";
+        [self finish:[self.report[@"source_restored"] boolValue]?@"manual_completed":@"manual_no_restore"];
+        return;
+    }
+    [self later:0.05 action:^{[self manualObserve];}];
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     self.report=[@{@"window_opened":@NO,@"posted_key_pairs":@0,@"input_source_selection_attempted":@NO,
                    @"event_route":@"carbon_main_queue",@"key_post_statuses":[NSMutableArray array]} mutableCopy];
@@ -224,22 +278,36 @@ static void Write(NSString *name, NSDictionary *value) {
                 self.report[@"excluded_abc_preserved"]=@YES;
                 [self finish:@"outside_completed"];
             }];
+        } else if (Manual && ![self focused]) {
+            // 手动模式下窗口可能抢不到前台，等人点进窗口再开始。
+            self.window.title=@"① 点一下这个窗口";
+            [self waitFor:^BOOL {return [self focused];} deadline:NSProcessInfo.processInfo.systemUptime+60 next:^{[self startFixture];}];
         } else {
-            if (![self select:Target]) return;
-            self.text.inputContext.selectedKeyboardInputSource=Target;
-            [self.text.inputContext activate];
-            [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
-                  deadline:NSProcessInfo.processInfo.systemUptime+2 next:^{
-                Write(@"client-ready.json",@{@"ready":@YES,@"window_opened":@YES,@"input_source_selection_attempted":@YES});
-                [self waitFor:^BOOL {return Read(@"runtime.json")!=nil;}
-                      deadline:NSProcessInfo.processInfo.systemUptime+8 next:^{
-                    if (![Read(@"runtime.json")[@"runtime_started"] boolValue]) { [self finish:@"runtime_not_started"]; return; }
-                    [self waitForIdle:NSProcessInfo.processInfo.systemUptime+65];
-                }];
-            }];
+            [self startFixture];
         }
     }];
-    [self later:105 action:^{[self finish:@"frontend_timeout"];}];
+    [self later:Manual?170:105 action:^{[self finish:@"frontend_timeout"];}];
+}
+- (void)startFixture {
+    if (![self select:Target]) return;
+    self.text.inputContext.selectedKeyboardInputSource=Target;
+    [self.text.inputContext activate];
+    [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
+          deadline:NSProcessInfo.processInfo.systemUptime+2 next:^{
+        Write(@"client-ready.json",@{@"ready":@YES,@"window_opened":@YES,@"input_source_selection_attempted":@YES});
+        [self waitFor:^BOOL {return Read(@"runtime.json")!=nil;}
+              deadline:NSProcessInfo.processInfo.systemUptime+8 next:^{
+            if (![Read(@"runtime.json")[@"runtime_started"] boolValue]) { [self finish:@"runtime_not_started"]; return; }
+            if (Manual) {
+                [self.report addEntriesFromDictionary:@{@"manual":@YES,@"source_timeline":[NSMutableArray array],
+                                                       @"text_timeline":[NSMutableArray array]}];
+                self.window.title=@"② 按回车键开始";
+                [self manualWaitForStart];
+                return;
+            }
+            [self waitForIdle:NSProcessInfo.processInfo.systemUptime+65];
+        }];
+    }];
 }
 @end
 
@@ -258,6 +326,7 @@ int main(void) {
         NSDictionary *request=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
         RunID=request[@"run_id"];
         OwnerPID=[request[@"owner_pid"] intValue];
+        Manual=[request[@"manual"] boolValue];
         if (![[NSUUID alloc] initWithUUIDString:RunID] || ![request[@"mode"] isEqual:@"runtime"] || ![request[@"test_source"] isEqual:Target] ||
             ![Read(@"preflight.json")[@"accessibility_trusted"] boolValue] || OwnerPID<=1 || kill(OwnerPID,0)!=0) return 78;
         OriginalSource=TISCopyCurrentKeyboardInputSource();
