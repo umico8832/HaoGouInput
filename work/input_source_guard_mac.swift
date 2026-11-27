@@ -115,6 +115,8 @@ final class GuardMacEnvironment: GuardEnvironment {
 #endif
     }
 
+    // worker 上不调用 TIS：时钟这类只允许英文的输入框会让系统走要求主线程的内部路径并直接终止进程。
+    // 过期请求只靠 watchRevision 判断；输入源由 readFocus 入口和主线程交付处复核。
     private func drain() {
         while true {
             mailbox.lock()
@@ -124,13 +126,13 @@ final class GuardMacEnvironment: GuardEnvironment {
             if request == nil { running = false }
             mailbox.unlock()
             guard let request else { return }
-            guard currentSource() == .abc, isCurrent(request) else {
+            guard isCurrent(request) else {
                 trace(GuardFocusRead(focus: nil, reason: .stale), purpose: request.purpose)
                 continue
             }
             let result = query(request)
             trace(result, purpose: request.purpose)
-            guard currentSource() == .abc, isCurrent(request) else { continue }
+            guard isCurrent(request) else { continue }
             var watcher: GuardAXSubscription?
             let prepareWatch = preparedWatchRevision != request.watchRevision
             if prepareWatch {
@@ -180,7 +182,6 @@ final class GuardMacEnvironment: GuardEnvironment {
             return GuardFocusRead(focus: nil, reason: reason, stage: stage, axStatus: read.status.rawValue, axElapsed: read.elapsed)
         }
         guard isCurrent(request) else { return blocked(.stale) }
-        guard currentSource() == .abc else { return blocked(.notABC) }
         guard AXIsProcessTrusted() else { return blocked(.untrusted) }
         guard !IsSecureEventInputEnabled() else { return blocked(.secureInput) }
         mailbox.lock(); focusQueries &+= 1; mailbox.unlock()
@@ -259,6 +260,7 @@ final class GuardMacEnvironment: GuardEnvironment {
     }
 
     func currentSource() -> InputSourceGuardPolicy.Source {
+        dispatchPrecondition(condition: .onQueue(.main))
         guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
               let id = property(source, kTISPropertyInputSourceID) as? String else { return .other }
         if id == targetID { return .target }
@@ -266,6 +268,7 @@ final class GuardMacEnvironment: GuardEnvironment {
     }
 
     private func target() -> TISInputSource? {
+        dispatchPrecondition(condition: .onQueue(.main))
         let filter = [kTISPropertyInputSourceID as String: targetID] as CFDictionary
         let sources = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource] ?? []
         guard let source = sources.first(where: { property($0, kTISPropertyInputSourceIsEnabled) as? Bool == true &&
