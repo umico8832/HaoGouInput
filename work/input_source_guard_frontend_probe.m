@@ -118,13 +118,52 @@ static void Write(NSString *name, NSDictionary *value) {
         if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"restore_not_stable"]; return; }
         if (returning) {
             self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
-            [self finish:@"completed"];
+            [self romanField];
             return;
         }
         if (![self select:@"com.apple.keylayout.ABC"]) return;
         [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
             self.report[@"same_field_yielded"]=@YES;
             [self switchOutside];
+        }];
+    }];
+}
+- (NSTextView *)replaceField {
+    NSTextView *next=[[NSTextView alloc] initWithFrame:self.window.contentView.bounds];
+    next.font=[NSFont systemFontOfSize:20];
+    self.window.contentView=next;self.text=next;
+    [self.window makeFirstResponder:next];
+    return next;
+}
+// 模拟时钟数字框：只允许英文的输入框让系统强制切到 ABC。辅助程序须不退出；离开后到普通新输入框须再次恢复。
+- (void)romanField {
+    if (![self focused]) { [self finish:@"interrupted_before_roman_field"]; return; }
+    NSTextView *roman=[self replaceField];
+    roman.inputContext.allowedInputSourceLocales=@[NSAllRomanInputSourcesLocaleIdentifier];
+    [roman.inputContext activate];
+    [self waitFor:^BOOL {return [CurrentSource() isEqual:@"com.apple.keylayout.ABC"];}
+          deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
+        self.report[@"roman_field_forced_abc"]=@YES;
+        [self watchRoman:NSProcessInfo.processInfo.systemUptime+1.5 seen:[NSMutableArray arrayWithObject:CurrentSource()]];
+    }];
+}
+// 在只允许英文的输入框里停 1.5 秒，记录输入源变化，看辅助程序是否与系统来回抢。
+- (void)watchRoman:(NSTimeInterval)deadline seen:(NSMutableArray *)seen {
+    NSString *now=CurrentSource();
+    if (![now isEqual:seen.lastObject]) [seen addObject:now];
+    if (NSProcessInfo.processInfo.systemUptime<deadline) {
+        [self later:0.05 action:^{[self watchRoman:deadline seen:seen];}];
+        return;
+    }
+    self.report[@"roman_field_source_changes"]=seen;
+    if (![self focused]) { [self finish:@"interrupted_in_roman_field"]; return; }
+    [self replaceField];
+    [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
+          deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
+        self.report[@"roman_field_exit_restored"]=@YES;
+        [self later:0.8 action:^{
+            if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"restore_not_stable"]; return; }
+            [self finish:@"completed"];
         }];
     }];
 }
@@ -162,10 +201,7 @@ static void Write(NSString *name, NSDictionary *value) {
                     if (![self select:@"com.apple.keylayout.ABC"]) return;
                     [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
                         self.report[@"return_same_field_yielded"]=@YES;
-                        NSTextView *next=[[NSTextView alloc] initWithFrame:self.window.contentView.bounds];
-                        next.font=[NSFont systemFontOfSize:20];
-                        self.window.contentView=next;self.text=next;
-                        [self.window makeFirstResponder:next];
+                        [self replaceField];
                         [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
                               deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
                             self.report[@"return_source_restored"]=@YES;

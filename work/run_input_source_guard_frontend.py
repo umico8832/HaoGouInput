@@ -188,7 +188,8 @@ def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False, chi
             client.get("status") == "completed" and client.get("application_switch_verified") is True and
             client.get("same_field_yielded") is True and client.get("excluded_abc_preserved") is True and
             client.get("return_same_field_yielded") is True and client.get("source_restored") is True and
-            client.get("return_source_restored") is True)
+            client.get("return_source_restored") is True and client.get("roman_field_forced_abc") is True and
+            client.get("roman_field_exit_restored") is True)
 
 
 def run(session, pending_only=False, trace_input_method=False, manual=False):

@@ -75,13 +75,14 @@ def run():
             "cpu_seconds": 0.02, "phys_footprint_start": 1000, "phys_footprint_end": 1100}
     client = dict(passed=True, status="completed", application_switch_verified=True,
                   same_field_yielded=True, excluded_abc_preserved=True, return_same_field_yielded=True,
-                  source_restored=True, return_source_restored=True, posted_key_pairs=0)
+                  source_restored=True, return_source_restored=True, posted_key_pairs=0,
+                  roman_field_forced_abc=True, roman_field_exit_restored=True)
     preflight = {"accessibility_trusted": True}
     runtime = {"runtime_started": True, "accessibility_trusted": True}
     checks["complete_synthetic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, idle, chinese_recorded=True)
     checks["manual_chinese_record_required"] = not frontend.evidence_passed(preflight, runtime, client, idle)
     checks["instrumented_diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, idle, diagnostic=True, chinese_recorded=True)
-    for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored", "return_source_restored", "application_switch_verified"]:
+    for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored", "return_source_restored", "application_switch_verified", "roman_field_forced_abc", "roman_field_exit_restored"]:
         checks[field + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{field: False}), idle, chinese_recorded=True)
     checks["incomplete_client_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, dict(client, status="restore_not_stable"), idle, chinese_recorded=True)
     checks["idle_evidence_required"] = not frontend.evidence_passed(preflight, runtime, client, chinese_recorded=True)
