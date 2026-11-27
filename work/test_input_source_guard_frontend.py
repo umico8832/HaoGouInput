@@ -99,6 +99,8 @@ def run():
                        ("source_hashes", {"fixture": "stale"}), ("macos_version", "0.0.0")]:
         checks["manual_record_invalid_" + key + "_rejected"] = not frontend.manual_chinese_valid(dict(record, **{key: value}), source_id, hashes)
     checks["missing_manual_record_rejected"] = not frontend.manual_chinese_valid(None, source_id, hashes)
+    checks["manual_record_extra_space_accepted"] = frontend.manual_chinese_valid(dict(record, actual_text="美国 \n"), source_id, hashes)
+    checks["manual_record_extra_text_rejected"] = not frontend.manual_chinese_valid(dict(record, actual_text="美国meiguo"), source_id, hashes)
     session = Mock(app=Path("/synthetic/HaoGouInput.app"), data_root=Path("/synthetic/data"))
     initial = {"run_input_source_guard_frontend.py": "old", "input_source_guard_frontend_probe.m": "old", "input_source_guard_mac.swift": "frozen"}
     updated = dict(initial, **{"run_input_source_guard_frontend.py": "new", "input_source_guard_frontend_probe.m": "new"})

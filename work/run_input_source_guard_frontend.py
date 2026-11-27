@@ -168,7 +168,8 @@ def manual_chinese_valid(record, source_id, hashes):
     # 中文上屏由人用实体键盘在同一测试源、同一份源码和系统版本下记录；模拟按键在本机不稳定。
     return (isinstance(record, dict) and record.get("status") == "manual_completed" and
             record.get("restore_chinese_committed") is True and record.get("source_restored") is True and
-            record.get("actual_text") == "美国" and record.get("marked_text") is False and
+            isinstance(record.get("actual_text"), str) and record["actual_text"].strip() == "美国" and
+            record.get("marked_text") is False and
             record.get("test_source") == source_id and record.get("source_hashes") == hashes and
             record.get("macos_version") == guard_build.validation_os())
 

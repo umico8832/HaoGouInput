@@ -220,7 +220,9 @@ static void Write(NSString *name, NSDictionary *value) {
     // 切过 ABC 且已有上屏文字、停止变化 3 秒后结束。
     if ([self.report[@"abc_seen"] boolValue] && text.length && !marked && now-self.textChanged>=3) {
         self.report[@"actual_text"]=text;
-        self.report[@"restore_chinese_committed"]=([self.report[@"source_restored"] boolValue] && [text isEqual:@"美国"])?@YES:@NO;
+        // 人手可能多按一次空格或回车，只去掉首尾空白再比较。
+        NSString *committed=[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        self.report[@"restore_chinese_committed"]=([self.report[@"source_restored"] boolValue] && [committed isEqual:@"美国"])?@YES:@NO;
         self.window.title=@"完成，正在收尾";
         [self finish:[self.report[@"source_restored"] boolValue]?@"manual_completed":@"manual_no_restore"];
         return;
