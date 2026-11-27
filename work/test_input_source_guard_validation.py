@@ -16,7 +16,7 @@ def run():
         with patch.object(build_input_source_guard.project,"ROOT",root), \
              patch.object(build_input_source_guard,"source_hashes",return_value={"fixture":"known"}), \
              patch.object(build_input_source_guard,"validation_os",return_value="27.0.1"):
-            checks["missing_proof_disables_feature"]=not build_input_source_guard.frontend_validated()
+            checks["missing_proof_disables_feature"]=not build_input_source_guard.frontend_validated() and not build_input_source_guard.production_validated()
             good={"passed":True,"formal_profile_used":False,"test_source":"dev.ht999t.inputmethod.test.pinyin",
                   "restore_chinese_committed":True,"application_switch_verified":True,
                   "source_hashes":{"fixture":"known"},"macos_version":"27.0.1",
@@ -25,7 +25,9 @@ def run():
                           "cpu_seconds":0.01,"phys_footprint_start":1000,"phys_footprint_end":1000}}
             report.write_text(json.dumps(good))
             checks["validator_accepts_matching_synthetic_contract"]=build_input_source_guard.frontend_validated()
-            checks["frontend_proof_does_not_release_production"]=not build_input_source_guard.production_validated()
+            checks["production_follows_release_lock_with_valid_proof"]=build_input_source_guard.production_validated() is build_input_source_guard.PRODUCTION_RESTORE_RELEASED
+            with patch.object(build_input_source_guard,"PRODUCTION_RESTORE_RELEASED",False):
+                checks["closed_lock_blocks_valid_proof"]=not build_input_source_guard.production_validated()
             for key,value in [("passed",False),("formal_profile_used",True),("test_source","dev.sgoff.inputmethod.sogou.pinyin"),
                               ("restore_chinese_committed",False),("application_switch_verified",False),
                               ("idle",{}),("source_hashes",{}),("macos_version","27.0.2"),("test_source",[] )]:

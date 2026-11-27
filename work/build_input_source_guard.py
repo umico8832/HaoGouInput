@@ -11,8 +11,9 @@ import subprocess
 import project
 
 
-# D8：只有用户完成正式环境 L3 并另行批准开放后，才通过独立变更解除此锁。
-PRODUCTION_RESTORE_RELEASED = False
+# D8：用户已批准在隔离 HT 真机取证通过后开放；正式构建仍须 frontend_validated() 认可当前源码的 L2 证据。
+# 日常观察发现问题时改回 False 重新锁住。
+PRODUCTION_RESTORE_RELEASED = True
 
 
 COMMON = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift", "input_source_guard_mac.swift", "input_source_guard_launch.swift",

@@ -17,6 +17,7 @@ from test_session import TestSession, sign
 
 
 DIRECTORY = project.ROOT / "build/input-source-guard"
+MANUAL_RECORD = DIRECTORY / "manual-chinese-verification.json"
 
 
 def source_hashes():
@@ -163,15 +164,30 @@ def stop_app(app):
                 pass
 
 
-def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False):
-    return (not diagnostic and guard_build.idle_evidence_valid(idle) and preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
+def manual_chinese_valid(record, source_id, hashes):
+    # 中文上屏由人用实体键盘在同一测试源、同一份源码和系统版本下记录；模拟按键在本机不稳定。
+    return (isinstance(record, dict) and record.get("status") == "manual_completed" and
+            record.get("restore_chinese_committed") is True and record.get("source_restored") is True and
+            record.get("actual_text") == "美国" and record.get("marked_text") is False and
+            record.get("test_source") == source_id and record.get("source_hashes") == hashes and
+            record.get("macos_version") == guard_build.validation_os())
+
+
+def read_manual_record():
+    try:
+        return json.loads(MANUAL_RECORD.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False, chinese_recorded=False):
+    return (not diagnostic and chinese_recorded is True and guard_build.idle_evidence_valid(idle) and
+            preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
-            client.get("restore_chinese_committed") is True and client.get("application_switch_verified") is True and
+            client.get("status") == "completed" and client.get("application_switch_verified") is True and
             client.get("same_field_yielded") is True and client.get("excluded_abc_preserved") is True and
             client.get("return_same_field_yielded") is True and client.get("source_restored") is True and
-            client.get("return_source_restored") is True and client.get("posted_key_pairs") == 14 and
-            client.get("actual_text") == "美国" and client.get("return_actual_text") == "美国" and
-            client.get("marked_text") is False and client.get("return_marked_text") is False)
+            client.get("return_source_restored") is True)
 
 
 def run(session, pending_only=False, trace_input_method=False, manual=False):
@@ -259,18 +275,38 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
                       key_events_posted=client.get("posted_key_pairs", 0) > 0,
                       input_source_selection_attempted=client.get("input_source_selection_attempted", False))
         if manual:
-            # 人工输入只作观察记录：不测空闲开销，也不产生自动取证的通过资格。
-            result.update(status=client.get("status", "manual_failed"), passed=None,
+            # 人工输入只记录中文上屏，不测空闲开销；最新一次记录替换旧记录，供之后的自动取证引用。
+            record = {key: client.get(key) for key in ["status", "actual_text", "marked_text", "source_restored",
+                                                         "source_restored_at", "context_source_after_restore"]}
+            record.update(run_id=run_id, session=str(session.root), test_source=session.source_id,
+                          source_hashes=manifest["source_hashes"], macos_version=result["macos_version"],
                           restore_chinese_committed=client.get("restore_chinese_committed") is True,
+                          recorded_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+            write_json(MANUAL_RECORD, record)
+            result.update(status=client.get("status", "manual_failed"), passed=None,
+                          restore_chinese_committed=record["restore_chinese_committed"],
+                          manual_record_valid=manual_chinese_valid(record, session.source_id, source_hashes()),
                           helper_alive_through_test=process.poll() is None)
             return result
         idle = read_response(directory / "idle.json", run_id, process)
         result["idle"] = idle
         helper_live = process.poll() is None
         unchanged = source_hashes() == manifest["source_hashes"] and inventory(session.app) == manifest["app_hashes"]
-        passed = evidence_passed(preflight, runtime, client, idle, diagnostic=trace_input_method) and helper_live and unchanged and client_process.returncode == 0
-        result.update(passed=passed, status="diagnostic_only" if trace_input_method else ("completed" if passed else "failed_frontend"),
-                      restore_chinese_committed=passed and client["restore_chinese_committed"],
+        manual_record = read_manual_record()
+        chinese_recorded = manual_chinese_valid(manual_record, session.source_id, manifest["source_hashes"])
+        result["manual_chinese"] = {"path": str(MANUAL_RECORD), "valid": chinese_recorded,
+                                    "run_id": manual_record.get("run_id") if isinstance(manual_record, dict) else None}
+        automated = (evidence_passed(preflight, runtime, client, idle, diagnostic=trace_input_method, chinese_recorded=True) and
+                     helper_live and unchanged and client_process.returncode == 0)
+        passed = automated and chinese_recorded
+        if trace_input_method:
+            status = "diagnostic_only"
+        elif passed:
+            status = "completed"
+        else:
+            status = "pending_manual_chinese" if automated else "failed_frontend"
+        result.update(passed=None if status == "pending_manual_chinese" else passed, status=status,
+                      restore_chinese_committed=passed,
                       application_switch_verified=passed and client["application_switch_verified"],
                       helper_alive_through_test=helper_live, sources_unchanged=unchanged)
         return result

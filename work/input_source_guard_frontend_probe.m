@@ -9,23 +9,6 @@ static AXUIElementRef OriginalWindow;
 static pid_t OwnerPID;
 static BOOL Manual;
 
-static OSStatus PostKey(UInt32 code, UniChar character, BOOL down) {
-    EventRef event=NULL;
-    OSStatus status=CreateEvent(NULL,kEventClassKeyboard,down?kEventRawKeyDown:kEventRawKeyUp,
-        GetCurrentEventTime(),kEventAttributeUserEvent,&event);
-    if (status!=noErr) return status;
-    UInt32 modifiers=0,keyboardType=LMGetKbdType();
-    char macCharacter=(char)character;
-    status=SetEventParameter(event,kEventParamKeyCode,typeUInt32,sizeof(code),&code);
-    if (status==noErr) status=SetEventParameter(event,kEventParamKeyMacCharCodes,typeChar,sizeof(macCharacter),&macCharacter);
-    if (status==noErr) status=SetEventParameter(event,kEventParamKeyModifiers,typeUInt32,sizeof(modifiers),&modifiers);
-    if (status==noErr) status=SetEventParameter(event,kEventParamKeyboardType,typeUInt32,sizeof(keyboardType),&keyboardType);
-    if (status==noErr) status=SetEventParameter(event,kEventParamKeyUnicodes,typeUnicodeText,sizeof(character),&character);
-    if (status==noErr) status=PostEventToQueue(GetMainEventQueue(),event,kEventPriorityStandard);
-    ReleaseEvent(event);
-    return status;
-}
-
 static NSString *CurrentSource(void) {
     TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
     CFStringRef value=source?TISGetInputSourceProperty(source,kTISPropertyInputSourceID):NULL;
@@ -69,8 +52,7 @@ static void Write(NSString *name, NSDictionary *value) {
     self.finished=YES;
     self.generation++;
     self.report[@"status"]=status;
-    self.report[@"passed"]=([status isEqual:@"completed"] && [self.report[@"restore_chinese_committed"] boolValue] &&
-                             [self.report[@"application_switch_verified"] boolValue])?@YES:@NO;
+    self.report[@"passed"]=([status isEqual:@"completed"] && [self.report[@"application_switch_verified"] boolValue])?@YES:@NO;
     if ([Role isEqual:@"outside"]) {
         Write(@"outside.json",self.report);
         return;
@@ -129,37 +111,22 @@ static void Write(NSString *name, NSDictionary *value) {
     if (NSProcessInfo.processInfo.systemUptime>=deadline) { next(); return; }
     [self later:0.05 action:^{[self observeABC:deadline next:next];}];
 }
-- (void)sendKey:(NSUInteger)index returning:(BOOL)returning {
-    if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"interrupted_before_key"]; return; }
-    NSArray *codes=@[@46,@14,@34,@5,@32,@31,@49];
-    if (index==codes.count) {
-        [self later:0.8 action:^{
-            if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"interrupted_after_commit"]; return; }
-            self.report[returning?@"return_actual_text":@"actual_text"]=self.text.string;
-            self.report[returning?@"return_marked_text":@"marked_text"]=@(self.text.hasMarkedText);
-            if (![self.text.string isEqual:@"美国"] || self.text.hasMarkedText) { [self finish:@"chinese_commit_failed"]; return; }
-            if (returning) {
-                self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
-                [self finish:@"completed"];
-            } else {
-                self.report[@"restore_chinese_committed"]=@YES;
-                if (![self select:@"com.apple.keylayout.ABC"]) return;
-                [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
-                    self.report[@"same_field_yielded"]=@YES;
-                    [self switchOutside];
-                }];
-            }
+// 自动流程不发模拟按键：本机模拟按键上屏不稳定，换回后的中文上屏由人工键盘记录（--manual）证明。
+// 这里停 0.8 秒确认输入源仍是测试源，再继续让步、排除应用和新输入框场景。
+- (void)confirmRestore:(BOOL)returning {
+    [self later:0.8 action:^{
+        if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"restore_not_stable"]; return; }
+        if (returning) {
+            self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
+            [self finish:@"completed"];
+            return;
+        }
+        if (![self select:@"com.apple.keylayout.ABC"]) return;
+        [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
+            self.report[@"same_field_yielded"]=@YES;
+            [self switchOutside];
         }];
-        return;
-    }
-    // 事件仅进入本进程的主队列，在 AppKit 分发前经过系统文本服务。
-    for (NSNumber *down in @[@YES,@NO]) {
-        OSStatus status=PostKey([codes[index] unsignedIntValue],[@"meiguo " characterAtIndex:index],down.boolValue);
-        [self.report[@"key_post_statuses"] addObject:@(status)];
-        if (status!=noErr) { [self finish:@"key_post_failed"];return; }
-    }
-    self.report[@"posted_key_pairs"]=@([self.report[@"posted_key_pairs"] unsignedIntegerValue]+1);
-    [self later:0.12 action:^{[self sendKey:index+1 returning:returning];}];
+    }];
 }
 - (void)recover:(BOOL)returning {
     if (![self select:@"com.apple.keylayout.ABC"]) return;
@@ -169,7 +136,7 @@ static void Write(NSString *name, NSDictionary *value) {
         if (![self focused]) { [self finish:@"interrupted_during_restore"]; return; }
         self.report[returning?@"return_source_restored":@"source_restored"]=@YES;
         self.report[returning?@"return_context_source":@"context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
-        [self later:0.8 action:^{[self sendKey:0 returning:returning];}];
+        [self confirmRestore:returning];
     }];
 }
 - (void)switchOutside {
@@ -203,7 +170,7 @@ static void Write(NSString *name, NSDictionary *value) {
                               deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
                             self.report[@"return_source_restored"]=@YES;
                             self.report[@"return_context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
-                            [self later:0.8 action:^{[self sendKey:0 returning:YES];}];
+                            [self confirmRestore:YES];
                         }];
                     }];
                 }];
@@ -253,7 +220,7 @@ static void Write(NSString *name, NSDictionary *value) {
     // 切过 ABC 且已有上屏文字、停止变化 3 秒后结束。
     if ([self.report[@"abc_seen"] boolValue] && text.length && !marked && now-self.textChanged>=3) {
         self.report[@"actual_text"]=text;
-        self.report[@"restore_chinese_committed"]=@([self.report[@"source_restored"] boolValue] && [text isEqual:@"美国"]);
+        self.report[@"restore_chinese_committed"]=([self.report[@"source_restored"] boolValue] && [text isEqual:@"美国"])?@YES:@NO;
         self.window.title=@"完成，正在收尾";
         [self finish:[self.report[@"source_restored"] boolValue]?@"manual_completed":@"manual_no_restore"];
         return;
@@ -261,8 +228,7 @@ static void Write(NSString *name, NSDictionary *value) {
     [self later:0.05 action:^{[self manualObserve];}];
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    self.report=[@{@"window_opened":@NO,@"posted_key_pairs":@0,@"input_source_selection_attempted":@NO,
-                   @"event_route":@"carbon_main_queue",@"key_post_statuses":[NSMutableArray array]} mutableCopy];
+    self.report=[@{@"window_opened":@NO,@"posted_key_pairs":@0,@"input_source_selection_attempted":@NO} mutableCopy];
     if (!HaoGouDeveloperScreen()) { [self finish:@"pending_builtin_display"]; return; }
     self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,540,180) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     self.window.title=[Role isEqual:@"fixture"]?@"HT 输入源保持取证":@"HT 排除应用输入框";

@@ -73,20 +73,32 @@ def run():
     idle = {"passed": True, "source_stayed_target": True, "resources_measured": True,
             "duration_seconds": 60, "focus_queries": 0, "application_subscriptions": 0,
             "cpu_seconds": 0.02, "phys_footprint_start": 1000, "phys_footprint_end": 1100}
-    client = dict(passed=True, restore_chinese_committed=True, application_switch_verified=True,
+    client = dict(passed=True, status="completed", application_switch_verified=True,
                   same_field_yielded=True, excluded_abc_preserved=True, return_same_field_yielded=True,
-                  source_restored=True, return_source_restored=True, posted_key_pairs=14,
-                  actual_text="美国", return_actual_text="美国", marked_text=False, return_marked_text=False)
+                  source_restored=True, return_source_restored=True, posted_key_pairs=0)
     preflight = {"accessibility_trusted": True}
     runtime = {"runtime_started": True, "accessibility_trusted": True}
-    checks["complete_synthetic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, idle)
-    checks["instrumented_diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, idle, diagnostic=True)
-    for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "return_source_restored"]:
-        checks[field + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{field: False}), idle)
-    checks["idle_evidence_required"] = not frontend.evidence_passed(preflight, runtime, client)
-    checks["idle_query_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, focus_queries=1))
-    checks["idle_subscription_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, application_subscriptions=1))
-    checks["partial_evidence_cannot_pass"] = not frontend.evidence_passed({"accessibility_trusted": True}, {"runtime_started": True}, {"passed": True})
+    checks["complete_synthetic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, idle, chinese_recorded=True)
+    checks["manual_chinese_record_required"] = not frontend.evidence_passed(preflight, runtime, client, idle)
+    checks["instrumented_diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, idle, diagnostic=True, chinese_recorded=True)
+    for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored", "return_source_restored", "application_switch_verified"]:
+        checks[field + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{field: False}), idle, chinese_recorded=True)
+    checks["incomplete_client_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, dict(client, status="restore_not_stable"), idle, chinese_recorded=True)
+    checks["idle_evidence_required"] = not frontend.evidence_passed(preflight, runtime, client, chinese_recorded=True)
+    checks["idle_query_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, focus_queries=1), chinese_recorded=True)
+    checks["idle_subscription_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, application_subscriptions=1), chinese_recorded=True)
+    checks["partial_evidence_cannot_pass"] = not frontend.evidence_passed({"accessibility_trusted": True}, {"runtime_started": True}, {"passed": True}, chinese_recorded=True)
+    source_id = "dev.ht999t.inputmethod.test.pinyin"
+    hashes = {"fixture": "known"}
+    record = {"status": "manual_completed", "restore_chinese_committed": True, "source_restored": True,
+              "actual_text": "美国", "marked_text": False, "test_source": source_id, "source_hashes": hashes,
+              "macos_version": build_input_source_guard.validation_os()}
+    checks["manual_record_accepted"] = frontend.manual_chinese_valid(record, source_id, hashes)
+    for key, value in [("status", "manual_no_restore"), ("restore_chinese_committed", 1), ("source_restored", False),
+                       ("actual_text", "meiguo"), ("marked_text", True), ("test_source", "dev.sgoff.inputmethod.sogou.pinyin"),
+                       ("source_hashes", {"fixture": "stale"}), ("macos_version", "0.0.0")]:
+        checks["manual_record_invalid_" + key + "_rejected"] = not frontend.manual_chinese_valid(dict(record, **{key: value}), source_id, hashes)
+    checks["missing_manual_record_rejected"] = not frontend.manual_chinese_valid(None, source_id, hashes)
     session = Mock(app=Path("/synthetic/HaoGouInput.app"), data_root=Path("/synthetic/data"))
     initial = {"run_input_source_guard_frontend.py": "old", "input_source_guard_frontend_probe.m": "old", "input_source_guard_mac.swift": "frozen"}
     updated = dict(initial, **{"run_input_source_guard_frontend.py": "new", "input_source_guard_frontend_probe.m": "new"})

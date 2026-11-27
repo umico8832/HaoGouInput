@@ -104,7 +104,7 @@ verify-input-guard:
 
 .PHONY: accept-input-guard
 accept-input-guard:
-	PYTHONDONTWRITEBYTECODE=1 $(DEV_RUN) python3 work/run_input_source_guard_frontend.py $(if $(SESSION),--session "$(SESSION)") $(if $(filter 1,$(PENDING_ONLY)),--pending-only)
+	PYTHONDONTWRITEBYTECODE=1 $(DEV_RUN) python3 work/run_input_source_guard_frontend.py $(if $(SESSION),--session "$(SESSION)") $(if $(filter 1,$(PENDING_ONLY)),--pending-only) $(if $(filter 1,$(MANUAL)),--manual)
 
 source-package:
 	$(DEV_RUN) python3 work/source_bundle.py create --output outputs/HaoGouInput-source.tar.gz
