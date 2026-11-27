@@ -15,6 +15,10 @@ import project
 # 日常观察发现问题时改回 False 重新锁住。
 PRODUCTION_RESTORE_RELEASED = True
 
+# 辅助功能授权按签名认定。临时签名按内容指纹认，每次构建都要重新授权；本机自用证书按标识加证书认，更新后授权保留。
+# 本机没有该证书时（例如在别的电脑从源码构建）退回临时签名。
+SIGNING_IDENTITY = "HaoGou Local Signing"
+
 
 COMMON = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift", "input_source_guard_mac.swift", "input_source_guard_launch.swift",
           "input_source_guard_storage.swift", "input_source_guard_service.swift", "input_source_guard_test_context.swift",
@@ -28,8 +32,17 @@ def source_hashes():
                       "input_source_guard_frontend_main.swift", "input_source_guard_frontend_probe.m",
                       "developer_window.h"]
     result=project.source_hashes()
+    # 版本号只是发布标签，不影响辅助程序行为；升版本不应让取证作废。
+    config={key: value for key, value in json.loads((project.ROOT / "project.json").read_text()).items()
+            if key not in ("version", "build_number")}
+    result["project.json"]=hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     result.update({name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in names})
     return result
+
+
+def signing_identity():
+    listed = subprocess.run(["security", "find-identity", "-p", "codesigning"], capture_output=True, text=True)
+    return SIGNING_IDENTITY if '"' + SIGNING_IDENTITY + '"' in listed.stdout else "-"
 
 
 def idle_evidence_valid(value):
@@ -95,9 +108,10 @@ def compile_app(app, source_id):
             "HaoGouGuardTargetSource": source_id, "HaoGouGuardValidated": verified,
             "HaoGouGuardValidationOS": validation_os() if verified else ""}
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True, capture_output=True)
+    identity = signing_identity()
+    subprocess.run(["codesign", "--force", "--sign", identity, "--timestamp=none", str(app)], check=True, capture_output=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True, capture_output=True)
-    return {"validated": verified, "source_hashes": source_hashes(), "app": str(app)}
+    return {"validated": verified, "source_hashes": source_hashes(), "app": str(app), "signing": "local" if identity != "-" else "adhoc"}
 
 
 if __name__ == "__main__":
