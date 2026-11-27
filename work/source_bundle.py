@@ -125,6 +125,7 @@ WORK_FILES = frozenset({
     "work/statistics_storage.mm", "work/statistics_writer_probe.mm",
     "work/status.py", "work/test_guard_probe.mm", "work/test_input_source.py",
     "work/test_input_source_guard_validation.py", "work/test_input_source_helpers.py",
+    "work/test_input_source_preferences.swift",
     "work/test_isolation.h", "work/test_isolation.mm",
     "work/test_process_lifecycle.py", "work/test_session.py", "work/test_dictionary_guard_harness.py",
     "work/test_sources.swift", "work/tooling_regressions.py",
