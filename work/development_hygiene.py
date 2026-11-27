@@ -201,6 +201,40 @@ print(String(data:try! JSONSerialization.data(withJSONObject:["registered_here":
         raise RuntimeError("Test application deregistration failed; payload retained: " + str(app))
 
 
+def reset_test_permissions(app):
+    # 测试程序做过辅助功能检查后会留在系统设置的权限列表里；须在程序挪走前按标识清掉，挪走后系统查不到这个标识。
+    for info in [app/"Contents/Info.plist",*app.glob("Contents/Helpers/*.app/Contents/Info.plist")]:
+        identifier=plistlib.loads(info.read_bytes()).get("CFBundleIdentifier","")
+        if re.fullmatch(r"dev\.ht[0-9]{3}t?\.[a-z.]+",identifier):
+            subprocess.run(["tccutil","reset","All",identifier],capture_output=True)
+
+
+def boot_time():
+    return int(re.search(r"sec = ([0-9]+)",subprocess.check_output(["sysctl","-n","kern.boottime"],text=True)).group(1))
+
+
+def release_namespaces():
+    # 归档会话保留编号，是怕系统缓存的旧测试输入源接到新资料上。注销或重启后缓存清空，开机前归档或中断的编号放回去复用，
+    # 否则 HT001–HT999 会被占满，新测试会话建不出来。
+    boot=boot_time()
+    listed=[row["source_id"] for row in sources()["test_sources"]]
+    released=[]
+    for descriptor in PRIVATE.glob("HT[0-9][0-9][0-9]/session.json"):
+        root=descriptor.parent
+        namespace=root.name
+        try:data=json.loads(descriptor.read_text())
+        except (ValueError,OSError):continue
+        if root.is_symlink() or data.get("namespace")!=namespace or (data.get("ready") and not data.get("archived")):continue
+        stamp=data.get("cleanup_utc")
+        finished=datetime.datetime.fromisoformat(stamp).timestamp() if stamp else descriptor.stat().st_mtime
+        if finished>=boot or any(source.startswith("dev."+namespace.lower()) for source in listed):continue
+        if (Path.home()/"Library/Input Methods"/("HaoGouTest"+namespace+".app")).exists():continue
+        for path in [root,Path.home()/"Library/Application Support"/namespace]:
+            if path.exists() and not path.is_symlink():retention.move_to_trash(path)
+        released.append(namespace)
+    return released
+
+
 def clean(keep=2,older_than_hours=0,include_offline=False):
     with cleanup_lock():
         return _clean(keep,older_than_hours,include_offline)
@@ -231,6 +265,7 @@ def _clean(keep,older_than_hours,include_offline):
                     raise RuntimeError("Frontend helper cleanup identity differs; payload retained")
                 applications.insert(0,helper)
         for app in applications:
+            reset_test_permissions(app)
             unregister_test_application(app)
         payloads=[]
         for payload in session["payloads"]:
@@ -247,6 +282,7 @@ def _clean(keep,older_than_hours,include_offline):
         data=json.loads(descriptor.read_text());data.update(ready=False,archived=True,cleanup_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
         descriptor.write_text(json.dumps(data,ensure_ascii=False,indent=2)+"\n")
         cleaned+=1;removed_bytes+=session["bytes"]
+    released=release_namespaces()
     retained_artifacts=retention.clean()
     _,after=plan(keep,older_than_hours)
     result={"before":before,"after":after,"sessions_archived":cleaned,"logical_bytes_removed":removed_bytes,
@@ -255,7 +291,7 @@ def _clean(keep,older_than_hours,include_offline):
             "obsolete_test_agents_removed":min(test_agents_before,agents_removed),
             "obsolete_offline_agents_removed":max(0,agents_removed-test_agents_before),
             "project_processes_stopped":stopped,"reports_retained":True,"production_programs_modified":False,
-            "trashed_test_payloads":trashed,"skipped_test_sessions":skipped,"artifact_retention":retained_artifacts,
+            "trashed_test_payloads":trashed,"namespaces_released":released,"skipped_test_sessions":skipped,"artifact_retention":retained_artifacts,
             "allocated_bytes_moved_to_trash":sum(p["allocated_bytes"] for p in trashed)+retained_artifacts["allocated_bytes_moved_to_trash"],
             "trash_emptied":False,
             "personal_data_contents_read":False}

@@ -208,7 +208,7 @@ class DevelopmentRetentionTests(unittest.TestCase):
             destination = self.root / ("synthetic-trash-" + str(len(moved)))
             path.rename(destination)
             moved.append(destination)
-        with patch.object(hygiene, "PRIVATE", self.private), patch.object(Path, "home", return_value=home), patch.object(hygiene, "sources", return_value={"current_source":"production", "test_sources":[]}), patch.object(hygiene, "processes", return_value=[]), patch.object(hygiene, "clean_agents", return_value=0), patch.object(hygiene.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)), patch.object(retention, "clean", return_value={"allocated_bytes_moved_to_trash":0}), patch.object(retention, "unused", return_value=True), patch.object(retention, "allocated_bytes", return_value=4096), patch.object(retention, "move_to_trash", side_effect=trash):
+        with patch.object(hygiene, "PRIVATE", self.private), patch.object(Path, "home", return_value=home), patch.object(hygiene, "sources", return_value={"current_source":"production", "test_sources":[]}), patch.object(hygiene, "processes", return_value=[]), patch.object(hygiene, "clean_agents", return_value=0), patch.object(hygiene, "boot_time", return_value=0), patch.object(hygiene.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)), patch.object(retention, "clean", return_value={"allocated_bytes_moved_to_trash":0}), patch.object(retention, "unused", return_value=True), patch.object(retention, "allocated_bytes", return_value=4096), patch.object(retention, "move_to_trash", side_effect=trash):
             result = hygiene.clean()
         self.assertEqual(result["sessions_archived"], 1)
         self.assertEqual(len(moved), 2)
@@ -218,6 +218,29 @@ class DevelopmentRetentionTests(unittest.TestCase):
         self.assertTrue(all((root / "evidence.json").exists() for root, _, _ in rows))
         self.assertTrue(json.loads((rows[0][0] / "session.json").read_text())["archived"])
         self.assertFalse(result["trash_emptied"])
+
+    def test_namespaces_archived_before_boot_are_released(self):
+        home = self.root / "synthetic-home"
+        cases = {"HT801": (True, True, "1970-01-02T00:00:00+00:00"), "HT802": (True, True, "2100-01-01T00:00:00+00:00"),
+                 "HT803": (True, False, None), "HT804": (False, False, None), "HT805": (True, True, "1970-01-02T00:00:00+00:00")}
+        for namespace, (archived, finished, stamp) in cases.items():
+            root = self.private / namespace
+            root.mkdir()
+            data = {"namespace": namespace, "ready": not archived if namespace != "HT804" else False, "archived": archived and finished}
+            if namespace == "HT803": data.update(ready=True, archived=False)
+            if stamp: data["cleanup_utc"] = stamp
+            (root / "session.json").write_text(json.dumps(data))
+            os.utime(root / "session.json", (1000, 1000))
+            (home / "Library/Application Support" / namespace).mkdir(parents=True)
+        moved = []
+        listed = {"current_source": "production", "test_sources": [{"source_id": "dev.ht805t.inputmethod.test.pinyin"}]}
+        with patch.object(hygiene, "PRIVATE", self.private), patch.object(Path, "home", return_value=home), \
+             patch.object(hygiene, "sources", return_value=listed), patch.object(hygiene, "boot_time", return_value=10**6), \
+             patch.object(retention, "move_to_trash", side_effect=moved.append):
+            released = hygiene.release_namespaces()
+        # HT802 归档晚于开机，HT803 仍是就绪会话，HT805 的测试源仍在系统列表里；只有 HT801 与开机前中断的 HT804 放回。
+        self.assertEqual(sorted(released), ["HT801", "HT804"])
+        self.assertEqual(len(moved), 4)
 
     def test_never_registered_preflight_application_can_be_cleaned(self):
         app = self.program(self.root / "Preflight.app", "dev.ht999t.guardfrontend")
