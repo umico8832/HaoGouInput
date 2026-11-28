@@ -18,6 +18,7 @@ import development_retention as retention
 
 PRIVATE=project.ROOT / "private"
 SOURCE_TOOL=project.ROOT / "build/test-sources"
+REPORTS_KEPT=5
 LSREGISTER=Path("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister")
 
 
@@ -209,14 +210,9 @@ def reset_test_permissions(app):
             subprocess.run(["tccutil","reset","All",identifier],capture_output=True)
 
 
-def boot_time():
-    return int(re.search(r"sec = ([0-9]+)",subprocess.check_output(["sysctl","-n","kern.boottime"],text=True)).group(1))
-
-
 def release_namespaces():
-    # 归档会话保留编号，是怕系统缓存的旧测试输入源接到新资料上。注销或重启后缓存清空，开机前归档或中断的编号放回去复用，
-    # 否则 HT001–HT999 会被占满，新测试会话建不出来。
-    boot=boot_time()
+    # 归档会话保留编号，是怕系统输入法列表里还挂着的旧测试源接到新资料上。测试源已不在系统列表、登记副本也已移走时编号放回复用，
+    # 否则 HT001–HT999 会被占满，新测试会话建不出来。中断的会话要等创建它的进程结束一小时后才回收，避免碰到正在准备的会话。
     listed=[row["source_id"] for row in sources()["test_sources"]]
     released=[]
     for descriptor in PRIVATE.glob("HT[0-9][0-9][0-9]/session.json"):
@@ -225,11 +221,17 @@ def release_namespaces():
         try:data=json.loads(descriptor.read_text())
         except (ValueError,OSError):continue
         if root.is_symlink() or data.get("namespace")!=namespace or (data.get("ready") and not data.get("archived")):continue
-        stamp=data.get("cleanup_utc")
-        finished=datetime.datetime.fromisoformat(stamp).timestamp() if stamp else descriptor.stat().st_mtime
-        if finished>=boot or any(source.startswith("dev."+namespace.lower()) for source in listed):continue
+        if not data.get("archived") and (owner_alive(data) or descriptor.stat().st_mtime>time.time()-3600):continue
+        if any(source.startswith("dev."+namespace.lower()) for source in listed):continue
         if (Path.home()/"Library/Input Methods"/("HaoGouTest"+namespace+".app")).exists():continue
-        for path in [root,Path.home()/"Library/Application Support"/namespace]:
+        # 编号回收时一并撤掉系统应用登记、偏好设置和网络缓存，不在系统里留下指向废纸篓的测试程序。
+        for app in root.rglob("*.app"):
+            if not app.is_symlink():subprocess.run([str(LSREGISTER),"-u",str(app)],capture_output=True)
+        prefix="dev."+namespace.lower()
+        for preference in (Path.home()/"Library/Preferences").glob(prefix+"*.plist"):
+            subprocess.run(["defaults","delete",preference.stem],capture_output=True)
+        for path in [root,Path.home()/"Library/Application Support"/namespace,
+                     *(Path.home()/"Library/Preferences").glob(prefix+"*.plist"),*(Path.home()/"Library/HTTPStorages").glob(prefix+"*")]:
             if path.exists() and not path.is_symlink():retention.move_to_trash(path)
         released.append(namespace)
     return released
@@ -290,13 +292,17 @@ def _clean(keep,older_than_hours,include_offline):
             "obsolete_startup_agents_removed":agents_removed,
             "obsolete_test_agents_removed":min(test_agents_before,agents_removed),
             "obsolete_offline_agents_removed":max(0,agents_removed-test_agents_before),
-            "project_processes_stopped":stopped,"reports_retained":True,"production_programs_modified":False,
+            "project_processes_stopped":stopped,"production_programs_modified":False,
             "trashed_test_payloads":trashed,"namespaces_released":released,"skipped_test_sessions":skipped,"artifact_retention":retained_artifacts,
             "allocated_bytes_moved_to_trash":sum(p["allocated_bytes"] for p in trashed)+retained_artifacts["allocated_bytes_moved_to_trash"],
             "trash_emptied":False,
             "personal_data_contents_read":False}
     path=project.ROOT.parent/"outputs"/("开发环境清理-"+project.CONFIG["version"]+"-"+str(time.time_ns())+".json")
     path.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
+    # 清理报告只记这一次清了什么，看最新几份就够；旧报告挪进废纸篓，免得每次开发收尾都多一份。
+    reports=sorted(path.parent.glob("开发环境清理-*.json"),key=lambda item:item.stat().st_mtime,reverse=True)
+    for old in reports[REPORTS_KEPT:]:
+        if not old.is_symlink():retention.move_to_trash(old)
     result["report"]=str(path)
     return result
 

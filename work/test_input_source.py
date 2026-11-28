@@ -12,6 +12,7 @@ from deploy import current_source
 
 
 LSREGISTER = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+SYSTEM_RESOURCE_READERS = {"CursorUIViewService", "TextInputMenuAgent"}
 
 
 @contextmanager
@@ -98,10 +99,12 @@ def remove_registration_copy(session):
     if record.get("path") != str(target) or record.get("hashes") != inventory(target):
         return {"removed": False, "reason": "ownership_or_hash_mismatch"}
     try:
-        opened = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fn", "+D", str(target)], capture_output=True, text=True, timeout=5)
+        opened = subprocess.run(["/usr/sbin/lsof", "-nP", "+c", "0", "-Fcn", "+D", str(target)], capture_output=True, text=True, timeout=5)
     except subprocess.TimeoutExpired:
         return {"removed": False, "reason": "open_file_check_timed_out"}
-    if opened.returncode not in (0, 1) or any(line.startswith("n" + str(target) + "/") for line in opened.stdout.splitlines()):
+    # 系统光标与输入法菜单服务只读图标资源，要到注销才放手；挪进废纸篓不影响它们已打开的句柄，不算占用。
+    holders = {line[1:] for line in opened.stdout.splitlines() if line.startswith("c")}
+    if opened.returncode not in (0, 1) or holders - SYSTEM_RESOURCE_READERS:
         return {"removed": False, "reason": "in_use_or_check_failed"}
     subprocess.run([LSREGISTER, "-u", str(target)], capture_output=True, check=True)
     subprocess.run(["/usr/bin/trash", str(target)], check=True)
