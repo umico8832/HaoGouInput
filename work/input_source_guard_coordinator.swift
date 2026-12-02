@@ -12,6 +12,7 @@ enum GuardFocusReadReason: String {
 struct GuardFocusRead {
     let focus: GuardFocus?
     let reason: GuardFocusReadReason
+    var applicationID: String? = nil
     var stage: String? = nil
     var axStatus: Int32? = nil
     var axElapsed: TimeInterval? = nil
@@ -50,6 +51,17 @@ final class GuardFrontendTrace {
 }
 #endif
 
+// 最近一次停在 ABC 而没有换回的原因，只保存在内存里供设置窗口显示，不写盘。
+struct GuardMiss: Equatable {
+    enum Reason: Equatable {
+        case excluded, secure, unrecognized(String?), recentlyRestored, rateLimited, targetUnavailable
+        case verificationFailed, selectionFailed, untrusted, unreadable
+    }
+    let reason: Reason
+    let applicationID: String?
+    let date: Date
+}
+
 protocol GuardEnvironment: AnyObject {
     func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocusRead) -> Void)
     func stopObservingFocus()
@@ -67,6 +79,7 @@ final class GuardCoordinator {
     private var retryCount = 0
     private var retryStarted: TimeInterval?
     private var refreshRevision: UInt64 = 0
+    private(set) var lastMiss: GuardMiss?
     private(set) var policy = InputSourceGuardPolicy() {
         didSet {
 #if HAOGOU_GUARD_FRONTEND
@@ -128,8 +141,11 @@ final class GuardCoordinator {
                 self.pending?.cancel()
                 self.pending = nil
             }
-            if result.focus == nil && result.reason.retryable { self.scheduleRetry() }
-            else { self.cancelRetry() }
+            let retrying = result.focus == nil && result.reason.retryable && self.scheduleRetry()
+            if !retrying {
+                self.cancelRetry()
+                self.recordUnrestorable(result)
+            }
             self.evaluate()
         }
     }
@@ -148,9 +164,31 @@ final class GuardCoordinator {
         retry = nil
     }
 
-    private func scheduleRetry() {
+    private func recordMiss(_ reason: GuardMiss.Reason, _ applicationID: String?) {
+        lastMiss = GuardMiss(reason: reason, applicationID: applicationID, date: Date())
+    }
+
+    private func recordUnrestorable(_ result: GuardFocusRead) {
+        let app = result.focus?.applicationID ?? result.applicationID
+        if let focus = result.focus {
+            if focus.kind == .restricted { recordMiss(.secure, app) }
+            else if focus.kind == .unknown { recordMiss(.unrecognized(result.role), app) }
+            return
+        }
+        switch result.reason {
+        case .excluded: recordMiss(.excluded, app)
+        case .secureInput: recordMiss(.secure, app)
+        case .untrusted: recordMiss(.untrusted, app)
+        case .unknownFocus: recordMiss(.unrecognized(result.role), app)
+        case .frontmostUnavailable, .focusedApplicationFailed, .pidMismatch, .axFailure, .timeout: recordMiss(.unreadable, app)
+        case .focused, .stopped, .notABC, .nonFrontendApplication, .ownProcess, .stale: break
+        }
+    }
+
+    private func scheduleRetry() -> Bool {
         // 同一段 ABC 状态共用预算，重复系统通知不能补充次数或推迟期限。
-        guard retry == nil, retryCount < retryDelays.count else { return }
+        if retry != nil { return true }
+        guard retryCount < retryDelays.count else { return false }
         let now = ProcessInfo.processInfo.systemUptime
         if retryStarted == nil { retryStarted = now }
         let wait = max(0, retryStarted! + retryDelays[retryCount] - now)
@@ -165,6 +203,7 @@ final class GuardCoordinator {
         }
         retry = item
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+        return true
     }
 
     private func cancel() {
@@ -180,7 +219,15 @@ final class GuardCoordinator {
     private func evaluate() {
         guard policy.shouldObserveSource else { return }
         guard let request = policy.observe(environment.currentSource(), targetAvailable: environment.targetAvailable())
-        else { return }
+        else {
+            switch policy.decline {
+            case .recentlyAttempted: recordMiss(.recentlyRestored, policy.focus?.applicationID)
+            case .rateLimited: recordMiss(.rateLimited, policy.focus?.applicationID)
+            case .targetUnavailable: recordMiss(.targetUnavailable, policy.focus?.applicationID)
+            case nil: break
+            }
+            return
+        }
 #if HAOGOU_GUARD_FRONTEND
         GuardFrontendTrace.shared.record("restore_requested", ["revision": request.revision, "focus_token": request.focus.token])
 #endif
@@ -210,10 +257,12 @@ final class GuardCoordinator {
             guard self.policy.configuration.enabled, self.policy.state == .pending else { return }
             guard permitted else {
                 self.policy.completed(request, selected: false)
+                if source == .abc { self.recordMiss(.verificationFailed, request.focus.applicationID) }
                 return
             }
             let selected = self.environment.selectTarget()
             self.policy.completed(request, selected: selected)
+            if !selected { self.recordMiss(.selectionFailed, request.focus.applicationID) }
             self.pending = nil
             if self.environment.currentSource() != .abc { self.refresh() }
         }

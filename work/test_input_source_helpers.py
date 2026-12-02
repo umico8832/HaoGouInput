@@ -139,6 +139,9 @@ def run():
             command.return_value = SimpleNamespace(returncode=0, stdout="n" + str(app / "Contents/program") + "\n")
             result = test_input_source.remove_registration_copy(session)
             checks["open_bundle_retained"] = not result["removed"] and app.is_dir()
+            command.return_value = SimpleNamespace(returncode=0, stdout="p1\ncPython\nn" + str(app / "Contents/program") + "\n")
+            result = test_input_source.remove_registration_copy(session)
+            checks["open_bundle_with_named_holder_retained"] = not result["removed"] and app.is_dir()
             command.side_effect = subprocess.TimeoutExpired("lsof", 5)
             result = test_input_source.remove_registration_copy(session)
             checks["timed_out_check_retains_bundle"] = not result["removed"] and app.is_dir()
@@ -146,6 +149,9 @@ def run():
             command.return_value = SimpleNamespace(returncode=1, stdout="")
             result = test_input_source.remove_registration_copy(session)
             checks["verified_closed_fixture_trashed"] = result["removed"] and command.call_args.args[0] == ["/usr/bin/trash", str(app)] and marker.exists()
+            command.return_value = SimpleNamespace(returncode=0, stdout="p1\ncCursorUIViewService\nn" + str(app / "Contents/program") + "\n")
+            result = test_input_source.remove_registration_copy(session)
+            checks["system_icon_reader_does_not_block_trash"] = result["removed"] and command.call_args.args[0] == ["/usr/bin/trash", str(app)]
             app.rename(root / "trashed-fixture")
             other = root / "unrelated"
             other.mkdir()

@@ -517,7 +517,7 @@ private struct GuardPage: View {
 
     var body: some View {
         PageScroll {
-            CardSection(footer: "这项功能还没有完成真实键盘验收，自动恢复暂时锁住。") {
+            CardSection(footer: "需要在“系统设置 › 隐私与安全性 › 辅助功能”里允许好狗输入源保持；不自动换回的应用和临时暂停在设置窗口里调整。") {
                 CardRow(divider: false) {
                     HStack(spacing: 12) {
                         FeatureIcon(symbol: "arrow.left.arrow.right", tint: Color(nsColor: .systemPurple))

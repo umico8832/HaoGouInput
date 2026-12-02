@@ -119,6 +119,18 @@ static void LaunchGuard(BOOL settings,void (^completion)(NSError *)) {
 
 void HaoGouOpenGuardSettings(void (^completion)(NSError *error)) { LaunchGuard(YES,completion); }
 
+// 辅助程序只在输入法启动时拉起；中途退出后，好狗被切走时补拉起，一分钟内最多检查一次。
+void HaoGouEnsureInputGuard(void) {
+    static NSTimeInterval checked;
+    NSTimeInterval now=NSProcessInfo.processInfo.systemUptime;
+    if (checked>0 && now-checked<60) return;
+    checked=now;
+    NSString *helper=[GuardHost().bundlePath stringByAppendingPathComponent:@"Contents/Helpers/HaoGouInputGuard.app"];
+    NSString *identifier=[NSBundle bundleWithPath:helper].bundleIdentifier;
+    if (!identifier || [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier].count>0) return;
+    HaoGouResumeInputGuard();
+}
+
 void HaoGouResumeInputGuard(void) {
 #ifndef HAOGOU_TEST_SANDBOX
     if (![GuardHost().infoDictionary[@"HaoGouGuardValidated"] boolValue]) return;

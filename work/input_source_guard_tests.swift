@@ -82,6 +82,21 @@ enum GuardPolicyTests {
                 check("invalid_config_\(index)_rejected", false)
             } catch { check("invalid_config_\(index)_rejected", true) }
         }
+        var window = InputSourceGuardPolicy()
+        try window.configure(configuration)
+        window.updateFocus(focus)
+        let first = window.observe(.abc, targetAvailable: true, now: 100)!
+        window.completed(first, selected: true)
+        check("same_field_yields_inside_window", window.observe(.abc, targetAvailable: true, now: 114) == nil &&
+              window.state == .yielded && window.decline == .recentlyAttempted)
+        let again = window.observe(.abc, targetAvailable: true, now: 100 + InputSourceGuardPolicy.yieldWindow)
+        check("same_field_restores_again_after_window", again.map { window.permits($0, freshFocus: focus, source: .abc) } == true)
+        window.completed(again!, selected: false)
+        check("failed_selection_yields_inside_window", window.observe(.abc, targetAvailable: true, now: 120) == nil)
+        check("failed_selection_retries_after_window", window.observe(.abc, targetAvailable: true, now: 131) != nil)
+        window.updateFocus(next)
+        check("missing_target_records_decline", window.observe(.abc, targetAvailable: false, now: 140) == nil &&
+              window.decline == .targetUnavailable)
         var budget = InputSourceGuardPolicy()
         try budget.configure(configuration)
         var issued = 0
@@ -93,7 +108,7 @@ enum GuardPolicyTests {
                 budget.completed(request, selected: false)
             }
         }
-        check("unstable_focus_is_rate_limited", issued == 3)
+        check("unstable_focus_is_rate_limited", issued == 3 && budget.decline == .rateLimited)
         budget.updateFocus(GuardFocus(processID: 123, applicationID: app, token: 101, kind: .editable))
         check("budget_recovers_on_later_new_focus", budget.observe(.abc, targetAvailable: true, now: 13) != nil)
         for index in 0..<10_000 {

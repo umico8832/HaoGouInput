@@ -63,6 +63,7 @@ enum GuardCoordinatorTests {
             e.focus = nil; c.refresh(); pump(0.02)
             e.focus = focus; c.refresh(); pump(0.04)
             check("return_same_field_yields", e.selections == 1)
+            check("yield_is_remembered_as_last_miss", c.lastMiss?.reason == .recentlyRestored && c.lastMiss?.applicationID == app)
             e.source = .other; c.refresh()
             check("other_source_cancels_application_subscription", !e.observing)
             c.stop()
@@ -170,6 +171,7 @@ enum GuardCoordinatorTests {
             e.onContextRead = { if $0 == 4 { e.focus = focus } }
             try c.configure(configuration); pump(0.12)
             check(reason.rawValue + "_retries_and_recovers", e.contextReads == 4 && e.selections == 1)
+            check(reason.rawValue + "_recovered_retry_is_not_a_miss", c.lastMiss == nil)
             c.stop()
         }
         do {
@@ -179,6 +181,7 @@ enum GuardCoordinatorTests {
             for _ in 0..<5 { c.refresh() }
             pump(0.15)
             check("notification_burst_has_only_three_supplemental_reads", e.contextReads == 9 && e.selections == 0)
+            check("exhausted_retries_are_a_miss", c.lastMiss?.reason == .unreadable)
             let exhausted = e.contextReads
             for _ in 0..<5 { c.refresh() }
             pump(0.12)
@@ -193,6 +196,9 @@ enum GuardCoordinatorTests {
             let c = GuardCoordinator(environment: e, retryDelays: [0.01, 0.03, 0.06])
             try c.configure(configuration); pump(0.12)
             check(reason.rawValue + "_does_not_retry", e.reads == 1 && e.selections == 0)
+            let expected: GuardMiss.Reason? = [.unknownFocus: .unrecognized(nil), .excluded: .excluded, .untrusted: .untrusted,
+                .pidMismatch: .unreadable, .frontmostUnavailable: .unreadable, .secureInput: .secure][reason]
+            check(reason.rawValue + "_miss_reason", c.lastMiss?.reason == expected)
             c.stop()
         }
         for kind in [GuardFocus.Kind.restricted, .unknown] {
@@ -201,6 +207,8 @@ enum GuardCoordinatorTests {
             let c = GuardCoordinator(environment: e, retryDelays: [0.01, 0.03, 0.06])
             try c.configure(configuration); pump(0.12)
             check(String(describing: kind) + "_focus_does_not_retry", e.reads == 1 && e.selections == 0)
+            check(String(describing: kind) + "_focus_miss_reason",
+                  c.lastMiss?.reason == (kind == .restricted ? .secure : .unrecognized(nil)) && c.lastMiss?.applicationID == app)
             c.stop()
         }
         for action in ["leave_abc", "pause", "suspend", "stop", "disable", "configuration"] {

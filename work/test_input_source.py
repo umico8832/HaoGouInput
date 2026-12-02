@@ -104,7 +104,7 @@ def remove_registration_copy(session):
         return {"removed": False, "reason": "open_file_check_timed_out"}
     # 系统光标与输入法菜单服务只读图标资源，要到注销才放手；挪进废纸篓不影响它们已打开的句柄，不算占用。
     holders = {line[1:] for line in opened.stdout.splitlines() if line.startswith("c")}
-    if opened.returncode not in (0, 1) or holders - SYSTEM_RESOURCE_READERS:
+    if opened.returncode not in (0, 1) or (opened.returncode == 0 and not holders) or holders - SYSTEM_RESOURCE_READERS:
         return {"removed": False, "reason": "in_use_or_check_failed"}
     subprocess.run([LSREGISTER, "-u", str(target)], capture_output=True, check=True)
     subprocess.run(["/usr/bin/trash", str(target)], check=True)

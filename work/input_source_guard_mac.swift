@@ -72,9 +72,9 @@ final class GuardMacEnvironment: GuardEnvironment {
     init(targetID: String) { self.targetID = targetID }
 
     func readFocus(excluded: Set<String>, purpose: GuardReadPurpose, completion: @escaping (GuardFocusRead) -> Void) {
-        func reject(_ reason: GuardFocusReadReason) {
+        func reject(_ reason: GuardFocusReadReason, _ applicationID: String? = nil) {
             stopObservingFocus()
-            let result = GuardFocusRead(focus: nil, reason: reason)
+            let result = GuardFocusRead(focus: nil, reason: reason, applicationID: applicationID)
             trace(result, purpose: purpose)
             completion(result)
         }
@@ -83,7 +83,7 @@ final class GuardMacEnvironment: GuardEnvironment {
         guard AXIsProcessTrusted() else { reject(.untrusted); return }
         guard let app = NSWorkspace.shared.frontmostApplication,
               let id = app.bundleIdentifier, app.processIdentifier > 0 else { reject(.frontmostUnavailable); return }
-        guard !excluded.contains(id) else { reject(.excluded); return }
+        guard !excluded.contains(id) else { reject(.excluded, id); return }
         guard app.processIdentifier != getpid() else { reject(.ownProcess); return }
 #if HAOGOU_GUARD_FRONTEND
         // 取证期间用户切走时，只允许本会话合成客户端进入 AX 查询与恢复路径。
@@ -152,8 +152,9 @@ final class GuardMacEnvironment: GuardEnvironment {
                 let current = NSWorkspace.shared.frontmostApplication
                 let valid = current?.processIdentifier == request.pid &&
                     current?.bundleIdentifier == request.applicationID && AXIsProcessTrusted()
-                let delivered = valid ? result : GuardFocusRead(focus: nil,
+                var delivered = valid ? result : GuardFocusRead(focus: nil,
                     reason: AXIsProcessTrusted() ? .pidMismatch : .untrusted, stage: "delivery")
+                delivered.applicationID = request.applicationID
                 if !valid { self.trace(delivered, purpose: request.purpose) }
                 self.deliveredFocus = delivered.focus
                 request.completion(delivered)
@@ -215,8 +216,7 @@ final class GuardMacEnvironment: GuardEnvironment {
         guard ProcessInfo.processInfo.systemUptime < deadline else { return blocked(.timeout, "subrole") }
         let kind: GuardFocus.Kind
         if subrole == kAXSecureTextFieldSubrole { kind = .restricted }
-        else if [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) &&
-                    (subrole != nil || role == kAXTextAreaRole) { kind = .editable }
+        else if [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) { kind = .editable }
         else { kind = .unknown }
         let identity: UInt64
         if let existing = elements.first(where: { $0.pid == request.pid && CFEqual($0.element, element) }) {

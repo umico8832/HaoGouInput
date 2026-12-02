@@ -61,6 +61,9 @@ struct GuardRestoreRequest: Equatable {
 
 struct InputSourceGuardPolicy {
     enum Source { case target, abc, other }
+    enum Decline { case recentlyAttempted, rateLimited, targetUnavailable }
+    // 同一输入框尝试后在此时间内再被切成 ABC 才让步，防止和系统来回抢；过后照常恢复。
+    static let yieldWindow: TimeInterval = 15
     enum State: String {
         case disabled, outsideApplications, unavailable, ready, pending, restored, yielded, paused
     }
@@ -70,7 +73,8 @@ struct InputSourceGuardPolicy {
     private(set) var focus: GuardFocus?
     private(set) var state = State.disabled
     private var attempted = false
-    private var attemptedFoci = Set<GuardFocus>()
+    private var attemptedFoci: [GuardFocus: TimeInterval] = [:]
+    private(set) var decline: Decline?
     private var attemptTimes: [TimeInterval] = []
     private var paused = false
     private var suspended = false
@@ -104,27 +108,30 @@ struct InputSourceGuardPolicy {
         guard value != focus else { return }
         invalidate()
         focus = value
-        if let value { attempted = attemptedFoci.contains(value) }
+        if let value { attempted = attemptedFoci[value] != nil }
         classify()
     }
 
     mutating func observe(_ source: Source, targetAvailable: Bool,
                           now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> GuardRestoreRequest? {
+        decline = nil
         guard eligible, let focus else { classify(); return nil }
-        guard targetAvailable else { state = .unavailable; return nil }
+        guard targetAvailable else { state = .unavailable; decline = .targetUnavailable; return nil }
         if source == .target {
             state = attempted ? .restored : .ready
             return nil
         }
         guard source == .abc else { state = .ready; return nil }
-        guard !attempted else {
-            if state != .pending { state = .yielded }
+        guard state != .pending else { return nil }
+        attemptedFoci = attemptedFoci.filter { now - $0.value < Self.yieldWindow }
+        guard attemptedFoci[focus] == nil else {
+            state = .yielded; decline = .recentlyAttempted
             return nil
         }
-        attempted = true
-        attemptedFoci.insert(focus)
         attemptTimes.removeAll { now - $0 >= 2 }
-        guard attemptTimes.count < 3 else { state = .yielded; return nil }
+        guard attemptTimes.count < 3 else { state = .yielded; decline = .rateLimited; return nil }
+        attempted = true
+        attemptedFoci[focus] = now
         attemptTimes.append(now)
         state = .pending
         return GuardRestoreRequest(revision: revision, focus: focus)

@@ -95,6 +95,7 @@ private final class GuardApplicationDelegate: NSObject, NSApplicationDelegate {
             controller.onPause = { [weak self] in self?.runtime?.togglePause() ?? false }
             controller.runtimeRunning = { [weak self] in self?.runtime != nil }
             controller.runtimePaused = { [weak self] in self?.runtime?.paused ?? false }
+            controller.lastMiss = { [weak self] in self?.runtime?.coordinator.lastMiss }
             controller.onClose = { [weak self] in DispatchQueue.main.async { self?.terminateIfIdle() } }
             settings = controller
         }

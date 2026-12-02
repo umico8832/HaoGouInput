@@ -22,6 +22,7 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
     var onClose: (() -> Void)?
     var runtimeRunning: () -> Bool = { false }
     var runtimePaused: () -> Bool = { false }
+    var lastMiss: () -> GuardMiss? = { nil }
 
     init(context: GuardRuntimeContext, targetAvailable: @escaping () -> Bool) {
         self.context = context
@@ -33,7 +34,7 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
         super.init(window: window)
         window.delegate = self
         let root = window.contentView!
-        let explanation = NSTextField(wrappingLabelWithString: "只在系统切成 ABC 时工作。密码框和只能输入英文的输入框会让步，Shift 切换中英文照常使用。")
+        let explanation = NSTextField(wrappingLabelWithString: "只在系统切成 ABC 时工作，Shift 切换中英文照常使用。密码框会跳过；同一输入框刚换回又被切走时，15 秒内不再抢。")
         explanation.textColor = .secondaryLabelColor
         let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("application"))
@@ -54,7 +55,7 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
         pauseButton.target = self; pauseButton.action = #selector(togglePause)
         permissionButton.target = self; permissionButton.action = #selector(requestPermission)
         status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byWordWrapping; status.maximumNumberOfLines = 2
+        status.lineBreakMode = .byWordWrapping; status.maximumNumberOfLines = 3
         for view in [checkbox, explanation, scroll, add, removeButton, pauseButton, permissionButton, status] {
             root.addSubview(view); view.translatesAutoresizingMaskIntoConstraints = false
         }
@@ -93,8 +94,32 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
         status.stringValue = operationMessage ?? (!context.validated ? "此版本暂未开放自动保持" :
             !permissionAvailable() ? "需要辅助功能权限" : !targetAvailable() ? "请先启用好狗输入法" :
             configuration.enabled ? (runtimeRunning() ? (paused ? "已临时暂停" : "已开启") : "尚未运行") : "已关闭")
+        if operationMessage == nil, runtimeRunning(), let miss = lastMiss() {
+            status.stringValue += "\n" + Self.describe(miss)
+        }
         emptyLabel.isHidden = !configuration.excluded.isEmpty
         table.reloadData()
+    }
+
+    static func describe(_ miss: GuardMiss) -> String {
+        let reason: String
+        switch miss.reason {
+        case .excluded: reason = "在不自动换回的应用里"
+        case .secure: reason = "密码框或安全输入"
+        case .unrecognized(let role): reason = "认不出是输入框" + (role.map { "（\($0)）" } ?? "")
+        case .recentlyRestored: reason = "同一输入框刚换回过，15 秒内让步"
+        case .rateLimited: reason = "短时间内切换太频繁"
+        case .targetUnavailable: reason = "好狗输入法未启用"
+        case .verificationFailed: reason = "执行前焦点或输入源已变化"
+        case .selectionFailed: reason = "系统拒绝切换"
+        case .untrusted: reason = "没有辅助功能权限"
+        case .unreadable: reason = "读不到当前输入框"
+        }
+        let url = miss.applicationID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        let name = url.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String }
+            ?? url?.deletingPathExtension().lastPathComponent ?? miss.applicationID ?? "未知应用"
+        let time = DateFormatter.localizedString(from: miss.date, dateStyle: .none, timeStyle: .short)
+        return "上次没换回：\(name) · \(reason) · \(time)"
     }
 
     func addApplication(_ url: URL) throws { try addApplications([url]) }

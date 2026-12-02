@@ -31,7 +31,14 @@ def source_hashes():
                       "build_input_source_guard.py", "run_input_source_guard_frontend.py",
                       "input_source_guard_frontend_main.swift", "input_source_guard_frontend_probe.m",
                       "developer_window.h"]
-    result=project.source_hashes()
+    import build_settings_ui
+    # 设置程序、备份和统计界面不进入输入法与辅助程序，改它们不应让取证作废。
+    unrelated = {"build_preferences.py", "preferences_customization.mm", "statistics_heatmap.mm", "statistics_heatmap.h",
+                 "backup_storage.swift", "backup_application.swift", "backup_main.swift", "backup_platform.h",
+                 "backup_platform.m", "build_backup.py", "build_assets.swift", "assets/haogou-letter-h.svg",
+                 "preferences-symbols.txt", "preferences-objc.txt", "build_settings_ui.py", "settings_ui_bridge.h",
+                 "settings_ui_bridge.mm", "preferences_runtime.h", *[path.name for path in build_settings_ui.sources()]}
+    result={name: value for name, value in project.source_hashes().items() if name not in unrelated}
     # 版本号只是发布标签，不影响辅助程序行为；升版本不应让取证作废。
     config={key: value for key, value in json.loads((project.ROOT / "project.json").read_text()).items()
             if key not in ("version", "build_number")}

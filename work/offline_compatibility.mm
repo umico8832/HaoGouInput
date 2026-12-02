@@ -270,6 +270,7 @@ static void QueueLocalStatistics(void) {
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
     ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
     QueueLocalStatistics();
+    HaoGouEnsureInputGuard();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{QueueLocalStatistics();});
 }
 #endif
