@@ -139,6 +139,7 @@ def build(destination, namespace):
             namespace_patches += 1
         cursor += len(value)+1
     position = 32
+    build_version_patched = False
     for _ in range(struct.unpack_from("<I", native, 16)[0]):
         command, size = struct.unpack_from("<II", native, position)
         if command == 0xC:
@@ -148,7 +149,14 @@ def build(destination, namespace):
                 new = b"@executable_path/../Frameworks/HaoGouPrefs.dylib\0"
                 if len(new) > size-offset: raise RuntimeError("Preference load command too small.")
                 native[position+offset:position+size] = new+b"\0"*(size-offset-len(new))
+        elif command == 0x32:
+            # LC_BUILD_VERSION：系统按主程序标记的 SDK 决定给不给新外观（D7）。
+            for field, version in [(12, build_settings_ui.MINIMUM_MACOS), (16, build_settings_ui.SDK_VERSION)]:
+                parts = [int(part) for part in version.split(".")] + [0]
+                struct.pack_into("<I", native, position+field, parts[0] << 16 | parts[1] << 8 | parts[2])
+            build_version_patched = True
         position += size
+    if not build_version_patched: raise RuntimeError("Preference build version command missing.")
     executable=project.CONFIG["settings_name"] if namespace=="SGOff" else "SGOffPrefs"
     core = destination / "Contents/MacOS" / executable
     core.write_bytes(native); core.chmod(0o755)
@@ -164,7 +172,7 @@ def build(destination, namespace):
     info = destination / "Contents/Info.plist"
     d = plistlib.loads(info.read_bytes())
     identifier=project.CONFIG["settings_identifier"] if namespace=="SGOff" else "dev.sgtry.SogouPreference"
-    d.update(CFBundleIdentifier=identifier, CFBundleExecutable=executable, CFBundleName=executable, CFBundleDisplayName="好狗输入法设置",HaoGouProjectVersion=project.CONFIG["version"],HaoGouProjectBuild=project.CONFIG["build_number"],LSMinimumSystemVersion=project.CONFIG["minimum_macos"],CFBundleIconFile="HaoGou.icns")
+    d.update(CFBundleIdentifier=identifier, CFBundleExecutable=executable, CFBundleName=executable, CFBundleDisplayName="好狗输入法设置",HaoGouProjectVersion=project.CONFIG["version"],HaoGouProjectBuild=project.CONFIG["build_number"],LSMinimumSystemVersion=build_settings_ui.MINIMUM_MACOS,CFBundleIconFile="HaoGou.icns")
     d["HaoGouSettingsUIProtocol"] = 1
     for key in ["NSContactsUsageDescription","NSMicrophoneUsageDescription","NSAppleEventsUsageDescription"]: d.pop(key,None)
     info.write_bytes(plistlib.dumps(d, sort_keys=False))
