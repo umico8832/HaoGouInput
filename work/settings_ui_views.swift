@@ -541,7 +541,10 @@ private struct DataPage: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { model.revealSetting() }
+        .onAppear {
+            model.refreshLastBackup()
+            model.revealSetting()
+        }
         .onChange(of: model.revealedRow) { model.revealSetting() }
     }
 }

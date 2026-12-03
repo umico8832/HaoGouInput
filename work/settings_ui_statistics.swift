@@ -59,8 +59,9 @@ extension StatisticsSnapshot {
     var todayKey: String { StatisticsCalendar.key(Date()) }
 
     var monthTotal: Int {
-        let prefix = String(todayKey.prefix(8))
-        return daily.filter { $0.key.hasPrefix(prefix) && $0.key <= todayKey }.values.reduce(0, +)
+        let today = todayKey
+        let prefix = String(today.prefix(8))
+        return daily.lazy.filter { $0.key.hasPrefix(prefix) && $0.key <= today }.reduce(0) { $0 + $1.value }
     }
 
     // 本月已过天数里的日均。
@@ -86,7 +87,8 @@ extension StatisticsSnapshot {
     }
 
     var busiestDay: (key: String, count: Int)? {
-        daily.filter { $0.value > 0 && $0.key <= todayKey }.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }
+        let today = todayKey
+        return daily.lazy.filter { $0.value > 0 && $0.key <= today }.max { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) }
             .map { ($0.key, $0.value) }
     }
 

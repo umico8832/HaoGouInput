@@ -314,7 +314,7 @@ final class SettingsModel: ObservableObject {
             .sink { [weak self] _ in self?.reloadStatistics() }
         // 备份在单独的程序里完成，回到设置时刷新上次备份时间。
         activationObserver = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.lastBackup = self?.backend.lastBackupDate }
+            .sink { [weak self] _ in self?.refreshLastBackup() }
         reload()
         refreshStatistics()
     }
@@ -350,9 +350,15 @@ final class SettingsModel: ObservableObject {
     func reload() {
         states = backend.settingStates()
         message = backend.statusMessage()
-        lastBackup = backend.lastBackupDate
+        refreshLastBackup()
         if page == .apps { reloadApplications() }
         if page == .phrases { loadPhrases() }
+    }
+
+    func refreshLastBackup() {
+        guard page == .data else { return }
+        let date = backend.lastBackupDate
+        if lastBackup != date { lastBackup = date }
     }
 
     func state(_ key: String) -> HaoGouSettingState? { states[key] }
