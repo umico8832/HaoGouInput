@@ -127,18 +127,28 @@ import Foundation
             guard HaoGouBackupSandbox(policy) == 0 else { throw BackupError.unsafePath }
             let lease = try BackupLease(root: base, exclusive: true)
             defer { withExtendedLifetime(lease) {} }
+            let destination = root.appendingPathComponent("native.haogoubackup")
+            let domain = "dev." + root.lastPathComponent.lowercased() + "t.backup"
             switch CommandLine.arguments[2] {
             case "tests": try run(root)
-            case "export": try BackupStorage.export(BackupStorage.snapshot(profile, version: "0.5.26"), to: root.appendingPathComponent("native.haogoubackup"))
+            case "export", "failed-export":
+                let archive = try BackupStorage.snapshot(profile, version: "0.5.26")
+                if CommandLine.arguments[2] == "export" {
+                    try require(try BackupStorage.exportUserBackup(archive, to: destination, domain: domain), "successful export records its completion date")
+                } else {
+                    try rejects("failed export does not overwrite available backup") {
+                        _ = try BackupStorage.exportUserBackup(archive, to: destination, domain: domain)
+                    }
+                }
             case "restore", "crash-restore":
                 let before = root.appendingPathComponent("native-recovery"); try make(before)
-                let archive = try BackupStorage.decode(BackupStorage.read(root.appendingPathComponent("native.haogoubackup")))
+                let archive = try BackupStorage.decode(BackupStorage.read(destination))
                 _ = try BackupStorage.restore(archive, profile: profile, backups: before, version: "0.5.26") { stage in
                     if CommandLine.arguments[2] == "crash-restore" && stage == "swapped" { _exit(73) }
                 }
                 try require(BackupStorage.sameContents(archive, try BackupStorage.snapshot(profile, version: "0.5.26")), "native profile restored byte for byte")
             case "check":
-                let archive = try BackupStorage.decode(BackupStorage.read(root.appendingPathComponent("native.haogoubackup")))
+                let archive = try BackupStorage.decode(BackupStorage.read(destination))
                 try require(BackupStorage.sameContents(archive, try BackupStorage.snapshot(profile, version: "0.5.26")), "interrupted atomic swap leaves a complete restored profile")
             default: throw BackupError.unsafePath
             }

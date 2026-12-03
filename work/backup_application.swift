@@ -10,6 +10,7 @@ struct BackupContext {
     let profile: URL
     let source: String
     let version: String
+    let identifier: String
     let testRoot: URL?
 
     init(bundle: Bundle = .main) throws {
@@ -20,13 +21,14 @@ struct BackupContext {
               let info = Bundle(url: host)?.infoDictionary,
               info["HaoGouDataBackupProtocol"] as? Int == 1,
               let version = info["HaoGouProjectVersion"] as? String,
+              let identifier = bundle.bundleIdentifier,
               let source = bundle.infoDictionary?["HaoGouBackupSource"] as? String else { throw BackupError.incompatible }
         self.source = source; self.version = version
+        self.identifier = identifier
 #if HAOGOU_BACKUP_TESTING
-        guard let identity = bundle.bundleIdentifier,
-              identity.range(of: "^dev\\.ht[0-9]{3}t\\.backup$", options: .regularExpression) != nil,
+        guard identifier.range(of: "^dev\\.ht[0-9]{3}t\\.backup$", options: .regularExpression) != nil,
               let work = bundle.infoDictionary?["HaoGouDevelopmentWorkDirectory"] as? String else { throw BackupError.unsafePath }
-        let namespace = String(identity.split(separator: ".")[1].dropLast()).uppercased()
+        let namespace = String(identifier.split(separator: ".")[1].dropLast()).uppercased()
         let session = URL(fileURLWithPath: work).appendingPathComponent("private/" + namespace)
         root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/" + namespace)
         profile = root.appendingPathComponent("InputMethod/" + namespace + "PY")
@@ -35,7 +37,7 @@ struct BackupContext {
         guard namespace.range(of: "^HT[0-9]{3}$", options: .regularExpression) != nil,
               session.deletingLastPathComponent().lastPathComponent == "private",
               bundle.infoDictionary?["HaoGouDevelopmentWorkDirectory"] as? String == session.deletingLastPathComponent().deletingLastPathComponent().path,
-              bundle.bundleIdentifier == "dev." + namespace.lowercased() + "t.backup",
+              identifier == "dev." + namespace.lowercased() + "t.backup",
               let descriptor = try JSONSerialization.jsonObject(with: BackupStorage.read(root.appendingPathComponent("test-session.json"), limit: 1_048_576)) as? [String: Any],
               descriptor["ready"] as? Bool == true, descriptor["archived"] as? Bool != true,
               descriptor["source_id"] as? String == source,
@@ -47,7 +49,7 @@ struct BackupContext {
 #else
         guard host.path == "/Library/Input Methods/SGOffInput.app",
               info["CFBundleIdentifier"] as? String == "dev.sgoff.inputmethod.sogou",
-              source == "dev.sgoff.inputmethod.sogou.pinyin", bundle.bundleIdentifier == "dev.haogou.backup" else { throw BackupError.unsafePath }
+              source == "dev.sgoff.inputmethod.sogou.pinyin", identifier == "dev.haogou.backup" else { throw BackupError.unsafePath }
         root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/HaoGouInput")
         profile = root.appendingPathComponent("InputMethod/HaoGouPY")
         testRoot = nil
@@ -169,19 +171,44 @@ final class BackupCoordinator {
 }
 
 final class BackupApplication: NSObject, NSApplicationDelegate {
+    private enum Action { case choose, export, `import` }
     let context: BackupContext
     private var operationLock: Int32 = -1
+    private var started = false
     private var failureDetail: String?
+#if HAOGOU_BACKUP_TESTING
+    private var testSteps: [String] = []
+    private let lifecycleTest = Bundle.main.infoDictionary?["HaoGouBackupLifecycleTest"] as? Bool == true
+#endif
     init(_ context: BackupContext) { self.context = context }
     deinit { if operationLock >= 0 { close(operationLock) } }
 
-    func alert(_ title: String, _ text: String, buttons: [String] = ["好"]) -> NSApplication.ModalResponse {
+    @discardableResult func alert(_ title: String, _ text: String, buttons: [String] = ["好"]) -> NSApplication.ModalResponse {
+#if HAOGOU_BACKUP_TESTING
+        testSteps.append(title)
+        return title == "备份与恢复" ? .alertThirdButtonReturn : .alertSecondButtonReturn
+#else
         let alert = NSAlert(); alert.messageText = title; alert.informativeText = text
         buttons.forEach { alert.addButton(withTitle: $0) }
         return alert.runModal()
+#endif
+    }
+
+    func chooseFile(_ panel: NSSavePanel) -> URL? {
+#if HAOGOU_BACKUP_TESTING
+        testSteps.append(panel.title)
+        if panel is NSOpenPanel { return context.testRoot?.appendingPathComponent("backup-import-fixture.haogoubackup") }
+        return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".haogoubackup")
+#else
+        return panel.runModal() == .OK ? panel.url : nil
+#endif
     }
 
     func work<T>(_ title: String, _ action: @escaping () throws -> T) throws -> T {
+#if HAOGOU_BACKUP_TESTING
+        testSteps.append(title)
+        return try action()
+#else
         let progress = NSAlert(); progress.messageText = title
         progress.informativeText = "请稍候，完成后会显示结果。"
         progress.addButton(withTitle: "正在处理").isEnabled = false
@@ -194,13 +221,29 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         while result == nil { progress.runModal() }
         guard let result else { throw BackupError.io }
         return try result.get()
+#endif
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        start(.choose)
+        return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard urls.count == 1, let request = urls.first?.absoluteString else { return }
+        switch request {
+        case context.identifier + "://export": start(.export)
+        case context.identifier + "://import": start(.import)
+        default: break
+        }
+    }
+
 #if HAOGOU_BACKUP_TESTING
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard lifecycleTest else { return }
         do {
             guard let root = context.testRoot else { throw BackupError.unsafePath }
-            if Bundle.main.infoDictionary?["HaoGouBackupLifecycleTest"] as? Bool == true {
+            do {
                 let before = BackupCoordinator.currentSource()
                 let coordinator = BackupCoordinator(context)
                 let inputs = coordinator.applications().filter { $0.bundleURL?.path == context.host.path }.count
@@ -213,7 +256,7 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
                 }
                 let archive = try BackupStorage.snapshot(context.profile, version: context.version)
                 try BackupStorage.export(archive, to: root.appendingPathComponent("lifecycle.haogoubackup"))
-                let stopped = coordinator.applications().isEmpty
+                let stopped = coordinator.running().isEmpty
                 let preparedSource = BackupCoordinator.currentSource()
                 let layout = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
                 let asciiLayout = layout.map {
@@ -230,28 +273,50 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
                     "ascii_layout_during_export": asciiLayout, "source_restored": restored]
                 try JSONSerialization.data(withJSONObject: result).write(to: root.appendingPathComponent("backup-lifecycle.json"), options: .atomic)
             }
-            let report: [String: Any] = ["passed": true, "source": context.source, "no_personal_data_used": true,
-                                       "arguments": CommandLine.arguments.count - 1]
-            try JSONSerialization.data(withJSONObject: report).write(to: root.appendingPathComponent("backup-launch.json"), options: .atomic)
         } catch {
             if let root = context.testRoot { try? String(describing: error).write(to: root.appendingPathComponent("backup-helper-error.txt"), atomically: true, encoding: .utf8) }
             exit(78)
         }
         NSApp.terminate(nil)
-#else
+    }
+#endif
+
+    private func start(_ action: Action) {
+#if HAOGOU_BACKUP_TESTING
+        guard !lifecycleTest else { return }
+#endif
+        guard !started else { return }
+        started = true
+        DispatchQueue.main.async { self.run(action) }
+    }
+
+    private func run(_ action: Action) {
         operationLock = HaoGouOpenNamedDataLock(context.root.path, "/.haogou-backup.lock", 1)
         guard operationLock >= 0 else { alert("无法开始", BackupError.busy.localizedDescription); NSApp.terminate(nil); return }
+#if !HAOGOU_BACKUP_TESTING
         NSApp.activate(ignoringOtherApps: true)
+#endif
         do {
-            let choice = alert("备份与恢复", "备份个人词库、学习记录、自定义短语、设置和输入统计。", buttons: ["导出备份…", "导入备份…", "取消"])
-            if choice == .alertFirstButtonReturn { try exportBackup() }
-            else if choice == .alertSecondButtonReturn { try importBackup() }
+            switch action {
+            case .choose:
+                let choice = alert("备份与恢复", "备份个人词库、学习记录、自定义短语、设置和输入统计。", buttons: ["导出备份…", "导入备份…", "取消"])
+                if choice == .alertFirstButtonReturn { try exportBackup() }
+                else if choice == .alertSecondButtonReturn { try importBackup() }
+            case .export: try exportBackup()
+            case .import: try importBackup()
+            }
         } catch {
             let message = (error as? BackupError)?.localizedDescription ?? BackupError.io.localizedDescription
             alert("操作未完成", message + (failureDetail.map { "\n\n" + $0 } ?? ""))
         }
-        NSApp.terminate(nil)
+#if HAOGOU_BACKUP_TESTING
+        if let root = context.testRoot {
+            let report: [String: Any] = ["passed": true, "source": context.source, "no_personal_data_used": true,
+                                        "arguments": CommandLine.arguments.count - 1, "steps": testSteps]
+            try? JSONSerialization.data(withJSONObject: report).write(to: root.appendingPathComponent("backup-launch.json"), options: .atomic)
+        }
 #endif
+        NSApp.terminate(nil)
     }
 
     func confirm(_ details: String) -> Bool {
@@ -263,24 +328,26 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         panel.allowedContentTypes = [UTType(exportedAs: "dev.haogou.backup", conformingTo: .data)]
         let formatter = DateFormatter(); formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         panel.nameFieldStringValue = "好狗备份-" + formatter.string(from: Date()) + ".haogoubackup"
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        guard let destination = chooseFile(panel) else { return }
         guard !destination.path.hasPrefix(context.root.path + "/"), !destination.path.hasPrefix(context.host.path + "/"),
               !FileManager.default.fileExists(atPath: destination.path) else { throw BackupError.unsafePath }
         guard confirm("将导出一份完整的用户数据备份。请选择尚不存在的备份文件名。") else { return }
         let coordinator = BackupCoordinator(context)
         defer { coordinator.finish() }
         do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
-        try work("正在导出备份") { [context] in
-            try BackupStorage.export(BackupStorage.snapshot(context.profile, version: context.version), to: destination)
+        let dateSaved = try work("正在导出备份") { [context] in
+            try BackupStorage.exportUserBackup(BackupStorage.snapshot(context.profile, version: context.version),
+                                               to: destination, domain: context.identifier)
         }
         let restored = coordinator.finish()
-        alert("备份已导出", destination.path + (restored ? "" : "\n请从系统输入菜单重新选择好狗输入法。"))
+        alert("备份已导出", destination.path + (dateSaved ? "" : "\n无法记录上次备份时间。")
+            + (restored ? "" : "\n请从系统输入菜单重新选择好狗输入法。"))
     }
     func importBackup() throws {
         let panel = NSOpenPanel(); panel.title = "导入好狗备份"
         panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [UTType(exportedAs: "dev.haogou.backup", conformingTo: .data)]
-        guard panel.runModal() == .OK, let source = panel.url else { return }
+        guard let source = chooseFile(panel) else { return }
         let archive = try work("正在检查备份") { try BackupStorage.decode(BackupStorage.read(source)) }
         let date = DateFormatter.localizedString(from: archive.createdAt, dateStyle: .medium, timeStyle: .short)
         guard confirm("备份时间：\(date)\n好狗版本：\(archive.appVersion)\n\n导入会整体替换当前用户数据。恢复前将自动保存现有数据的备份。") else { return }

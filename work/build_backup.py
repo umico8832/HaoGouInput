@@ -19,11 +19,13 @@ def compile_app(app, source, session=None):
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
                     *(["-DHAOGOU_BACKUP_TESTING"] if session else []), "-import-objc-header", str(project.ROOT / "backup_platform.h"),
                     *[str(project.ROOT / name) for name in SOURCES], str(native), "-o", str(executable)], check=True, capture_output=True, text=True)
-    metadata = {"CFBundleIdentifier": session.prefix + ".backup" if session else "dev.haogou.backup",
+    identifier = session.prefix + ".backup" if session else "dev.haogou.backup"
+    metadata = {"CFBundleIdentifier": identifier,
                 "CFBundleExecutable": executable.name, "CFBundleName": "HaoGouBackup", "CFBundleDisplayName": "好狗备份与恢复",
                 "CFBundlePackageType": "APPL", "CFBundleVersion": project.CONFIG["build_number"],
                 "CFBundleShortVersionString": project.CONFIG["version"], "LSMinimumSystemVersion": "13.0",
                 "LSUIElement": True, "LSMultipleInstancesProhibited": True, "HaoGouBackupSource": source,
+                "CFBundleURLTypes": [{"CFBundleTypeRole": "Viewer", "CFBundleURLName": identifier, "CFBundleURLSchemes": [identifier]}],
                 "UTExportedTypeDeclarations": [{"UTTypeIdentifier": "dev.haogou.backup", "UTTypeConformsTo": ["public.data"],
                     "UTTypeDescription": "好狗用户数据备份", "UTTypeTagSpecification": {"public.filename-extension": ["haogoubackup"]}}]}
     if session:

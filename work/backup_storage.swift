@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Darwin
 import Foundation
@@ -202,6 +203,13 @@ enum BackupStorage {
         // RENAME_EXCL preserves an existing backup even if it appeared after the save panel closed.
         guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw BackupError.io }
         try syncDirectory(destination.deletingLastPathComponent())
+    }
+
+    static func exportUserBackup(_ archive: BackupArchive, to destination: URL, domain: String) throws -> Bool {
+        try export(archive, to: destination)
+        CFPreferencesSetValue("LastBackupDate" as CFString, Date() as NSDate, domain as CFString,
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
     static func syncDirectory(_ url: URL) throws {

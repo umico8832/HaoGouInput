@@ -12,7 +12,13 @@ NSDictionary *HaoGouPrefsStatisticsSnapshot(void);
 /// 请求输入进程写出最新字数，写完后输入进程发出保存状态通知。
 void HaoGouPrefsRequestStatistics(void);
 void HaoGouPrefsOpenGuard(void (^completion)(NSString *_Nullable error));
-void HaoGouPrefsOpenBackup(void (^completion)(NSString *_Nullable error));
+typedef NS_ENUM(NSInteger, HaoGouBackupAction) {
+    HaoGouBackupActionChoose,
+    HaoGouBackupActionExport,
+    HaoGouBackupActionImport,
+};
+void HaoGouPrefsOpenBackup(HaoGouBackupAction action, void (^completion)(NSString *_Nullable error));
+NSDate *_Nullable HaoGouPrefsLastBackupDate(void);
 NSString *HaoGouPrefsProfileRoot(void);
 #ifdef __cplusplus
 }

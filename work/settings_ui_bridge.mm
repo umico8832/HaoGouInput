@@ -566,10 +566,14 @@ void RebuildPhraseDisplay(id manager) {
     self.message=nil;
     HaoGouPrefsOpenGuard(^(NSString *error){ self.message=error;[self notifyChanged]; });
 }
-- (void)openBackup {
+- (void)openBackupWithAction:(HaoGouBackupAction)action {
     self.message=nil;
-    HaoGouPrefsOpenBackup(^(NSString *error){ self.message=error;[self notifyChanged]; });
+    HaoGouPrefsOpenBackup(action, ^(NSString *error){ self.message=error;[self notifyChanged]; });
 }
+- (void)openBackup { [self openBackupWithAction:HaoGouBackupActionChoose]; }
+- (void)exportBackup { [self openBackupWithAction:HaoGouBackupActionExport]; }
+- (void)importBackup { [self openBackupWithAction:HaoGouBackupActionImport]; }
+- (NSDate *)lastBackupDate { return HaoGouPrefsLastBackupDate(); }
 - (void)restoreAllDefaults {
     NSWindow *host=SettingsHost();if (!host || host.attachedSheet) return;
     NSAlert *alert=[NSAlert new];alert.messageText=@"恢复全部默认设置？";alert.informativeText=@"所有设置项会回到初始值。";

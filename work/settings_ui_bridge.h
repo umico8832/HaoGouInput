@@ -66,6 +66,9 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 - (void)refreshStatistics;
 - (void)openInputSourceGuard;
 - (void)openBackup;
+- (void)exportBackup;
+- (void)importBackup;
+@property(nonatomic, readonly, nullable) NSDate *lastBackupDate;
 - (void)restoreAllDefaults;
 - (void)revealDataFolder;
 - (NSString *)displayName;

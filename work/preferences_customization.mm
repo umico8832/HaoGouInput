@@ -1084,21 +1084,43 @@ void HaoGouPrefsRequestStatistics(void) { RequestStatistics(); }
 void HaoGouPrefsOpenGuard(void (^completion)(NSString *)) {
     HaoGouOpenGuardSettings(^(NSError *error){ completion(error?@"无法打开输入源保持设置":nil); });
 }
-void HaoGouPrefsOpenBackup(void (^completion)(NSString *)) {
+static NSURL *BackupHelperURL(void) {
+    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
+    return [NSURL fileURLWithPath:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
+}
+void HaoGouPrefsOpenBackup(HaoGouBackupAction action, void (^completion)(NSString *)) {
     NSWindow *panel=Object(ActiveSettingsController,"m_panel");
     // 新界面的主窗口本身不算其他编辑窗口。
     for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && ![window.identifier isEqual:@"HaoGouSettingsUI"] && window.canBecomeKeyWindow) {
         completion(@"请先保存并关闭其他编辑窗口");return;
     }
-    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-    NSURL *url=[NSURL fileURLWithPath:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
+    NSURL *helper=BackupHelperURL();
     NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
+    configuration.allowsRunningApplicationSubstitution=NO;
 #ifdef HAOGOU_TEST_SANDBOX
     configuration.activates=NO;
 #endif
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
+    void (^opened)(NSRunningApplication *,NSError *)=^(NSRunningApplication *app,NSError *error){
         dispatch_async(dispatch_get_main_queue(),^{ completion(error?@"无法打开备份与恢复":nil); });
-    }];
+    };
+    if (action==HaoGouBackupActionChoose) {
+        [NSWorkspace.sharedWorkspace openApplicationAtURL:helper configuration:configuration completionHandler:opened];
+        return;
+    }
+    NSString *scheme=[NSBundle bundleWithURL:helper].bundleIdentifier;
+    NSString *mode=action==HaoGouBackupActionExport?@"export":@"import";
+    NSURL *request=scheme?[NSURL URLWithString:[NSString stringWithFormat:@"%@://%@",scheme,mode]]:nil;
+    if (!request) { completion(@"无法打开备份与恢复");return; }
+    configuration.addsToRecentItems=NO;
+    [NSWorkspace.sharedWorkspace openURLs:@[request] withApplicationAtURL:helper configuration:configuration completionHandler:opened];
+}
+NSDate *HaoGouPrefsLastBackupDate(void) {
+    NSString *identifier=[NSBundle bundleWithURL:BackupHelperURL()].bundleIdentifier;
+    if (!identifier) return nil;
+    CFStringRef domain=(__bridge CFStringRef)identifier;
+    CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost);
+    id value=CFBridgingRelease(CFPreferencesCopyValue(CFSTR("LastBackupDate"),domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost));
+    return [value isKindOfClass:NSDate.class]?value:nil;
 }
 NSString *HaoGouPrefsProfileRoot(void) { return ProfileRoot(); }
 }
