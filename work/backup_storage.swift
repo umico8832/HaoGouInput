@@ -197,12 +197,13 @@ enum BackupStorage {
         try canonical(destination)
         let data = try encode(archive)
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".haogou-export-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: temporary) }
         try writeNew(data, to: temporary)
+        var published = false
+        defer { if !published { unlink(temporary.path) } }
         _ = try decode(read(temporary))
         // RENAME_EXCL preserves an existing backup even if it appeared after the save panel closed.
         guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw BackupError.io }
-        try syncDirectory(destination.deletingLastPathComponent())
+        published = true
     }
 
     static func exportUserBackup(_ archive: BackupArchive, to destination: URL, domain: String) throws -> Bool {
@@ -232,6 +233,7 @@ enum BackupStorage {
         let old = try snapshot(profile, version: version)
         let recovery = backups.appendingPathComponent("恢复前-" + UUID().uuidString + ".haogoubackup")
         try export(old, to: recovery)
+        try syncDirectory(backups)
         try checkpoint("recoverySaved")
         let stage = profile.deletingLastPathComponent().appendingPathComponent(".haogou-restore-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

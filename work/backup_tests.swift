@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 
 @main enum BackupTests {
+    static let exportFolder = "backup-fixture/user-export"
     static var checks: [String] = []
     static func require(_ condition: Bool, _ name: String) throws {
         guard condition else { throw NSError(domain: "BackupTest", code: 1, userInfo: [NSLocalizedDescriptionKey: name]) }
@@ -37,8 +38,16 @@ import Foundation
         try require(BackupStorage.sameContents(archive, try BackupStorage.decode(encoded)), "archive roundtrip includes history, phrases, guard settings and empty directories")
         let output = root.appendingPathComponent("test.haogoubackup")
         try BackupStorage.export(archive, to: output)
-        try rejects("export never overwrites an existing backup") { try BackupStorage.export(archive, to: output) }
-        try require(try BackupStorage.read(output) == encoded, "existing export remains intact")
+        let selectedFolder = session.appendingPathComponent(exportFolder)
+        try make(selectedFolder)
+        let directoryFD = open(selectedFolder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        let directoryError = errno
+        if directoryFD >= 0 { close(directoryFD) }
+        try require(directoryFD < 0 && (directoryError == EPERM || directoryError == EACCES), "user destination directory cannot be opened for reading")
+        let selectedFile = selectedFolder.appendingPathComponent("test.haogoubackup")
+        try BackupStorage.export(archive, to: selectedFile)
+        try rejects("export never overwrites an existing backup") { try BackupStorage.export(archive, to: selectedFile) }
+        try require(try BackupStorage.read(selectedFile) == encoded, "export and import work when directory reads are denied, and existing export remains intact")
         try rejects("truncated archive rejected") { _ = try BackupStorage.decode(Data(encoded.prefix(encoded.count / 2))) }
         var envelope = try PropertyListSerialization.propertyList(from: encoded, format: nil) as! [String: Any]
         var payload = envelope["payload"] as! Data; payload[0] ^= 1; envelope["payload"] = payload
@@ -124,6 +133,9 @@ import Foundation
                 let quoted = "\"" + path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
                 policy += "(deny file-read* file-write* (subpath \(quoted)))"
             }
+            let selectedFolder = root.appendingPathComponent(exportFolder).path
+            let quotedFolder = "\"" + selectedFolder.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+            policy += "(deny file-read-data (literal \(quotedFolder)))"
             guard HaoGouBackupSandbox(policy) == 0 else { throw BackupError.unsafePath }
             let lease = try BackupLease(root: base, exclusive: true)
             defer { withExtendedLifetime(lease) {} }

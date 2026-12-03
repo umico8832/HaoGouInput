@@ -298,8 +298,9 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         let formatter = DateFormatter(); formatter.dateFormat = "yyyy-MM-dd-HHmmss"
         panel.nameFieldStringValue = "好狗备份-" + formatter.string(from: Date()) + ".haogoubackup"
         guard let destination = chooseFile(panel) else { return }
+        var existing = stat()
         guard !destination.path.hasPrefix(context.root.path + "/"), !destination.path.hasPrefix(context.host.path + "/"),
-              !FileManager.default.fileExists(atPath: destination.path) else { throw BackupError.unsafePath }
+              lstat(destination.path, &existing) != 0, errno == ENOENT else { throw BackupError.unsafePath }
         guard confirm("将导出一份完整的用户数据备份。请选择尚不存在的备份文件名。") else { return }
         let coordinator = BackupCoordinator(context)
         defer { coordinator.finish() }
