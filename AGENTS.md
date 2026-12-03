@@ -39,4 +39,4 @@
 | 提交或同步 GitHub | [Git 规则](docs/development/git-rules.md) |
 | 从零构建或制作源码包 | [源码工程](docs/development/source-project.md) |
 
-找不到规则或发现冲突时，按[权威来源](docs/index.md#权威来源)核对并以真实实现为准；需要新授权或改变方向时问用户。
+找不到规则或发现冲突时，按[权威来源](docs/index.md#权威来源)核对并以真实实现为准；需要新授权或改变方向时，按全局分工找该拍板的一方。
