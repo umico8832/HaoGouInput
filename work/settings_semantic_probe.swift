@@ -55,6 +55,13 @@ private final class SettingsSemanticProbe {
     }
 
     func select(_ page: SettingsPage, in controller: SettingsWindowController) async throws {
+        if page == .about {
+            // “关于”在侧栏底部按钮里，不是列表行；调用按钮共用的生产回调。
+            controller.model.show(.about)
+            try await wait("about button delivers about") { controller.model.page == .about && controller.model.query.isEmpty }
+            try checkPage(controller, .about)
+            return
+        }
         guard let split = controller.window?.contentViewController as? NSSplitViewController,
               let sidebar = split.splitViewItems.first?.viewController.view else {
             throw SettingsProbeFailure(description: "sidebar split item exists")
@@ -91,6 +98,8 @@ private final class SettingsSemanticProbe {
         try await search(title, in: controller)
         let hits = controller.model.searchHits.filter { $0.page == page && $0.row.id == rowID }
         try require(hits.count == 1, "search catalog includes exactly the intended setting")
+        let target = controller.model.revealTarget(hits[0].row)
+        try require(target == rowID || target == hits[0].row.parent?.key, "collapsed rows reveal their parent setting")
         guard let content = (controller.window?.contentViewController as? NSSplitViewController)?
             .splitViewItems.last?.viewController.view else {
             throw SettingsProbeFailure(description: "settings content host exists")
@@ -101,16 +110,16 @@ private final class SettingsSemanticProbe {
         controller.model.open(hits[0])
         content.layoutSubtreeIfNeeded()
         try await wait("search result changes page and highlights its row") {
-            controller.model.page == page && controller.model.highlightedRow == rowID
+            controller.model.page == page && controller.model.highlightedRow == target
         }
         try checkPage(controller, page)
         try require(controller.model.searchField?.stringValue == "", "opening a result clears the search field")
-        try require(controller.model.revealedRow == rowID, "search result reveals the exact row identity")
+        try require(controller.model.revealedRow == target, "search result reveals the exact row identity")
         let geometryKey = "search_\(rowID)"
-        report[geometryKey] = ["page": page.rawValue, "row": rowID, "highlighted": true, "query_cleared": true]
+        report[geometryKey] = ["page": page.rawValue, "row": rowID, "target": target, "highlighted": true, "query_cleared": true]
         try await wait("search target is visible in the page viewport") {
             content.layoutSubtreeIfNeeded()
-            guard let anchor = controller.model.rowAnchors.object(forKey: rowID as NSString),
+            guard let anchor = controller.model.rowAnchors.object(forKey: target as NSString),
                   anchor.window === controller.window else { return false }
             let rect = anchor.convert(anchor.bounds, to: content)
             let visible = rect.intersection(content.bounds)
@@ -119,7 +128,7 @@ private final class SettingsSemanticProbe {
                 && visible.width >= min(rect.width, content.bounds.width) - 1
                 && visible.height >= min(rect.height, content.bounds.height) - 1
         }
-        let anchor = controller.model.rowAnchors.object(forKey: rowID as NSString)!
+        let anchor = controller.model.rowAnchors.object(forKey: target as NSString)!
         let scroll = anchor.enclosingScrollView
         let scrolled = scroll.map { $0.documentVisibleRect.minY > ($0.documentView?.bounds.minY ?? 0) } ?? false
         if page == .pinyin {
@@ -183,6 +192,11 @@ private final class SettingsSemanticProbe {
             try require(controller.window!.frame == frame, "sidebar navigation preserves window geometry")
         }
         report["sidebar_pages"] = SettingsPage.allCases.map(\.rawValue)
+        await check("merged_page_memory") {
+            try require(SettingsPage(stored: "english") == .punctuation && SettingsPage(stored: "backup") == .data,
+                        "stored pages merged away open the page that took them over")
+        }
+        await check("collapsed_dependent_rows") { try await collapsedRows(controller) }
         await check("navigation_history") { try await history(controller) }
         await check("search_pinyin") {
             try await searchAndOpen("记录新词", page: .pinyin, rowID: "smart.newWord", controller: controller)
@@ -199,26 +213,45 @@ private final class SettingsSemanticProbe {
         await check("empty_search_and_sidebar") {
             try await search("HT-no-such-setting", in: controller)
             try require(controller.model.searchHits.isEmpty, "unmatched search has no results")
-            try await select(.english, in: controller)
+            try await select(.punctuation, in: controller)
             try require(controller.model.revealedRow == nil, "sidebar navigation clears search reveal state")
         }
         await check("reopen_before_statistics_request") {
-            try await select(.backup, in: controller)
+            try await select(.data, in: controller)
             controller.window?.close()
             try reopen()
-            try checkPage(controller, .backup)
+            try checkPage(controller, .data)
         }
         await check("existing_statistics_request") { try await requestStatistics(controller, closed: false) }
         await check("closed_statistics_request") {
-            try await select(.backup, in: controller)
+            try await select(.data, in: controller)
             try await requestStatistics(controller, closed: true)
         }
         await check("reopen_after_statistics_request") {
-            try await select(.english, in: controller)
+            try await select(.punctuation, in: controller)
             controller.window?.close()
             try reopen()
-            try checkPage(controller, .english)
+            try checkPage(controller, .punctuation)
         }
+    }
+
+    func collapsedRows(_ controller: SettingsWindowController) async throws {
+        let model = controller.model
+        guard let row = SettingsCatalog.sections(.general).flatMap(\.rows).first(where: { $0.key == "desktop.opacity" }),
+              let parent = row.parent, let original = model.state(parent.key)?.value else {
+            throw SettingsProbeFailure(description: "status bar opacity depends on the status bar switch")
+        }
+        defer { model.backend.setSettingValue(original, forKey: parent.key); model.reload() }
+        for value in [0, 1] {
+            model.backend.setSettingValue(value, forKey: parent.key)
+            model.reload()
+            try await wait("parent switch \(value) reaches the model") { model.state(parent.key)?.value == value }
+            try require(model.isShown(row) == (value == parent.value), "dependent row follows its parent switch")
+            try require(model.revealTarget(row) == (value == parent.value ? row.id : parent.key),
+                        "search reveals the parent while the row is collapsed")
+        }
+        try require(model.isVisible(row), "collapsed rows stay searchable")
+        report["collapsed_dependent_rows"] = ["row": row.id, "parent": parent.key]
     }
 
     func history(_ controller: SettingsWindowController) async throws {
@@ -240,7 +273,7 @@ private final class SettingsSemanticProbe {
         try await wait("forward restores page and clears forward history") { model.page == .pinyin && !forward.isEnabled }
         try checkPage(controller, .pinyin)
         model.goBack()
-        try await select(.english, in: controller)
+        try await select(.punctuation, in: controller)
         try require(!model.canGoForward && model.forwardStack.isEmpty, "new selection discards forward history")
         report["toolbar_back_forward_and_branch"] = true
     }
@@ -295,7 +328,7 @@ private final class SettingsSemanticProbe {
                     return document.window === window && document.frame.width > 0 && document.frame.width <= $0.contentSize.width + 1
                 }
             }
-            let width = min(640, content.bounds.width - 48)
+            let width = content.bounds.width - 40
             for year in stats.years {
                 model.statisticsYear = year
                 model.hoveredDay = stats.todayKey
@@ -313,31 +346,35 @@ private final class SettingsSemanticProbe {
                 }
                 try require(grid.day(at: .zero) == nil, "heatmap labels do not resolve to dates")
                 model.heatmapWidth = width - 32
-                let renderer = ImageRenderer(content: ActivityHeatmap(model: model, year: year).frame(width: width - 32)
-                    .environment(\.colorScheme, .dark))
-                renderer.scale = 1
-                guard let image = renderer.cgImage else { throw SettingsProbeFailure(description: "SwiftUI statistics renders offscreen") }
-                let bitmap = NSBitmapImageRep(cgImage: image)
-                var bluePixels = 0
-                for y in 0..<bitmap.pixelsHigh {
-                    for x in 0..<bitmap.pixelsWide {
-                        if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                           color.alphaComponent > 0.1, color.blueComponent > color.redComponent + 0.12,
-                           color.blueComponent > color.greenComponent + 0.05 { bluePixels += 1 }
+                for scheme in [ColorScheme.light, .dark] {
+                    let renderer = ImageRenderer(content: ActivityHeatmap(model: model, year: year).frame(width: width - 32)
+                        .environment(\.colorScheme, scheme))
+                    renderer.scale = 1
+                    guard let image = renderer.cgImage else { throw SettingsProbeFailure(description: "SwiftUI statistics renders offscreen") }
+                    let bitmap = NSBitmapImageRep(cgImage: image)
+                    var bluePixels = 0
+                    for y in 0..<bitmap.pixelsHigh {
+                        for x in 0..<bitmap.pixelsWide {
+                            if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                               color.alphaComponent > 0.1, color.blueComponent > color.redComponent + 0.12,
+                               color.blueComponent > color.greenComponent + 0.05 { bluePixels += 1 }
+                        }
                     }
+                    try require(bluePixels > 20, "SwiftUI renderer paints populated heatmap cells")
+                    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                        throw SettingsProbeFailure(description: "SwiftUI statistics PNG encodes")
+                    }
+                    let name = scheme == .dark ? "dark" : "light"
+                    let path = URL(fileURLWithPath: directory).appendingPathComponent("statistics-new-heatmap-\(Int(size.width))-\(year)-\(name).png")
+                    try png.write(to: path)
+                    captures.append(["path": path.path, "width": image.width, "height": image.height, "year": year,
+                                     "scheme": name, "blue_pixels": bluePixels])
                 }
-                try require(bluePixels > 20, "SwiftUI renderer paints populated heatmap cells")
-                guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                    throw SettingsProbeFailure(description: "SwiftUI statistics PNG encodes")
-                }
-                let path = URL(fileURLWithPath: directory).appendingPathComponent("statistics-new-heatmap-\(Int(size.width))-\(year).png")
-                try png.write(to: path)
-                captures.append(["path": path.path, "width": image.width, "height": image.height, "year": year, "blue_pixels": bluePixels])
             }
         }
         model.hoveredDay = nil
         report["scrolling_and_resizing"] = true
-        report["swiftui_heatmap_dark_captures"] = captures
+        report["swiftui_heatmap_captures"] = captures
         report["calendar_cells_and_hover_hit_testing"] = true
         report["limitations"] = ["Offscreen heatmap rendering, grid hit testing and model hover state; physical hover and keyboard shortcuts require L2"]
         report["interface"] = "new"
@@ -349,6 +386,16 @@ private final class SettingsSemanticProbe {
         try require(window.level == .normal, "new settings ignore legacy pin mode")
         try require(window.styleMask.contains([.resizable, .miniaturizable, .closable]), "ordinary resizable window controls exist")
         try require(!window.hidesOnDeactivate, "window stays present when inactive")
+        // 外观跟随系统，这里用应用外观模拟系统的浅色和深色。
+        try require(window.appearance == nil && NSApp.appearance == nil, "settings window does not force an appearance")
+        defer { NSApp.appearance = nil }
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            NSApp.appearance = NSAppearance(named: name)
+            try require(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name,
+                        "settings window follows \(name.rawValue)")
+        }
+        NSApp.appearance = nil
+        report["follows_system_appearance"] = true
         if let expected = environment["HAOGOU_EXPECT_FRAME"] {
             try require(window.frame == NSRectFromString(expected), "window position and size survive process restart")
             report["restart_geometry_and_page"] = true
@@ -358,12 +405,12 @@ private final class SettingsSemanticProbe {
         window.setContentSize(resized)
         window.setFrameOrigin(NSPoint(x: original.origin.x + 13, y: original.origin.y + 17))
         let expected = window.frame
-        try await select(.english, in: controller)
+        try await select(.punctuation, in: controller)
         try require(window.frame == expected, "page change retains manually resized and moved window")
         window.close()
         try reopen()
-        try await wait("reopen restores the selected page") { controller.model.page == .english }
-        try checkPage(controller, .english)
+        try await wait("reopen restores the selected page") { controller.model.page == .punctuation }
+        try checkPage(controller, .punctuation)
         try require(controller.window === window && window.frame == expected, "close and reopen retain window, geometry and page")
         try await select(.about, in: controller)
         window.close()

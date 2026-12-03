@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #import "local_settings.h"
 #import "settings_ui_bridge.h"
+#import "settings_semantic_probe.h"
 #include <dlfcn.h>
 
 static id Object(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
@@ -125,8 +126,9 @@ __attribute__((constructor)) static void TestLocalSettings(void) {
                         Require(!HasThemeChoice(panel.contentView),@"legacy theme row is absent");
                         report[@"interface"]=@"legacy";
                     }
-                    Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"settings window is dark with stored light preference");
-                    report[@"settings_window_dark"]=@YES;
+                    NSString *appearance=SettingsAppearanceFailure(panel);
+                    Require(!appearance,appearance);
+                    report[@"settings_window_follows_system_appearance"]=@YES;
                 } else {
                     NSNumber *dark=Brightness();
                     NSString *skin=Object(config,"detailSkinPath");

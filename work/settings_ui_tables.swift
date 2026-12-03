@@ -161,7 +161,7 @@ struct TableCard<Header: View, Table: View, Footer: View>: View {
         }
         .frame(minHeight: 170)
         .cardBackground()
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
     }
 }
 
@@ -201,7 +201,7 @@ struct EmptyTableMessage: View {
     }
 }
 
-// 下拉选择在卡片里用无边框样式，与分组表单里的下拉一致。
+// 卡片里的下拉菜单。分组表单之外没有表单的下拉样式，这里照它画：文字加圆底上下箭头。
 struct InlineMenu: View {
     let title: String
     let options: [(String, Int)]
@@ -215,9 +215,19 @@ struct InlineMenu: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            Text(options.first { $0.1 == selection.wrappedValue }?.0 ?? "")
+            HStack(spacing: 12) {
+                Text(options.first { $0.1 == selection.wrappedValue }?.0 ?? "")
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(Color.primary.opacity(0.09)))
+            }
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .padding(.trailing, 4)
         .fixedSize()
     }
 }
@@ -248,7 +258,7 @@ struct ApplicationsPage: View {
                 } control: {
                     Toggle("浏览器地址栏默认使用英文", isOn: model.toggle("apps.browserEnglish"))
                         .toggleStyle(.switch)
-                        .controlSize(.small)
+                        .controlSize(.mini)
                         .labelsHidden()
                 }
                 .background(SettingHighlight(model: model, id: "apps.browserEnglish"))
@@ -274,15 +284,15 @@ struct ApplicationsPage: View {
                     }
                 }
                 .background(SettingHighlight(model: model, id: "按应用调整"))
-                Text("规则设为“仅表中勾选的应用”时，这一列的勾选才生效。三项都不勾的应用不会保存，下次打开时不再显示。")
+                Text("规则设为“仅表中勾选的应用”时，这一列的勾选才生效；三项都不勾的应用不保存。")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
             }
         }
         .onAppear { model.reloadApplications(); model.revealSetting() }
-        .onChange(of: model.revealedRow) { _ in model.revealSetting() }
+        .onChange(of: model.revealedRow) { model.revealSetting() }
         .onDisappear { model.backend.leaveApplicationsPage() }
     }
 }
@@ -311,7 +321,7 @@ final class PlainTableHeaderView: NSTableHeaderView {
             title.draw(in: NSRect(x: rect.minX + inset, y: rect.midY - height / 2, width: rect.width - inset - 2, height: height),
                        withAttributes: attributes)
         }
-        NSColor(white: 1, alpha: 0.09).setFill()
+        Palette.separatorColor.setFill()
         NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
     }
 }
@@ -465,7 +475,7 @@ struct PhrasesPage: View {
                     Spacer()
                     PhraseSearch(model: model).frame(width: 190)
                 }
-                .padding(.leading, 12)
+                .padding(.leading, 10)
                 .padding(.trailing, 8)
                 .frame(height: 40)
                 Rectangle().fill(Palette.separator).frame(height: 1)
@@ -499,7 +509,7 @@ struct PhrasesPage: View {
             .background(SettingHighlight(model: model, id: "我的短语"))
         }
         .onAppear { model.loadPhrases(); model.revealSetting() }
-        .onChange(of: model.revealedRow) { _ in model.revealSetting() }
+        .onChange(of: model.revealedRow) { model.revealSetting() }
         .onDisappear { model.discardIncompletePhrases() }
     }
 }

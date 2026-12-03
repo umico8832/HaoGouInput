@@ -56,7 +56,8 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
             Require(mode && [mode.itemTitles isEqual:@[@"普通窗口",@"置顶"]],@"two window modes");
             Require(panel.titlebarAccessoryViewControllers.count==0,@"no persistent settings row under toolbar");
             Require(!theme,@"theme control is absent");
-            Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"settings stays dark");
+            NSString *appearance=SettingsAppearanceFailure(panel);
+            Require(!appearance,appearance);
             NSButton *guard=GuardButton(panel.contentView);
             Require(guard && guard.enabled,@"guard settings entry exists on common page");
             Require(fabs(NSMidY(guard.frame)-NSMidY(mode.frame))>=30,@"guard entry occupies a separate row");

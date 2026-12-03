@@ -219,11 +219,13 @@ __attribute__((constructor)) static void VerifyNavigation(void) {
                 [Steps addObject:^{CheckPage(controller,index);CaptureToolbar(panel,[NSString stringWithFormat:@"toolbar-refresh-%ld",(long)index]);}];
             }
             NSMutableArray *matrices=[NSMutableArray array];
-            for (NSString *appearance in @[NSAppearanceNameDarkAqua]) {
+            for (NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
                 for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]]) {
                     [Steps addObject:^{
                         Report[@"stage"]=@"page_transition_matrix";
-                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua],@"navigation keeps dark appearance");
+                        // 外观跟随系统，这里用应用外观模拟系统的浅色和深色。
+                        NSApp.appearance=[NSAppearance appearanceNamed:appearance];
+                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:appearance],@"navigation follows the system appearance");
                         [panel setContentSize:size.sizeValue];
                         [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
                     }];
@@ -238,6 +240,7 @@ __attribute__((constructor)) static void VerifyNavigation(void) {
                     [matrices addObject:@{@"appearance":appearance,@"size":NSStringFromSize(size.sizeValue),@"transitions":@16}];
                 }
             }
+            [Steps addObject:^{NSApp.appearance=nil;}];
             Report[@"transition_matrices"]=matrices;
             Report[@"icon_pixels_checked_with_label_selection"]=@YES;
         } @catch (NSException *exception) {

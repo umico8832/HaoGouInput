@@ -372,11 +372,63 @@ static void LoadPreferencesNib(id self,SEL selector,NSString *name,NSDictionary 
         OpenRequestedTab(HasExplicitOpenRequest?RequestedTab:[NSProcessInfo.processInfo.environment[@"SGOFF_SETTINGS_TAB"] isEqual:@"0"]?0:1);
     });
 }
+// 新外观的按钮铺满自身边框，原 nib 里首尾相接的一排按钮会连成一片；按自然宽度右对齐，留出间距。
+static void SpreadSheetButtons(NSView *root) {
+    NSMutableArray<NSButton *> *buttons=[NSMutableArray array];
+    for (NSView *view in root.subviews) {
+        if ([view isKindOfClass:NSButton.class] && !view.hidden && ((NSButton *)view).bezelStyle==NSBezelStylePush) [buttons addObject:(NSButton *)view];
+        else SpreadSheetButtons(view);
+    }
+    [buttons sortUsingComparator:^NSComparisonResult(NSButton *a,NSButton *b){ return [@(NSMinX(a.frame)) compare:@(NSMinX(b.frame))]; }];
+    while (buttons.count) {
+        NSButton *first=buttons.firstObject;
+        NSMutableArray<NSButton *> *row=[NSMutableArray array];
+        for (NSButton *button in buttons) if (fabs(NSMidY(button.frame)-NSMidY(first.frame))<3) [row addObject:button];
+        [buttons removeObjectsInArray:row];
+        BOOL crowded=NO;
+        for (NSUInteger i=1;i<row.count;i++) crowded|=NSMinX(row[i].frame)-NSMaxX(row[i-1].frame)<4;
+        if (!crowded) continue;
+        // 左边的其他控件（如加减按钮）不能被压到；右边与上方横跨整行的控件（如表格）对齐。
+        CGFloat limit=0,right=NSMaxX(row.lastObject.frame);
+        for (NSView *view in root.subviews) if (![row containsObject:view] && !view.hidden && NSMaxX(view.frame)<=NSMinX(first.frame)+1
+            && NSMaxY(view.frame)>NSMinY(first.frame) && NSMinY(view.frame)<NSMaxY(first.frame)) limit=MAX(limit,NSMaxX(view.frame)+12);
+        for (NSView *view in root.subviews) if (![row containsObject:view] && !view.hidden && NSMinX(view.frame)<=NSMinX(first.frame)
+            && NSMaxX(view.frame)<right && NSMaxX(view.frame)>right-24) right=NSMaxX(view.frame);
+        for (CGFloat minimum:{64.,0.}) {
+            CGFloat total=-8;
+            for (NSButton *button in row) total+=MAX(ceil(button.intrinsicContentSize.width),minimum)+8;
+            if (right-total<limit) continue;
+            CGFloat x=right-total;
+            for (NSButton *button in row) {
+                CGFloat width=MAX(ceil(button.intrinsicContentSize.width),minimum);
+                [button setFrame:NSMakeRect(x,NSMinY(button.frame),width,NSHeight(button.frame))];
+                x+=width+8;
+            }
+            break;
+        }
+    }
+}
+// 双拼方案图是浅底位图，运行时转深色效果差；两种外观都把它切成圆角，当作浅色底板放在弹窗里。
+static void RoundSheetImages(NSView *root) {
+    for (NSView *view in root.subviews) {
+        if (![view isKindOfClass:NSImageView.class]) { RoundSheetImages(view);continue; }
+        NSImageView *image=(NSImageView *)view;
+        if (image.image.size.width<200) continue;
+        CGImageRef bitmap=[image.image CGImageForProposedRect:nil context:nil hints:nil];
+        NSColor *paper=bitmap?[[[NSBitmapImageRep alloc] initWithCGImage:bitmap] colorAtX:1 y:1]:nil;
+        image.wantsLayer=YES;
+        image.layer.backgroundColor=paper.CGColor;
+        image.layer.cornerRadius=8;
+        image.layer.masksToBounds=YES;
+    }
+}
 static void BeginSettingsSheet(id self,SEL selector,NSWindow *sheet,NSWindow *parent,id delegate,SEL end,void *context) {
     if (![parent.identifier isEqual:@"HaoGouSettingsUI"]) {
         ((void(*)(id,SEL,id,id,id,SEL,void *))OriginalBeginSheet)(self,selector,sheet,parent,delegate,end,context);return;
     }
     if (!sheet || parent.attachedSheet) return;
+    SpreadSheetButtons(sheet.contentView);
+    RoundSheetImages(sheet.contentView);
     [parent beginSheet:sheet completionHandler:^(NSModalResponse response){
         if (delegate && end) ((void(*)(id,SEL,id,NSInteger,void *))objc_msgSend)(delegate,end,sheet,response,context);
     }];
@@ -491,10 +543,6 @@ static void ApplyWindowMode(NSWindow *panel,BOOL pinned) {
     panel.level=pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
     panel.contentMinSize=NSMakeSize(SettingsContentWidth,220);
     panel.contentMaxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
-}
-static void ApplySettingsAppearance(void) {
-    NSApp.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    for (NSWindow *window in NSApp.windows) { window.appearance=NSApp.appearance;window.contentView.needsDisplay=YES; }
 }
 @implementation HaoGouInterfaceSettings
 - (instancetype)init {
@@ -962,7 +1010,6 @@ static void InitPage(id self, SEL selector) {
         objc_setAssociatedObject(self,&InterfaceSettingsKey,settings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     ApplyWindowMode(panel,[WindowPreferences()[@"pinned"] boolValue]);
-    ApplySettingsAppearance();
     __weak id weakController=self;
     if (!objc_getAssociatedObject(panel,&WindowObserversKey)) {
         id observer=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){

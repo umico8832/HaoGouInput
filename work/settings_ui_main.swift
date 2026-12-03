@@ -2,12 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-// 侧栏和正文之间的一条细线，从标题栏一直通到底。
-private final class HairlineSplitView: NSSplitView {
-    override var dividerColor: NSColor { NSColor(white: 1, alpha: 0.1) }
-    override var dividerThickness: CGFloat { 1 }
-}
-
 private extension NSToolbarItem.Identifier {
     static let back = NSToolbarItem.Identifier("HaoGouBack")
     static let forward = NSToolbarItem.Identifier("HaoGouForward")
@@ -34,19 +28,11 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         window.contentMinSize = NSSize(width: 720, height: 500)
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
-        // 标题栏透明，侧栏、标题栏和正文是同一个纯黑底。
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = .black
         window.level = .normal
-        // 只保留深色主题，与候选框一致。
-        window.appearance = NSAppearance(named: .darkAqua)
+        // 外观跟随系统，侧栏、工具栏和表单都用系统样式（D7）。
         super.init(window: window)
 
         let split = NSSplitViewController()
-        let splitView = HairlineSplitView()
-        splitView.isVertical = true
-        splitView.dividerStyle = .thin
-        split.splitView = splitView
         let sidebar = NSHostingController(rootView: SettingsSidebar(model: model))
         sidebar.sizingOptions = []
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)

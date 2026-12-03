@@ -20,6 +20,19 @@ static BOOL RunSemanticSettingsProbe(const char *suite) {
     return YES;
 }
 
+// 设置窗口不自己定外观：用应用外观模拟系统切到浅色和深色，窗口都要跟着变。通过时返回 nil。
+static inline NSString *SettingsAppearanceFailure(NSWindow *window) {
+    if (window.appearance || NSApp.appearance) return @"settings window does not force an appearance";
+    NSString *failure=nil;
+    for (NSAppearanceName name in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
+        NSApp.appearance=[NSAppearance appearanceNamed:name];
+        NSAppearanceName actual=[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
+        if (![actual isEqual:name]) { failure=[NSString stringWithFormat:@"settings window follows %@, actual %@",name,actual]; break; }
+    }
+    NSApp.appearance=nil;
+    return failure;
+}
+
 static void RequireLegacySettingsWindow(void) {
     for (NSWindow *window in NSApp.windows)
         if ([window.identifier isEqual:@"HaoGouSettingsUI"])

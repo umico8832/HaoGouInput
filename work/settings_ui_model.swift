@@ -4,10 +4,19 @@ import SwiftUI
 
 // 侧栏页面，分组和顺序见 docs/design/settings-redesign.md。
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, pinyin, punctuation, shortcuts, apps, phrases, english
-    case statistics, backup, inputSourceGuard, about
+    case general, pinyin, punctuation, shortcuts, apps, phrases
+    case statistics, data, inputSourceGuard, about
 
     var id: String { rawValue }
+
+    // 读取记住的页面；已合并掉的旧页面落到接手它的页面。
+    init?(stored: String) {
+        switch stored {
+        case "english": self = .punctuation
+        case "backup": self = .data
+        default: self.init(rawValue: stored)
+        }
+    }
 
     var title: String {
         switch self {
@@ -17,9 +26,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: return "快捷键"
         case .apps: return "应用规则"
         case .phrases: return "自定义短语"
-        case .english: return "英文输入法"
         case .statistics: return "输入统计"
-        case .backup: return "备份与恢复"
+        case .data: return "数据"
         case .inputSourceGuard: return "输入源保持"
         case .about: return "关于"
         }
@@ -33,9 +41,8 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: return "command"
         case .apps: return "square.grid.2x2.fill"
         case .phrases: return "text.quote"
-        case .english: return "textformat.abc"
         case .statistics: return "chart.bar.fill"
-        case .backup: return "clock.arrow.circlepath"
+        case .data: return "externaldrive.fill"
         case .inputSourceGuard: return "arrow.left.arrow.right"
         case .about: return "info"
         }
@@ -46,7 +53,6 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .pinyin: return "拼"
         case .punctuation: return "标"
-        case .english: return "A"
         default: return nil
         }
     }
@@ -59,17 +65,16 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .shortcuts: return Color(nsColor: .systemIndigo)
         case .apps, .statistics: return Color(nsColor: .systemBlue)
         case .phrases: return Color(nsColor: .systemPink)
-        case .english: return Color(nsColor: .systemTeal)
-        case .backup: return Color(red: 0.39, green: 0.45, blue: 0.55)
+        case .data: return Color(red: 0.39, green: 0.45, blue: 0.55)
         case .inputSourceGuard: return Color(nsColor: .systemPurple)
         }
     }
 
-    // 输入统计是侧栏顶部的概览卡片，不在分组里。
+    // 输入统计是侧栏顶部的概览卡片，关于在侧栏底部，都不在分组里。
     static let groups: [[SettingsPage]] = [
-        [.general, .pinyin, .punctuation, .shortcuts, .english],
+        [.general, .pinyin, .punctuation, .shortcuts],
         [.apps, .phrases],
-        [.backup, .inputSourceGuard, .about],
+        [.data, .inputSourceGuard],
     ]
 }
 
@@ -88,11 +93,14 @@ struct SettingRow: Identifiable {
     let title: String
     var detail: String? = nil
     let control: SettingControl
+    // 上级设置取这个值时才显示本行，例如开了“显示输入字数”才显示字数类型。
+    var parent: (key: String, value: Int)? = nil
 
-    init(_ title: String, _ control: SettingControl, detail: String? = nil) {
+    init(_ title: String, _ control: SettingControl, detail: String? = nil, parent: (key: String, value: Int)? = nil) {
         self.title = title
         self.control = control
         self.detail = detail
+        self.parent = parent
         switch control {
         case .toggle(let key), .segmented(let key), .menu(let key), .button(let key, _): id = key
         default: id = title
@@ -125,7 +133,7 @@ enum SettingsCatalog {
         switch page {
         case .general:
             return [
-                SettingSection("默认状态", footer: "切换到好狗输入法时使用的初始状态。", [
+                SettingSection("默认状态", footer: "切换到好狗输入法时的初始状态。", [
                     SettingRow("中英文", .segmented("default.language")),
                     SettingRow("简繁体", .segmented("default.script")),
                     SettingRow("全半角", .segmented("default.width")),
@@ -133,26 +141,29 @@ enum SettingsCatalog {
                 SettingSection("菜单栏", [
                     SettingRow("显示输入状态图标", .toggle("menubar.statusIcon")),
                     SettingRow("显示输入字数", .toggle("menubar.count")),
-                    SettingRow("字数类型", .counterSource),
-                    SettingRow("字数前显示图标", .toggle("menubar.countIcon")),
+                    SettingRow("字数类型", .counterSource, parent: ("menubar.count", 1)),
+                    SettingRow("字数前显示图标", .toggle("menubar.countIcon"), parent: ("menubar.count", 1)),
                 ]),
-                SettingSection("输入提示", footer: "开启桌面状态栏后才能调整不透明度。", [
+                SettingSection("输入提示", [
                     SettingRow("切换中英文时提示", .menu("notice.style")),
-                    SettingRow("桌面状态栏", .toggle("desktop.bar"), detail: "在桌面上显示可拖动的输入状态小窗"),
-                    SettingRow("状态栏不透明度", .menu("desktop.opacity")),
+                    SettingRow("桌面状态栏", .toggle("desktop.bar"), detail: "可拖动的输入状态小窗"),
+                    SettingRow("状态栏不透明度", .menu("desktop.opacity"), parent: ("desktop.bar", 1)),
+                ]),
+                SettingSection("键盘", [
+                    SettingRow("键盘布局", .menu("keyboard.layout")),
                 ]),
             ]
         case .pinyin:
             return [
                 SettingSection("拼音方案", [
                     SettingRow("输入方式", .segmented("pinyin.mode")),
-                    SettingRow("双拼方案", .button("pinyin.shuangpinScheme", "设置…"), detail: "选择双拼后可用"),
-                    SettingRow("双拼时同时支持全拼", .toggle("pinyin.shuangpinWithQuanpin")),
-                    SettingRow("超级简拼", .toggle("pinyin.superJianpin"), detail: "例如输入 zg 得到“中国”"),
+                    SettingRow("双拼方案", .button("pinyin.shuangpinScheme", "设置…"), parent: ("pinyin.mode", 1)),
+                    SettingRow("双拼时同时支持全拼", .toggle("pinyin.shuangpinWithQuanpin"), parent: ("pinyin.mode", 1)),
+                    SettingRow("超级简拼", .toggle("pinyin.superJianpin"), detail: "输入 zg 得到“中国”"),
                 ]),
                 SettingSection("模糊音", [
                     SettingRow("启用模糊音", .toggle("fuzzy.enabled")),
-                    SettingRow("模糊音规则", .button("fuzzy.manage", "设置…")),
+                    SettingRow("模糊音规则", .button("fuzzy.manage", "设置…"), parent: ("fuzzy.enabled", 1)),
                 ]),
                 SettingSection("智能输入", [
                     SettingRow("上下文调频", .toggle("smart.context")),
@@ -162,21 +173,22 @@ enum SettingsCatalog {
                     SettingRow("V 模式", .toggle("smart.vmode"), detail: "以 v 开头输入数字、日期和计算"),
                     SettingRow("Tab 筛选模式", .toggle("smart.tabFilter")),
                 ]),
-                SettingSection("学习", footer: "学习数据只保存在本机，可在“备份与恢复”中导出。", [
+                SettingSection("学习", footer: "学习数据只存在本机，可在“数据”页备份。", [
                     SettingRow("记录新词", .toggle("smart.newWord"), detail: "关闭“动态调频”后可单独设置"),
                 ]),
             ]
         case .punctuation:
             return [
                 SettingSection("标点", [
-                    SettingRow("智能调整数字后的标点", .toggle("punct.smartNumber"), detail: "例如 3.14 中的句点保持半角"),
+                    SettingRow("智能调整数字后的标点", .toggle("punct.smartNumber"), detail: "如 3.14 的句点保持半角"),
                 ]),
                 SettingSection("符号替换", [
                     SettingRow("启用符号替换", .toggle("symbol.enabled")),
-                    SettingRow("替换规则", .button("symbol.manage", "设置…")),
+                    SettingRow("替换规则", .button("symbol.manage", "设置…"), parent: ("symbol.enabled", 1)),
                 ]),
                 SettingSection("排版", [
-                    SettingRow("中文与英文、数字之间加空格", .toggle("format.autoSpace")),
+                    SettingRow("中英文、数字之间加空格", .toggle("format.autoSpace")),
+                    SettingRow("英文单词之间加空格", .toggle("english.space"), detail: "用于英文输入法"),
                 ]),
             ]
         case .shortcuts:
@@ -198,9 +210,6 @@ enum SettingsCatalog {
                     SettingRow("切换英文输入法", .menu("key.english")),
                     SettingRow("选择第二、三候选", .menu("key.quickCandidate")),
                 ]),
-                SettingSection("键盘", [
-                    SettingRow("键盘布局", .menu("keyboard.layout")),
-                ]),
             ]
         case .apps:
             return [SettingSection("规则", [
@@ -215,26 +224,24 @@ enum SettingsCatalog {
                 SettingRow("启用内置默认短语", .toggle("phrase.builtin")),
                 SettingRow("我的短语", .reference),
             ])]
-        case .english:
-            return [
-                SettingSection("英文输入法", [
-                    SettingRow("在英文单词之间自动添加空格", .toggle("english.space")),
-                ]),
-            ]
         case .statistics:
             return [SettingSection("", [
                 SettingRow("今天输入字数", .reference), SettingRow("本月输入字数", .reference),
                 SettingRow("累计输入字数", .reference), SettingRow("输入活动热力图", .reference),
             ])]
-        case .backup:
-            return [SettingSection("", [SettingRow("导出备份", .reference), SettingRow("从备份恢复", .reference)])]
+        case .data:
+            return [
+                SettingSection("备份", [
+                    SettingRow("上次备份", .reference),
+                    SettingRow("备份", .reference, detail: "把词库、学习记录、短语、设置和统计导出成一个文件"),
+                    SettingRow("从备份恢复", .reference, detail: "用备份文件替换现在的全部数据"),
+                ]),
+                SettingSection("数据", [SettingRow("数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference)]),
+            ]
         case .inputSourceGuard:
-            return [SettingSection("", [SettingRow("自动换回好狗输入法", .reference, detail: "系统把输入法切成 ABC 时，在普通输入框里自动换回好狗。")])]
+            return [SettingSection("", [SettingRow("自动换回好狗输入法", .reference, detail: "系统把输入法切成 ABC 时，在普通输入框里自动换回好狗")])]
         case .about:
-            return [SettingSection("", [
-                SettingRow("版本", .reference), SettingRow("输入引擎", .reference),
-                SettingRow("打开数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference),
-            ])]
+            return [SettingSection("", [SettingRow("版本", .reference), SettingRow("输入引擎", .reference), SettingRow("网络", .reference)])]
         }
     }
 }
@@ -264,6 +271,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var forwardStack: [SettingsPage] = []
     private var navigatingHistory = false
     @Published private(set) var statistics = StatisticsSnapshot()
+    @Published private(set) var lastBackup: Date?
     @Published var statisticsYear: Int?
     @Published var hoveredDay: String?
     @Published var heatmapWidth: CGFloat = 560
@@ -290,19 +298,23 @@ final class SettingsModel: ObservableObject {
     let rowAnchors = NSMapTable<NSString, NSView>.strongToWeakObjects()
     private var observer: AnyCancellable?
     private var statisticsObserver: AnyCancellable?
+    private var activationObserver: AnyCancellable?
 
     // 只记住窗口停留的页面，属于窗口状态，不进输入法配置。
     private static let pageDefaultsKey = "HaoGouSettingsUIPage"
 
     init(backend: HaoGouSettingsBackend) {
         self.backend = backend
-        page = UserDefaults.standard.string(forKey: Self.pageDefaultsKey).flatMap(SettingsPage.init(rawValue:)) ?? .statistics
+        page = UserDefaults.standard.string(forKey: Self.pageDefaultsKey).flatMap(SettingsPage.init(stored:)) ?? .statistics
         observer = NotificationCenter.default.publisher(for: Notification.Name("HaoGouSettingsStatesDidChange"))
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reload() }
         statisticsObserver = NotificationCenter.default.publisher(for: Notification.Name("HaoGouSettingsStatisticsDidChange"))
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.reloadStatistics() }
+        // 备份在单独的程序里完成，回到设置时刷新上次备份时间。
+        activationObserver = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.lastBackup = self?.backend.lastBackupDate }
         reload()
         refreshStatistics()
     }
@@ -338,6 +350,7 @@ final class SettingsModel: ObservableObject {
     func reload() {
         states = backend.settingStates()
         message = backend.statusMessage()
+        lastBackup = backend.lastBackupDate
         if page == .apps { reloadApplications() }
         if page == .phrases { loadPhrases() }
     }
@@ -355,6 +368,19 @@ final class SettingsModel: ObservableObject {
                state.options.allSatisfy({ $0.hasPrefix("Item ") }) { return false }
             return true
         }
+    }
+
+    // 页面上显示的行：可用，且上级设置打开。搜索仍按 isVisible 找得到被收起的行。
+    func isShown(_ row: SettingRow) -> Bool {
+        guard isVisible(row) else { return false }
+        guard let parent = row.parent else { return true }
+        return state(parent.key)?.value == parent.value
+    }
+
+    // 搜索跳转的目标：行被收起时落到它的上级设置。
+    func revealTarget(_ row: SettingRow) -> String {
+        guard !isShown(row), let parent = row.parent else { return row.id }
+        return parent.key
     }
 
     func isEnabled(_ row: SettingRow) -> Bool {
@@ -396,19 +422,22 @@ final class SettingsModel: ObservableObject {
 
     var sidebarSelection: Binding<SettingsPage?> {
         Binding(get: { self.query.isEmpty ? self.page : nil },
-                set: { page in
-                    guard let page, self.phraseTable?.finishEditing() != false else { return }
-                    self.query = ""
-                    self.revealedRow = nil
-                    self.page = page
-                })
+                set: { page in if let page { self.show(page) } })
+    }
+
+    // 侧栏和底部“关于”共用的切页入口。
+    func show(_ page: SettingsPage) {
+        guard phraseTable?.finishEditing() != false else { return }
+        query = ""
+        revealedRow = nil
+        self.page = page
     }
 
     func open(_ hit: SearchHit) {
         query = ""
         searchField?.stringValue = ""
         page = hit.page
-        revealedRow = hit.row.id
+        revealedRow = revealTarget(hit.row)
     }
 
     var searchHits: [SearchHit] {

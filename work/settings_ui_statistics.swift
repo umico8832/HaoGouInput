@@ -254,8 +254,8 @@ private struct HeatmapGrid {
 }
 
 enum HeatmapColor {
-    static let empty = Color.white.opacity(0.075)
-    static let future = Color.white.opacity(0.03)
+    static let empty = Color.primary.opacity(0.08)
+    static let future = Color.primary.opacity(0.03)
     static let levels: [Color] = [0.3, 0.5, 0.72, 1].map { Color(nsColor: .systemBlue).opacity($0) }
 
     static func color(_ count: Int?, maximum: Int, future: Bool) -> Color {
@@ -285,7 +285,7 @@ private struct ActivityHeatmap: View {
                         context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(color))
                         if day.key == today || day.key == model.hoveredDay {
                             context.stroke(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: radius + 1),
-                                           with: .color(.white.opacity(day.key == model.hoveredDay ? 0.9 : 0.45)), lineWidth: 1)
+                                           with: .color(.primary.opacity(day.key == model.hoveredDay ? 0.85 : 0.4)), lineWidth: 1)
                         }
                         if day.firstOfMonth {
                             context.draw(Text("\(day.month)月").font(.system(size: 10)).foregroundColor(.secondary),
@@ -325,7 +325,7 @@ private struct ActivityHeatmap: View {
         .background(GeometryReader { geometry in
             Color.clear
                 .onAppear { model.heatmapWidth = geometry.size.width }
-                .onChange(of: geometry.size.width) { model.heatmapWidth = $0 }
+                .onChange(of: geometry.size.width) { _, width in model.heatmapWidth = width }
         })
     }
 
@@ -346,9 +346,9 @@ private struct HeatmapTooltip: View {
             .font(.system(size: 11, weight: .medium))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color(white: 0.2)))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.12)))
-            .shadow(color: .black.opacity(0.5), radius: 6, y: 2)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
     }
 }
 

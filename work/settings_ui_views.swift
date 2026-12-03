@@ -1,20 +1,23 @@
 import AppKit
 import SwiftUI
 
-private let contentMaxWidth: CGFloat = 640
-
-// 只有深色：窗口、侧栏和正文同一个纯黑底，内容放在深灰卡片里。
+// 浅色深色跟随系统。设置页用系统分组表单；表格页和统计页的自绘卡片取同样的颜色（D7）。
+// 自绘卡片照系统分组表单取色：卡片底色、行间细线、圆角都与表单一致，不加描边。
 enum Palette {
-    static let background = Color.black
-    static let card = Color(white: 0.11)
-    static let cardBorder = Color.white.opacity(0.06)
-    static let separator = Color.white.opacity(0.09)
+    static let card = Color(nsColor: dynamic(light: NSColor(white: 0.973, alpha: 1),
+                                             dark: NSColor(srgbRed: 0.145, green: 0.149, blue: 0.149, alpha: 1)))
+    static let separatorColor = dynamic(light: NSColor(white: 0, alpha: 0.05), dark: NSColor(white: 1, alpha: 0.05))
+    static let separator = Color(nsColor: separatorColor)
+    static let cardRadius: CGFloat = 12
+
+    static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light }
+    }
 }
 
 extension View {
-    func cardBackground(radius: CGFloat = 10) -> some View {
-        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Palette.card))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.cardBorder))
+    func cardBackground() -> some View {
+        background(RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous).fill(Palette.card))
     }
 }
 
@@ -40,8 +43,33 @@ struct SettingsSidebar: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .safeAreaInset(edge: .bottom, spacing: 0) { AboutButton(model: model) }
         }
-        .background(Palette.background.ignoresSafeArea())
+    }
+}
+
+// 关于不占侧栏分组，固定在侧栏底部。
+private struct AboutButton: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        let selected = model.query.isEmpty && model.page == .about
+        Button { model.show(.about) } label: {
+            Label {
+                Text("关于\(model.backend.displayName())")
+            } icon: {
+                Image(systemName: "info.circle")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(selected ? .primary : .secondary)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? Color.primary.opacity(0.08) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
     }
 }
 
@@ -143,7 +171,7 @@ struct SettingsContent: View {
                 case .apps: ApplicationsPage(model: model)
                 case .phrases: PhrasesPage(model: model)
                 case .statistics: StatisticsPage(model: model)
-                case .backup: BackupPage(model: model)
+                case .data: DataPage(model: model)
                 case .inputSourceGuard: GuardPage(model: model)
                 case .about: AboutPage(model: model)
                 default: FormPage(model: model, page: model.page)
@@ -156,55 +184,46 @@ struct SettingsContent: View {
                 StatusBanner(text: message)
             }
         }
-        .background(Palette.background.ignoresSafeArea())
-        // 标题栏透明，滚动的内容不能从标题和按钮底下透出来，用同色底挡住。
-        .overlay(alignment: .top) {
-            GeometryReader { geometry in
-                Palette.background
-                    .frame(height: geometry.safeAreaInsets.top)
-                    .offset(y: -geometry.safeAreaInsets.top)
-            }
-            .frame(height: 0)
-            .allowsHitTesting(false)
-        }
     }
 }
 
-// 自定义页面的滚动容器：正文最宽 640 居中，窗口更宽时两侧留白。
+// 自绘页面的滚动容器，边距与系统分组表单一致。
 struct PageScroll<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 20) {
                 content
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 10)
-            .padding(.bottom, 28)
-            .frame(maxWidth: contentMaxWidth)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
         }
     }
 }
 
-// 不滚动的页面（表格自己滚动），布局与 PageScroll 对齐。
+// 不滚动的页面（表格自己滚动），布局与 PageScroll 对齐。外面仍套一层不滚动的 ScrollView，
+// 标题栏才和其他页一样由滚动视图衬底，不出现单独的底色和分隔线。
 struct PageFill<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            content
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                content
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 20)
+            .containerRelativeFrame([.horizontal, .vertical], alignment: .top)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 10)
-        .padding(.bottom, 20)
-        .frame(maxWidth: contentMaxWidth, maxHeight: .infinity, alignment: .top)
-        .frame(maxWidth: .infinity)
+        .scrollDisabled(true)
+        .scrollIndicators(.never)
     }
 }
 
-// 与分组表单同样的卡片：可选的组标题和组说明，与卡片内文字左对齐。
+// 仿系统分组表单的卡片，给表格页用：可选的组标题和组说明，与卡片内文字左对齐。
 struct CardSection<Content: View>: View {
     var title: String? = nil
     var footer: String? = nil
@@ -215,17 +234,17 @@ struct CardSection<Content: View>: View {
             if let title {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
             }
             VStack(spacing: 0) { content }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
                 .cardBackground()
             if let footer {
                 Text(footer)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
             }
         }
     }
@@ -243,35 +262,82 @@ struct CardRow<Label: View, Control: View>: View {
                 Spacer(minLength: 12)
                 control
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .frame(minHeight: 40)
             if divider {
-                Rectangle().fill(Palette.separator).frame(height: 1).padding(.leading, 12)
+                Rectangle().fill(Palette.separator).frame(height: 1).padding(.horizontal, 10)
             }
         }
     }
 }
 
+// 设置页直接用系统分组表单。依赖上级开关的行在上级关闭时收起。
 private struct FormPage: View {
     @ObservedObject var model: SettingsModel
     let page: SettingsPage
 
     var body: some View {
-        PageScroll {
+        Form {
             ForEach(SettingsCatalog.sections(page)) { section in
-                let rows = section.rows.filter(model.isVisible)
+                let rows = section.rows.filter(model.isShown)
                 if !rows.isEmpty {
-                    CardSection(title: section.id, footer: section.footer) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            SettingRowView(model: model, row: row, divider: index < rows.count - 1)
-                        }
+                    Section {
+                        ForEach(rows) { NativeRow(model: model, row: $0) }
+                    } header: {
+                        Text(section.id)
+                    } footer: {
+                        if let footer = section.footer { Text(footer) }
                     }
                 }
             }
         }
+        .formStyle(.grouped)
         .onAppear { model.revealSetting() }
-        .onChange(of: model.revealedRow) { _ in model.revealSetting() }
+        .onChange(of: model.revealedRow) { model.revealSetting() }
         .id(page)
+    }
+}
+
+private struct NativeRow: View {
+    @ObservedObject var model: SettingsModel
+    let row: SettingRow
+
+    var body: some View {
+        control
+            .disabled(!model.isEnabled(row))
+            .background(SettingHighlight(model: model, id: row.id).padding(-6))
+    }
+
+    @ViewBuilder private var label: some View {
+        Text(row.title)
+        if let detail = row.detail { Text(detail) }
+    }
+
+    @ViewBuilder private var control: some View {
+        switch row.control {
+        case .toggle(let key):
+            Toggle(isOn: model.toggle(key)) { label }
+        case .segmented(let key):
+            Picker(selection: model.choice(key)) {
+                ForEach(Array(model.options(key).enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
+            } label: { label }
+            .pickerStyle(.segmented)
+        case .menu(let key):
+            Picker(selection: model.choice(key)) {
+                ForEach(Array(model.options(key).enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
+            } label: { label }
+            .pickerStyle(.menu)
+        case .button(let key, let title):
+            LabeledContent { Button(title) { model.perform(key) } } label: { label }
+        case .counterSource:
+            Picker(selection: model.counterSource) {
+                Text("今日输入").tag(0)
+                Text("累计输入").tag(1)
+            } label: { label }
+            .pickerStyle(.menu)
+        case .reference:
+            EmptyView()
+        }
     }
 }
 
@@ -354,49 +420,6 @@ struct RowLabel: View {
     }
 }
 
-struct SettingRowView: View {
-    @ObservedObject var model: SettingsModel
-    let row: SettingRow
-    var divider = true
-
-    var body: some View {
-        let enabled = model.isEnabled(row)
-        CardRow(divider: divider) {
-            RowLabel(row: row).opacity(enabled ? 1 : 0.45)
-        } control: {
-            control.disabled(!enabled)
-        }
-        .background(SettingHighlight(model: model, id: row.id))
-    }
-
-    @ViewBuilder private var control: some View {
-        switch row.control {
-        case .toggle(let key):
-            Toggle(row.title, isOn: model.toggle(key))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .labelsHidden()
-        case .segmented(let key):
-            Picker(row.title, selection: model.choice(key)) {
-                ForEach(Array(model.options(key).enumerated()), id: \.offset) { Text($0.element).tag($0.offset) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-        case .menu(let key):
-            InlineMenu(title: row.title,
-                       options: model.options(key).enumerated().map { ($0.element, $0.offset) },
-                       selection: model.choice(key))
-        case .button(let key, let title):
-            Button(title) { model.perform(key) }
-        case .counterSource:
-            InlineMenu(title: row.title, options: [("今日输入", 0), ("累计输入", 1)], selection: model.counterSource)
-        case .reference:
-            EmptyView()
-        }
-    }
-}
-
 private struct SearchResults: View {
     @ObservedObject var model: SettingsModel
 
@@ -412,25 +435,22 @@ private struct SearchResults: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            PageScroll {
-                CardSection(title: "搜索结果") {
-                    ForEach(Array(hits.enumerated()), id: \.element.id) { index, hit in
+            Form {
+                Section("搜索结果") {
+                    ForEach(hits) { hit in
                         Button { model.open(hit) } label: {
-                            CardRow(divider: index < hits.count - 1) {
-                                HStack(spacing: 10) {
-                                    PageIcon(page: hit.page, size: 22)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(hit.row.title).foregroundStyle(.primary)
-                                        if hit.row.title != hit.page.title {
-                                            Text(hit.section.isEmpty || hit.section == hit.page.title
-                                                 ? hit.page.title : hit.page.title + " › " + hit.section)
-                                                .font(.system(size: 11.5))
-                                                .foregroundStyle(.secondary)
-                                        }
+                            HStack(spacing: 10) {
+                                PageIcon(page: hit.page, size: 22)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(hit.row.title).foregroundStyle(.primary)
+                                    if hit.row.title != hit.page.title {
+                                        Text(hit.section.isEmpty || hit.section == hit.page.title
+                                             ? hit.page.title : hit.page.title + " › " + hit.section)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
                                     }
                                 }
-                                .padding(.vertical, 7)
-                            } control: {
+                                Spacer(minLength: 12)
                                 Image(systemName: "chevron.right")
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.tertiary)
@@ -441,6 +461,7 @@ private struct SearchResults: View {
                     }
                 }
             }
+            .formStyle(.grouped)
         }
     }
 }
@@ -458,57 +479,70 @@ private struct StatusBanner: View {
         .font(.callout)
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(Color(white: 0.09))
+        .background(.bar)
         .overlay(alignment: .top) { Rectangle().fill(Palette.separator).frame(height: 1) }
     }
 }
 
 // MARK: 其他页面
 
-private struct FeatureIcon: View {
-    let symbol: String
-    let tint: Color
+// 只有标题的说明行，用在分组表单里。
+private struct DetailLabel: View {
+    let title: String
+    var detail: String? = nil
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(tint.gradient)
-            .frame(width: 32, height: 32)
-            .overlay {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+        Text(title)
+        if let detail { Text(detail) }
     }
 }
 
-private struct BackupPage: View {
+private struct DataPage: View {
     @ObservedObject var model: SettingsModel
 
+    private static let dateFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.dateStyle = .medium
+        format.timeStyle = .short
+        format.doesRelativeDateFormatting = true
+        return format
+    }()
+
     var body: some View {
-        PageScroll {
-            CardSection(footer: "备份不包含程序本体。文件带完整性校验，但不加密，请妥善保管。") {
-                CardRow {
-                    HStack(spacing: 12) {
-                        FeatureIcon(symbol: "square.and.arrow.up", tint: Color(nsColor: .systemBlue))
-                        RowLabel("导出备份", detail: "把个人词库、学习记录、自定义短语、设置、统计和应用规则保存为一个 .haogoubackup 文件。")
-                    }
-                    .background(SettingHighlight(model: model, id: "导出备份").padding(-6))
-                } control: { EmptyView() }
-                CardRow {
-                    HStack(spacing: 12) {
-                        FeatureIcon(symbol: "square.and.arrow.down", tint: Color(nsColor: .systemOrange))
-                        RowLabel("从备份恢复", detail: "替换当前的全部用户数据。恢复前先自动备份现有数据，并让输入法保存后退出。")
-                    }
-                    .background(SettingHighlight(model: model, id: "从备份恢复").padding(-6))
-                } control: { EmptyView() }
-                CardRow(divider: false) {
-                    Text("导出和恢复在单独的窗口里进行。").foregroundStyle(.secondary)
-                } control: {
-                    Button("打开备份与恢复…") { model.backend.openBackup() }
-                        .buttonStyle(.borderedProminent)
+        let rows = Dictionary(uniqueKeysWithValues: SettingsCatalog.sections(.data).flatMap(\.rows).map { ($0.id, $0) })
+        Form {
+            Section {
+                LabeledContent("上次备份") {
+                    Text(model.lastBackup.map(Self.dateFormat.string(from:)) ?? "还没有备份")
                 }
+                .background(SettingHighlight(model: model, id: "上次备份").padding(-6))
+                LabeledContent {
+                    Button("备份…") { model.backend.exportBackup() }
+                } label: { DetailLabel(title: "备份", detail: rows["备份"]?.detail) }
+                .background(SettingHighlight(model: model, id: "备份").padding(-6))
+                LabeledContent {
+                    Button("恢复…") { model.backend.importBackup() }
+                } label: { DetailLabel(title: "从备份恢复", detail: rows["从备份恢复"]?.detail) }
+                .background(SettingHighlight(model: model, id: "从备份恢复").padding(-6))
+            } header: {
+                Text("备份")
+            } footer: {
+                Text("备份和恢复时会暂时关闭设置窗口。恢复前会先在数据文件夹的 Backups 里留一份现有数据。备份文件不加密，请妥善保管。")
+            }
+            Section {
+                LabeledContent("数据文件夹") {
+                    Button("在访达中显示") { model.backend.revealDataFolder() }
+                }
+                .background(SettingHighlight(model: model, id: "数据文件夹").padding(-6))
+                LabeledContent {
+                    Button("恢复…") { model.backend.restoreAllDefaults() }
+                } label: { DetailLabel(title: "恢复全部默认设置", detail: "所有设置项回到初始值") }
+                .background(SettingHighlight(model: model, id: "恢复全部默认设置").padding(-6))
             }
         }
+        .formStyle(.grouped)
+        .onAppear { model.revealSetting() }
+        .onChange(of: model.revealedRow) { model.revealSetting() }
     }
 }
 
@@ -516,33 +550,20 @@ private struct GuardPage: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        PageScroll {
-            CardSection(footer: "需要在“系统设置 › 隐私与安全性 › 辅助功能”里允许好狗输入源保持；不自动换回的应用和临时暂停在设置窗口里调整。") {
-                CardRow(divider: false) {
-                    HStack(spacing: 12) {
-                        FeatureIcon(symbol: "arrow.left.arrow.right", tint: Color(nsColor: .systemPurple))
-                        RowLabel("自动换回好狗输入法", detail: "系统把输入法切成 ABC 时，在普通输入框里自动换回好狗。")
-                    }
-                    .background(SettingHighlight(model: model, id: "自动换回好狗输入法").padding(-6))
-                } control: {
-                    HStack(spacing: 8) {
-                        PendingTag()
-                        Button("打开设置…") { model.backend.openInputSourceGuard() }
-                    }
-                }
+        let row = SettingsCatalog.sections(.inputSourceGuard)[0].rows[0]
+        Form {
+            Section {
+                LabeledContent {
+                    Button("打开设置…") { model.backend.openInputSourceGuard() }
+                } label: { DetailLabel(title: row.title, detail: row.detail) }
+                .background(SettingHighlight(model: model, id: row.id).padding(-6))
+            } footer: {
+                Text("需要在“系统设置 › 隐私与安全性 › 辅助功能”里允许好狗输入源保持。不自动换回的应用和临时暂停在它的设置窗口里调整。")
             }
         }
-    }
-}
-
-private struct PendingTag: View {
-    var body: some View {
-        Text("待验收")
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color(nsColor: .systemOrange))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color(nsColor: .systemOrange).opacity(0.15), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .formStyle(.grouped)
+        .onAppear { model.revealSetting() }
+        .onChange(of: model.revealedRow) { model.revealSetting() }
     }
 }
 
@@ -550,44 +571,35 @@ private struct AboutPage: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        PageScroll {
-            VStack(spacing: 6) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .frame(width: 72, height: 72)
-                Text(model.backend.displayName())
-                    .font(.system(size: 20, weight: .semibold))
-                Text("版本 \(model.backend.versionDescription())")
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 12)
-            .padding(.bottom, 4)
-            CardSection {
-                CardRow {
-                    RowLabel("输入引擎")
-                } control: {
-                    Text(model.backend.engineVersion()).foregroundStyle(.secondary).textSelection(.enabled)
+        Form {
+            Section {
+                LabeledContent("版本") {
+                    Text(model.backend.versionDescription()).textSelection(.enabled)
                 }
-                CardRow {
-                    RowLabel("网络")
-                } control: {
-                    Text("不联网，输入、学习和统计只在本机处理").foregroundStyle(.secondary)
+                .background(SettingHighlight(model: model, id: "版本").padding(-6))
+                LabeledContent("输入引擎") {
+                    Text(model.backend.engineVersion()).textSelection(.enabled)
                 }
-                CardRow {
-                    RowLabel("数据文件夹")
-                } control: {
-                    Button("在访达中显示") { model.backend.revealDataFolder() }
+                .background(SettingHighlight(model: model, id: "输入引擎").padding(-6))
+                LabeledContent {
+                    Text("不联网")
+                } label: { DetailLabel(title: "网络", detail: "输入、学习和统计只在本机处理") }
+                .background(SettingHighlight(model: model, id: "网络").padding(-6))
+            } header: {
+                VStack(spacing: 6) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 72, height: 72)
+                    Text(model.backend.displayName())
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.primary)
                 }
-                .background(SettingHighlight(model: model, id: "打开数据文件夹"))
-                CardRow(divider: false) {
-                    RowLabel("恢复全部默认设置", detail: "所有设置项回到初始值")
-                } control: {
-                    Button("恢复…") { model.backend.restoreAllDefaults() }
-                }
-                .background(SettingHighlight(model: model, id: "恢复全部默认设置"))
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 10)
             }
         }
+        .formStyle(.grouped)
+        .onAppear { model.revealSetting() }
+        .onChange(of: model.revealedRow) { model.revealSetting() }
     }
 }
