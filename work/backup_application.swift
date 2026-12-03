@@ -178,7 +178,8 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
     private var failureDetail: String?
 #if HAOGOU_BACKUP_TESTING
     private var testSteps: [String] = []
-    private let lifecycleTest = Bundle.main.infoDictionary?["HaoGouBackupLifecycleTest"] as? Bool == true
+    private var testFailure: String?
+    private let testExportDirectory = Bundle.main.infoDictionary?["HaoGouBackupTestExportDirectory"] as? String
 #endif
     init(_ context: BackupContext) { self.context = context }
     deinit { if operationLock >= 0 { close(operationLock) } }
@@ -186,6 +187,8 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
     @discardableResult func alert(_ title: String, _ text: String, buttons: [String] = ["好"]) -> NSApplication.ModalResponse {
 #if HAOGOU_BACKUP_TESTING
         testSteps.append(title)
+        if title == "操作未完成" { testFailure = text }
+        if title == "准备操作", testExportDirectory != nil { return .alertFirstButtonReturn }
         return title == "备份与恢复" ? .alertThirdButtonReturn : .alertSecondButtonReturn
 #else
         let alert = NSAlert(); alert.messageText = title; alert.informativeText = text
@@ -198,6 +201,9 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
 #if HAOGOU_BACKUP_TESTING
         testSteps.append(panel.title)
         if panel is NSOpenPanel { return context.testRoot?.appendingPathComponent("backup-import-fixture.haogoubackup") }
+        if let testExportDirectory {
+            return URL(fileURLWithPath: testExportDirectory).appendingPathComponent("confirmed.haogoubackup")
+        }
         return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".haogoubackup")
 #else
         return panel.runModal() == .OK ? panel.url : nil
@@ -207,21 +213,24 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
     func work<T>(_ title: String, _ action: @escaping () throws -> T) throws -> T {
 #if HAOGOU_BACKUP_TESTING
         testSteps.append(title)
-        return try action()
+        let waitForProgress = { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        let closeProgress = {}
 #else
         let progress = NSAlert(); progress.messageText = title
         progress.informativeText = "请稍候，完成后会显示结果。"
         progress.addButton(withTitle: "正在处理").isEnabled = false
         progress.window.standardWindowButton(.closeButton)?.isEnabled = false
+        let waitForProgress = { _ = progress.runModal() }
+        let closeProgress = { NSApp.stopModal(); progress.window.orderOut(nil) }
+#endif
         var result: Result<T, Error>?
         DispatchQueue.global(qos: .userInitiated).async {
             let value = Result { try action() }
-            DispatchQueue.main.async { result = value; NSApp.stopModal(); progress.window.orderOut(nil) }
+            DispatchQueue.main.async { result = value; closeProgress() }
         }
-        while result == nil { progress.runModal() }
+        while result == nil { waitForProgress() }
         guard let result else { throw BackupError.io }
         return try result.get()
-#endif
     }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
@@ -238,56 +247,11 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         }
     }
 
-#if HAOGOU_BACKUP_TESTING
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        guard lifecycleTest else { return }
-        do {
-            guard let root = context.testRoot else { throw BackupError.unsafePath }
-            do {
-                let before = BackupCoordinator.currentSource()
-                let coordinator = BackupCoordinator(context)
-                let inputs = coordinator.applications().filter { $0.bundleURL?.path == context.host.path }.count
-                guard inputs == 1 else { throw BackupError.busy }
-                defer { coordinator.finish() }
-                do { try coordinator.prepare() }
-                catch {
-                    try coordinator.stage.write(to: root.appendingPathComponent("backup-lifecycle-stage.txt"), atomically: true, encoding: .utf8)
-                    throw error
-                }
-                let archive = try BackupStorage.snapshot(context.profile, version: context.version)
-                try BackupStorage.export(archive, to: root.appendingPathComponent("lifecycle.haogoubackup"))
-                let stopped = coordinator.running().isEmpty
-                let preparedSource = BackupCoordinator.currentSource()
-                let layout = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
-                let asciiLayout = layout.map {
-                    TISGetInputSourceProperty($0, kTISPropertyInputSourceType).map {
-                        Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() == kTISTypeKeyboardLayout
-                    } == true && TISGetInputSourceProperty($0, kTISPropertyInputSourceIsASCIICapable).map {
-                        Unmanaged<CFBoolean>.fromOpaque($0).takeUnretainedValue() == kCFBooleanTrue
-                    } == true
-                } ?? false
-                let restored = coordinator.finish()
-                let result: [String: Any] = ["passed": stopped && before == BackupCoordinator.currentSource(),
-                    "native_save_acknowledged": true, "ordinary_termination": stopped, "system_source_unchanged": before == BackupCoordinator.currentSource(),
-                    "source_before": before ?? "", "source_prepared": preparedSource ?? "", "source_after": BackupCoordinator.currentSource() ?? "",
-                    "ascii_layout_during_export": asciiLayout, "source_restored": restored]
-                try JSONSerialization.data(withJSONObject: result).write(to: root.appendingPathComponent("backup-lifecycle.json"), options: .atomic)
-            }
-        } catch {
-            if let root = context.testRoot { try? String(describing: error).write(to: root.appendingPathComponent("backup-helper-error.txt"), atomically: true, encoding: .utf8) }
-            exit(78)
-        }
-        NSApp.terminate(nil)
-    }
-#endif
-
     private func start(_ action: Action) {
-#if HAOGOU_BACKUP_TESTING
-        guard !lifecycleTest else { return }
-#endif
         guard !started else { return }
         started = true
-        DispatchQueue.main.async { self.run(action) }
+        // 等待保存回执和进度窗口结束时都要处理主队列回调，不能在主队列任务内进入这些嵌套事件循环。
+        RunLoop.main.perform { self.run(action) }
     }
 
     private func run(_ action: Action) {
@@ -295,6 +259,9 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         guard operationLock >= 0 else { alert("无法开始", BackupError.busy.localizedDescription); NSApp.terminate(nil); return }
 #if !HAOGOU_BACKUP_TESTING
         NSApp.activate(ignoringOtherApps: true)
+#else
+        let sourceBefore = BackupCoordinator.currentSource()
+        let inputPIDs = BackupCoordinator(context).running().filter { $0.bundleURL?.path == context.host.path }.map(\.processIdentifier)
 #endif
         do {
             switch action {
@@ -311,7 +278,9 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         }
 #if HAOGOU_BACKUP_TESTING
         if let root = context.testRoot {
-            let report: [String: Any] = ["passed": true, "source": context.source, "no_personal_data_used": true,
+            let report: [String: Any] = ["passed": testFailure == nil, "source": context.source,
+                                        "source_before": sourceBefore ?? "", "source_after": BackupCoordinator.currentSource() ?? "",
+                                        "input_pids": inputPIDs, "failure_detail": testFailure ?? "", "no_personal_data_used": true,
                                         "arguments": CommandLine.arguments.count - 1, "steps": testSteps]
             try? JSONSerialization.data(withJSONObject: report).write(to: root.appendingPathComponent("backup-launch.json"), options: .atomic)
         }

@@ -1,12 +1,12 @@
 import json
 import os
 import plistlib
-import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
-import threading
+from pathlib import Path
 
 import project
 from development_hygiene import processes
@@ -24,6 +24,78 @@ def wait_for_backup_exit(session):
         if time.monotonic()>deadline:
             raise RuntimeError("Isolated backup helper did not exit after its launch report")
         time.sleep(.1)
+
+
+def stop_backup_helpers(session):
+    for row in backup_processes(session):
+        try:
+            os.kill(row["pid"], signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    wait_for_backup_exit(session)
+
+
+def confirmed_export(session, core, ui, destination):
+    helper = session.app / "Contents/Helpers/HaoGouBackup.app"
+    info = helper / "Contents/Info.plist"
+    metadata = plistlib.loads(info.read_bytes())
+    metadata["HaoGouBackupTestExportDirectory"] = str(destination)
+    info.write_bytes(plistlib.dumps(metadata))
+    sign(helper)
+    sign(session.app)
+    session.lease()
+    ready = session.root / "backup-lifecycle-ready.json"
+    ui_report = session.root / "backup-ui.json"
+    launch_report = session.data_root / "backup-launch.json"
+    ui_report.unlink(missing_ok=True)
+    launch_report.unlink(missing_ok=True)
+    input_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(core), HAOGOU_CORE_REPORT=str(ready), HAOGOU_CORE_RESTART="1")
+    settings_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(ui), HAOGOU_NEW_SETTINGS="1", SGOFF_SETTINGS_TAB="1",
+                        HAOGOU_BACKUP_TEST_ROOT=str(session.root), HAOGOU_BACKUP_TEST_ACTION="export")
+    with (session.root / "backup-lifecycle.log").open("wb") as log:
+        input_process = subprocess.Popen([str(project.executable(session.app))], env=input_env,
+                                        stdout=log, stderr=log, start_new_session=True)
+        settings = None
+        try:
+            deadline = time.monotonic() + 15
+            while not ready.exists():
+                if input_process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError("Input process was not ready for the confirmed export")
+                time.sleep(.1)
+            if not json.loads(ready.read_text()).get("passed"):
+                raise RuntimeError("Synthetic input data was not ready for the confirmed export")
+            settings = subprocess.Popen([str(project.executable(session.settings)), "-SGPreferences", "-1"],
+                                        env=settings_env, stdout=log, stderr=log, start_new_session=True)
+            deadline = time.monotonic() + 30
+            while not launch_report.exists():
+                # 及时回收子进程，让辅助程序的进程存活检查能观察到正常退出。
+                input_process.poll()
+                settings.poll()
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Confirmed export timed out before the helper reported completion")
+                time.sleep(.1)
+            launch = json.loads(launch_report.read_text())
+            steps = ["导出好狗备份", "准备操作", "正在导出备份", "备份已导出"]
+            if (not launch["passed"] or launch["steps"] != steps or launch["input_pids"] != [input_process.pid]
+                    or not launch["source_before"] or launch["source_before"] != launch["source_after"]):
+                raise RuntimeError("Confirmed export failed: " + json.dumps(launch, ensure_ascii=False))
+            interface = json.loads(ui_report.read_text())
+            if not interface["passed"] or interface["interface"] != "new" or interface["action"] != "export":
+                raise RuntimeError("Confirmed export did not start from the settings export action")
+            if input_process.wait(5) != 0 or settings.wait(5) != 0:
+                raise RuntimeError("Input process or settings did not exit normally for the confirmed export")
+            if (destination / "confirmed.haogoubackup").stat().st_size == 0:
+                raise RuntimeError("Confirmed export produced an empty archive")
+            wait_for_backup_exit(session)
+            return {"passed": True, "launch": launch, "native_save_acknowledged": True, "input_normal_exit": True,
+                    "settings_normal_exit": True, "system_source_unchanged": True}
+        except BaseException:
+            stop_backup_helpers(session)
+            raise
+        finally:
+            if settings is not None:
+                stop_process(settings)
+            stop_process(input_process)
 
 
 def run(session=None):
@@ -57,10 +129,7 @@ def run(session=None):
         except RuntimeError as error:
             reports={path.name:path.read_text() if path.exists() else None
                      for path in [session.root/"backup-ui.json",helper_reports/"backup-launch.json",helper_reports/"backup-helper-error.txt"]}
-            for row in backup_processes(session):
-                try:os.kill(row["pid"],signal.SIGTERM)
-                except ProcessLookupError:pass
-            wait_for_backup_exit(session)
+            stop_backup_helpers(session)
             raise RuntimeError("Backup launch failed in "+route+": "+json.dumps(reports,ensure_ascii=False)) from error
         wait_for_backup_exit(session)
         if (not ui_result.get("passed") or ui_result.get("interface") != ("new" if flag == "1" else "legacy")
@@ -129,50 +198,14 @@ def run(session=None):
         "HAOGOU_PHRASE_REPORT": str(report), "HAOGOU_PHRASE_NOTIFICATION": session.source_id + ".customPhrasesChanged"})[0]
     if not restart.get("passed") or not phrase_restart.get("passed"):
         raise RuntimeError("Restored native dictionary or phrases did not survive restart")
-    helper = session.app / "Contents/Helpers/HaoGouBackup.app"
-    metadata = plistlib.loads((helper / "Contents/Info.plist").read_bytes())
-    metadata["HaoGouBackupLifecycleTest"] = True
-    (helper / "Contents/Info.plist").write_bytes(plistlib.dumps(metadata))
-    sign(helper); sign(session.app)
-    session.lease()
-    ready = session.root / "backup-lifecycle-ready.json"
-    settings_ready = session.root / "backup-settings-ready.json"
-    settings_probe = session.compile_probe("backup-settings-ready.dylib", ["settings_ui_bridge_probe.mm"], preferences=True)
-    entries=[dict(key=key,owner=owner,ivar=ivar) for key,owner,ivar in re.findall(
-        r'\{"([^"]+)",(Common|KeyPress|Advance),"([^"]+)"\}',(project.ROOT/"settings_ui_bridge.mm").read_text())]
-    env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(core), HAOGOU_CORE_REPORT=str(ready), HAOGOU_CORE_RESTART="1")
-    with (session.root / "backup-lifecycle.log").open("wb") as log:
-        process = subprocess.Popen([str(project.executable(session.app))], env=env, stdout=log, stderr=log, start_new_session=True)
-        settings_process = subprocess.Popen([str(project.executable(session.settings)), "-SGPreferences", "-1"],
-            env=dict(os.environ, DYLD_INSERT_LIBRARIES=str(settings_probe), HAOGOU_NEW_SETTINGS="1", HAOGOU_EXPECT_NEW_SETTINGS="1",
-                     HAOGOU_BRIDGE_REPORT=str(settings_ready), HAOGOU_BRIDGE_ENTRIES=json.dumps(entries)), stdout=log, stderr=log, start_new_session=True)
-        try:
-            deadline = time.monotonic() + 15
-            while not ready.exists() or not settings_ready.exists():
-                if process.poll() is not None or settings_process.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("Native runtime did not become ready for backup lifecycle")
-                time.sleep(.1)
-            if not json.loads(settings_ready.read_text()).get("passed"):
-                raise RuntimeError("New settings runtime failed before backup lifecycle")
-            reaper = threading.Thread(target=process.wait, daemon=True)
-            reaper.start()
-            settings_reaper = threading.Thread(target=settings_process.wait, daemon=True)
-            settings_reaper.start()
-            subprocess.run([str(helper / "Contents/MacOS/HaoGouBackup")], stdout=log, stderr=log, check=True, timeout=25)
-            lifecycle = json.loads((helper_reports / "backup-lifecycle.json").read_text())
-            if not lifecycle.get("passed"):
-                raise RuntimeError("Backup lifecycle checks failed: " + json.dumps(lifecycle, ensure_ascii=False))
-            process.wait(5)
-            settings_process.wait(5)
-            reaper.join(5)
-            settings_reaper.join(5)
-            lifecycle["input_normal_exit"] = process.returncode == 0
-            lifecycle["settings_normal_exit"] = settings_process.returncode == 0
-            if not lifecycle["input_normal_exit"] or not lifecycle["settings_normal_exit"]:
-                raise RuntimeError(f"Backup exit codes: input={process.returncode}, settings={settings_process.returncode}")
-        finally:
-            stop_process(process)
-            stop_process(settings_process)
+    export_started = time.time()
+    with tempfile.TemporaryDirectory(prefix=session.prefix + "-backup-", dir=Path.home() / "Library/Caches") as directory:
+        lifecycle = confirmed_export(session, core, ui, Path(directory))
+    export_finished = time.time()
+    confirmed_date = last_backup_date()
+    if confirmed_date is None or not export_started <= confirmed_date <= export_finished:
+        raise RuntimeError("Settings did not record the confirmed export date")
+    lifecycle["last_backup_date"] = confirmed_date
     result = {"passed": True, "level":"L1", "session": str(session.root), "storage": json.loads((session.root / "backup-storage-tests.json").read_text()),
               "ui": interfaces["new"]["ui"], "launch": interfaces["new"]["launch"], "native_learning": restart, "native_phrases": phrase_restart,
               "interfaces":interfaces,"lifecycle_settings_interface":"new",
