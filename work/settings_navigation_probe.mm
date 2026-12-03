@@ -224,8 +224,7 @@ __attribute__((constructor)) static void VerifyNavigation(void) {
                     [Steps addObject:^{
                         Report[@"stage"]=@"page_transition_matrix";
                         // 外观跟随系统，这里用应用外观模拟系统的浅色和深色。
-                        NSApp.appearance=[NSAppearance appearanceNamed:appearance];
-                        Require([[panel.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:appearance],@"navigation follows the system appearance");
+                        Require([SettingsWindowFollow(panel,appearance) isEqual:appearance],@"navigation follows the system appearance");
                         [panel setContentSize:size.sizeValue];
                         [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
                     }];

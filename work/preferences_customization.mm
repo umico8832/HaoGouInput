@@ -1010,6 +1010,9 @@ static void InitPage(id self, SEL selector) {
         objc_setAssociatedObject(self,&InterfaceSettingsKey,settings,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     ApplyWindowMode(panel,[WindowPreferences()[@"pinned"] boolValue]);
+    // 原生设置按自己的主题项给窗口定外观；主题项已经移除，这里清掉，让旧界面也跟随系统浅色和深色。
+    NSApp.appearance=nil;
+    for (NSWindow *window in NSApp.windows) window.appearance=nil;
     __weak id weakController=self;
     if (!objc_getAssociatedObject(panel,&WindowObserversKey)) {
         id observer=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){

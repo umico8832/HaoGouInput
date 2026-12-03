@@ -20,13 +20,23 @@ static BOOL RunSemanticSettingsProbe(const char *suite) {
     return YES;
 }
 
-// 设置窗口不自己定外观：用应用外观模拟系统切到浅色和深色，窗口都要跟着变。通过时返回 nil。
+// 用应用外观模拟系统切到浅色或深色，返回窗口实际跟到的外观。旧界面的面板要等事件循环转过才换外观，最多等一秒。
+static inline NSAppearanceName SettingsWindowFollow(NSWindow *window,NSAppearanceName name) {
+    NSApp.appearance=[NSAppearance appearanceNamed:name];
+    NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:1];
+    for (;;) {
+        NSAppearanceName actual=[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
+        if ([actual isEqual:name] || limit.timeIntervalSinceNow<0) return actual;
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];
+    }
+}
+
+// 设置窗口不自己定外观：系统切到浅色和深色，窗口都要跟着变。通过时返回 nil。
 static inline NSString *SettingsAppearanceFailure(NSWindow *window) {
     if (window.appearance || NSApp.appearance) return @"settings window does not force an appearance";
     NSString *failure=nil;
     for (NSAppearanceName name in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
-        NSApp.appearance=[NSAppearance appearanceNamed:name];
-        NSAppearanceName actual=[window.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
+        NSAppearanceName actual=SettingsWindowFollow(window,name);
         if (![actual isEqual:name]) { failure=[NSString stringWithFormat:@"settings window follows %@, actual %@",name,actual]; break; }
     }
     NSApp.appearance=nil;
