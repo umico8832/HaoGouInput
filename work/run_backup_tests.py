@@ -5,9 +5,11 @@ import plistlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import project
@@ -125,7 +127,56 @@ def check_transitions(session, settings, operations):
     return report["values"]
 
 
-def confirmed_roundtrip(session, ui, destination, core=None):
+@contextmanager
+def typing_input(session, probe):
+    if probe is None:
+        yield None, None
+        return
+    report = session.root / "backup-typing.json"
+    report.unlink(missing_ok=True)
+    env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(probe), HAOGOU_BACKUP_STATS_REPORT=str(report),
+               HAOGOU_BACKUP_STATS_PROFILE=str(session.profile))
+    with (session.root / "backup-typing.log").open("ab") as log:
+        process = subprocess.Popen([str(project.executable(session.app))], env=env, stdout=log,
+                                   stderr=log, start_new_session=True)
+        try:
+            wait_for(lambda: report.exists() or process.poll() is not None, "native typing statistics")
+            if process.poll() is not None:
+                raise RuntimeError(f"HT input exited before typing report ({process.returncode})")
+            counts = json.loads(report.read_text())
+            if not counts["passed"]:
+                raise RuntimeError(f"Native commit or statistics increment failed: {counts}")
+            yield process, counts
+        finally:
+            stop_process(process)
+
+
+def import_with_typing(session, probe, start_import):
+    with typing_input(session, probe) as (process, counts):
+        start_import()
+        result = completed_operation(session, "import", process)
+        if process and (result["input_pids"] != [process.pid] or process.wait(5) != 0):
+            raise RuntimeError("Import did not save and stop the typing input process")
+    return counts
+
+
+def check_restored_counts(session, probe, before_export, before_import, archive):
+    if not before_export["pending"]:
+        raise RuntimeError("Native statistics auto-saved before export; pending counts were not exercised")
+    payload = plistlib.loads(plistlib.loads(archive.read_bytes())["payload"])
+    snapshot = next(plistlib.loads(item["bytes"]) for item in payload["files"]
+                    if item["path"] == "LocalInputStatistics.plist")
+    archived = {key: snapshot[key] for key in ("today", "total")}
+    with typing_input(session, probe) as (_, restarted):
+        observed = {"before_export": before_export["after"], "archived": archived,
+                    "after_export_restart": before_import["before"], "before_import": before_import["after"],
+                    "after_restore": restarted["before"], "after_typing": restarted["after"]}
+        if not archived == before_export["after"] == before_import["before"] == restarted["before"]:
+            raise RuntimeError(f"Statistics changed across backup and restore: {observed}")
+    return observed
+
+
+def confirmed_roundtrip(session, ui, destination, typing_probe=None):
     from unittest.mock import patch
     import build_settings_ui
     from run_settings_window_tests import settings_library
@@ -145,37 +196,23 @@ def confirmed_roundtrip(session, ui, destination, core=None):
             build_settings_ui.build(session.settings / "Contents/Frameworks")
         sign(session.settings)
         sign(session.app)
-        input_process = settings = None
-        def start_input():
-            ready = session.root / "backup-lifecycle-ready.json"
-            ready.unlink(missing_ok=True)
-            input_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(core), HAOGOU_CORE_REPORT=str(ready), HAOGOU_CORE_RESTART="1")
-            process = subprocess.Popen([str(project.executable(session.app))], env=input_env,
-                                       stdout=log, stderr=log, start_new_session=True)
-            try:
-                wait_for(ready.exists, "isolated input process")
-                if not json.loads(ready.read_text())["passed"]:
-                    raise RuntimeError("Input fixture failed")
-            except BaseException:
-                stop_process(process)
-                raise
-            return process
+        settings = None
+        statistics = {}
 
         try:
             settings = subprocess.Popen([str(project.executable(session.settings)), "-SGPreferences", "-1"], env=settings_env,
                                         stdout=log, stderr=log, start_new_session=True)
             window_command(session, settings, "seed")
             operations = 0
-            if core:
-                input_process = start_input()
-            window_command(session, settings, "export")
-            launch = completed_operation(session, "export", input_process)
-            expected_pids = [input_process.pid] if input_process else []
-            if (launch["input_pids"] != expected_pids or launch["export_panel"] != EXPORT_PANEL
-                    or launch["completion_buttons"] != ["好", "在访达中显示"]):
-                raise RuntimeError(f"Confirmed export did not use expected input or folder panel: {launch}")
-            if input_process and input_process.wait(5) != 0:
-                raise RuntimeError("Input process did not exit normally")
+            with typing_input(session, typing_probe) as (input_process, before_export):
+                window_command(session, settings, "export")
+                launch = completed_operation(session, "export", input_process)
+                expected_pids = [input_process.pid] if input_process else []
+                if (launch["input_pids"] != expected_pids or launch["export_panel"] != EXPORT_PANEL
+                        or launch["completion_buttons"] != ["好", "在访达中显示"]):
+                    raise RuntimeError(f"Confirmed export did not use expected input or folder panel: {launch}")
+                if input_process and input_process.wait(5) != 0:
+                    raise RuntimeError("Input process did not exit normally")
             operations += 1
             check_transitions(session, settings, operations)
             saved = window_command(session, settings, "readExport")["values"]
@@ -189,20 +226,24 @@ def confirmed_roundtrip(session, ui, destination, core=None):
             if len(archives) != 1 or not re.fullmatch(r"好狗备份-\d{4}-\d{2}-\d{2}-\d{6}\.haogoubackup", archives[0].name):
                 raise RuntimeError("Confirmed export did not produce a timestamped archive")
             shutil.copyfile(archives[0], session.data_root / "backup-import-fixture.haogoubackup")
-            window_command(session, settings, "import")
-            completed_operation(session, "import")
+            before_import = import_with_typing(session, typing_probe, lambda: window_command(session, settings, "import"))
             operations += 1
             restored = check_transitions(session, settings, operations)
             if restored != expected:
                 raise RuntimeError(f"Settings displayed stale data after import: {restored}, expected {expected}")
+            if typing_probe:
+                statistics["settings_open"] = check_restored_counts(session, typing_probe, before_export, before_import, archives[0])
+                if any(restored[key] != before_export["after"][key] for key in ("today", "total")):
+                    raise RuntimeError("Restored settings counts diverged from the engine before export")
             if not session.foreground:
                 scenario = session.data_root / "backup-test-scenario"
                 try:
+                    before_cancel = window_command(session, settings, "readExport")["values"]
                     scenario.write_text("cancel")
                     window_command(session, settings, "import")
                     completed_operation(session, "cancel")
                     operations += 1
-                    if check_transitions(session, settings, operations) != expected:
+                    if check_transitions(session, settings, operations) != before_cancel:
                         raise RuntimeError("Cancellation changed settings")
                     scenario.write_text("crashAfterSwap")
                     window_command(session, settings, "edit")
@@ -216,21 +257,31 @@ def confirmed_roundtrip(session, ui, destination, core=None):
                         raise RuntimeError("Settings failed to recover after the helper exited during restore")
                 finally:
                     scenario.unlink(missing_ok=True)
-            if core:
-                # 独立 HT 进程专门验证超时，避免积压的保存请求影响成功用例。
-                input_process = start_input()
-                os.kill(input_process.pid, signal.SIGSTOP)
-                try:
-                    started = time.monotonic()
-                    window_command(session, settings, "export")
-                    completed_operation(session, "export", failure="等待输入法保存数据")
-                    if time.monotonic() - started < 8:
-                        raise RuntimeError("Helper returned before the input save deadline")
-                    operations += 1
-                    check_transitions(session, settings, operations)
-                finally:
-                    os.kill(input_process.pid, signal.SIGCONT)
-                    stop_process(input_process)
+            if typing_probe:
+                with typing_input(session, typing_probe) as (input_process, _):
+                    native_backup = session.profile / "Backup/UsrZone.dat.backup"
+                    flags = native_backup.stat().st_flags
+                    os.chflags(native_backup, flags | stat.UF_IMMUTABLE)
+                    try:
+                        window_command(session, settings, "export")
+                        completed_operation(session, "export", input_process, failure="等待输入法保存数据")
+                        if input_process.poll() is not None or set(destination.glob("*.haogoubackup")) != set(archives):
+                            raise RuntimeError("Failed native statistics save stopped the writer or published a backup")
+                        operations += 1
+                        check_transitions(session, settings, operations)
+                    finally:
+                        os.chflags(native_backup, flags)
+                    os.kill(input_process.pid, signal.SIGSTOP)
+                    try:
+                        started = time.monotonic()
+                        window_command(session, settings, "export")
+                        completed_operation(session, "export", failure="等待输入法保存数据")
+                        if time.monotonic() - started < 8:
+                            raise RuntimeError("Helper returned before the input save deadline")
+                        operations += 1
+                        check_transitions(session, settings, operations)
+                    finally:
+                        os.kill(input_process.pid, signal.SIGCONT)
             window_command(session, settings, "finish")
             settings.wait(5)
         finally:
@@ -242,30 +293,35 @@ def confirmed_roundtrip(session, ui, destination, core=None):
                     except (RuntimeError, subprocess.TimeoutExpired):
                         pass
                 stop_process(settings)
-            if input_process is not None:
-                stop_process(input_process)
             stop_backup_helpers(session)
 
     helper = session.app / "Contents/Helpers/HaoGouBackup.app"
     marker = session.profile / "backup-window-closed-marker"
     marker.write_bytes(b"archived fixture")
     previous = set(destination.glob("*.haogoubackup"))
-    for action in ("export", "import"):
-        subprocess.run(["open", "-g", "-a", str(helper), session.prefix + ".backup://" + action], check=True)
-        completed_operation(session, action)
-        if action == "export":
-            created = set(destination.glob("*.haogoubackup")) - previous
-            if len(created) != 1:
-                raise RuntimeError("Closed-window export did not create one new archive")
-            shutil.copyfile(created.pop(), session.data_root / "backup-import-fixture.haogoubackup")
-            marker.write_bytes(b"modified fixture")
+    with typing_input(session, typing_probe) as (input_process, before_export):
+        subprocess.run(["open", "-g", "-a", str(helper), session.prefix + ".backup://export"], check=True)
+        launch_closed = completed_operation(session, "export", input_process)
+        if input_process and (launch_closed["input_pids"] != [input_process.pid] or input_process.wait(5) != 0):
+            raise RuntimeError("Closed-window export did not save and stop the typing input process")
+    created = set(destination.glob("*.haogoubackup")) - previous
+    if len(created) != 1:
+        raise RuntimeError("Closed-window export did not create one new archive")
+    archive = created.pop()
+    shutil.copyfile(archive, session.data_root / "backup-import-fixture.haogoubackup")
+    marker.write_bytes(b"modified fixture")
+    before_import = import_with_typing(session, typing_probe, lambda: subprocess.run(
+        ["open", "-g", "-a", str(helper), session.prefix + ".backup://import"], check=True))
+    if typing_probe:
+        statistics["settings_closed"] = check_restored_counts(session, typing_probe, before_export, before_import, archive)
     if marker.read_bytes() != b"archived fixture":
         raise RuntimeError("Closed-window restore did not recover its own export")
     return {"passed": True, "level": "L2" if session.foreground else "L1", "session": session.namespace,
             "settings_stayed_open": True, "settings_closed_roundtrip": True, "reacquired_shared_lock": True,
             "selected_folder_read_denied": True, "mouse_input_checked": session.foreground,
-            "cancel_and_crash_recovery_checked": not session.foreground, "save_timeout_checked": core is not None,
-            "restored_model": sorted(saved), "native_save_acknowledged": core is not None, "launch": launch}
+            "cancel_and_crash_recovery_checked": not session.foreground, "save_timeout_checked": typing_probe is not None,
+            "native_statistics_failure_checked": typing_probe is not None, "statistics": statistics,
+            "restored_model": sorted(saved), "native_save_acknowledged": typing_probe is not None, "launch": launch}
 
 
 def run(session=None):
@@ -273,6 +329,17 @@ def run(session=None):
     if session.foreground:
         raise ValueError("Backup regression requires a background test session")
     session.check_isolation()
+    bridge = session.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"
+    typing_probe = session.compile_probe("backup-statistics.dylib", ["backup_statistics_probe.mm"], libraries=[bridge])
+    seed = session.root / "backup-statistics-seed.json"
+    seed.unlink(missing_ok=True)
+    seed_env = {"HAOGOU_BACKUP_STATS_REPORT": str(seed), "HAOGOU_BACKUP_STATS_PROFILE": str(session.profile),
+                "HAOGOU_BACKUP_STATS_SEED": "1"}
+    seeded = session.launch([seed], probe=typing_probe, environment=seed_env)[0]
+    if not seeded["passed"]:
+        raise RuntimeError(f"Could not establish native statistics history: {seeded}")
+    # 等原生一分钟速度窗口滑过后再打短词，避免每次都刷新速度纪录而触发自动保存。
+    speed_window_ends = time.monotonic() + 61
     binary = session.root / "backup-tests"
     subprocess.run(["xcrun", "swiftc", "-DHAOGOU_BACKUP_STORAGE_TESTS", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
                     "-import-objc-header", str(project.ROOT / "backup_platform.h"),
@@ -322,7 +389,6 @@ def run(session=None):
 
     if last_backup_date() is not None:
         raise RuntimeError("Cancelled backup or restore set a last backup date")
-    bridge = session.app / "Contents/Frameworks/HaoGouCoreBridge.dylib"
     core = session.compile_probe("backup-learning.dylib", ["core_adapter_probe.mm"], libraries=[bridge])
     report = session.root / "backup-learning.json"
     training = session.launch([report], probe=core, environment={"HAOGOU_CORE_REPORT": str(report)})[0]
@@ -372,7 +438,8 @@ def run(session=None):
         raise RuntimeError("Restored native dictionary or phrases did not survive restart")
     export_started = time.time()
     with tempfile.TemporaryDirectory(prefix=session.prefix + "-backup-", dir=Path.home() / "Library/Caches") as directory:
-        lifecycle = confirmed_roundtrip(session, ui, Path(directory), core)
+        time.sleep(max(0, speed_window_ends - time.monotonic()))
+        lifecycle = confirmed_roundtrip(session, ui, Path(directory), typing_probe)
     export_finished = time.time()
     confirmed_date = last_backup_date()
     if confirmed_date is None or not export_started <= confirmed_date <= export_finished:

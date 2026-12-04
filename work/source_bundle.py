@@ -31,7 +31,7 @@ WORK_FILES = frozenset({
     "work/first_install.py", "work/first_install_tool.swift", "work/test_first_install.py",
     "work/backup_storage.swift", "work/backup_application.swift", "work/backup_main.swift",
     "work/backup_platform.h", "work/backup_platform.m", "work/data_access_lock.h", "work/build_backup.py",
-    "work/backup_tests.swift", "work/backup_ui_probe.mm", "work/run_backup_tests.py",
+    "work/backup_tests.swift", "work/backup_ui_probe.mm", "work/backup_statistics_probe.mm", "work/run_backup_tests.py",
     "work/settings_ui_bridge.h", "work/settings_ui_bridge.mm", "work/settings_inventory_probe.mm",
     "work/run_settings_inventory.py", "work/settings_ui_spike.swift", "work/settings_ui_spike_probe.mm",
     "work/run_settings_ui_spike.py",

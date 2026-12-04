@@ -248,7 +248,7 @@ private final class BackupWindowProbe {
          "native_check": model.applications.contains { $0.identifier == Bundle.main.bundleIdentifier && $0.checks[0].boolValue },
          "rule_scope": model.applicationRules.first?.scope ?? -1,
          "temporary_application": model.applications.contains { $0.identifier == "com.apple.TextEdit" },
-         "total": model.statistics.total ?? -1]
+         "today": model.statistics.today ?? -1, "total": model.statistics.total ?? -1]
     }
 
     func edit(_ changed: Bool) throws {
@@ -273,7 +273,7 @@ private final class BackupWindowProbe {
         row.position = "1"
         if let error = backend.savePhrase(row) { throw NSError(domain: error, code: 5) }
         let stats: NSDictionary = ["day": StatisticsCalendar.dayFormat.string(from: Date()), "updated": Date(),
-                                   "today": 1, "total": changed ? 9876543 : 321]
+                                   "today": changed ? 4321 : 1, "total": changed ? 9876543 : 321]
         try stats.write(to: profile.appendingPathComponent("LocalInputStatistics.plist"))
         model.reload()
         model.reloadApplications()

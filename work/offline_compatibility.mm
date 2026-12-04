@@ -17,6 +17,7 @@
 #else
 #import "input_core_adapter.h"
 #import "input_source_guard_input.h"
+#include <dlfcn.h>
 #endif
 #ifdef HAOGOU_TEST_SANDBOX
 #import "test_isolation.h"
@@ -319,19 +320,32 @@ static void InstallStatisticsPopover(void) {
     method_setImplementation(class_getInstanceMethod(objc_getClass("SGInputStatStatusView"),sel_registerName("updateNumbers")),(IMP)RefreshCountOnlyStatus);
     method_setImplementation(class_getInstanceMethod(objc_getClass("SGPyConversionEngine"),sel_registerName("getInputCurrentSpeed")),(IMP)NoInputSpeed);
 }
-static void QueueLocalStatistics(void) {
+static BOOL QueueLocalStatistics(void) {
     Class stats=objc_getClass("SGEngineStats");
-    if (!stats) return;
+    if (!stats) return NO;
     NSDate *now=NSDate.date;
     NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)((id)stats,sel_registerName("totalInput"));
     NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)((id)stats,sel_registerName("wordCountByDay:"),(long)now.timeIntervalSince1970);
-    if (total<0 || today<0) return;
+    if (total<0 || today<0) return NO;
     id config=((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("SGInputConfig"),sel_registerName("sharedInstance"));
     NSString *prefs=((id(*)(id,SEL))objc_msgSend)(config,sel_registerName("preferencefilePath"));
     NSString *path=[[prefs stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"LocalInputStatistics.plist"];
-    if (!path) return;
+    if (!path.length) return NO;
     NSString *day=HaoGouStatisticsDayKey(now);
     [StatisticsWriter enqueueSnapshot:@{@"total":@(total),@"today":@(today),@"day":day,@"updated":now} toPath:path];
+    return YES;
+}
+static BOOL SaveStatisticsForBackup(void) {
+    if (!QueueLocalStatistics()) return NO;
+    // 6.25.1.11973 的 GetUszTotalInput 从 0xa6 号存储取数。正常学习保存不会强制写出这个存储。
+    constexpr int userZoneType = 0xa6;
+    auto manager = reinterpret_cast<void *(*)()>(dlsym(RTLD_MAIN_ONLY, "_ZN19_sgime_core_pinyin_9n_newDict13t_dictManager11GetInstanceEv"));
+    auto storage = reinterpret_cast<void *(*)(void *, int)>(dlsym(RTLD_MAIN_ONLY, "_ZN19_sgime_core_pinyin_9n_newDict13t_dictManager18GetDictStorageBaseE12e_dictTypeID"));
+    auto save = reinterpret_cast<bool (*)(void *)>(dlsym(RTLD_MAIN_ONLY, "_ZN9t_usrZone11UszDictSaveEv"));
+    void *dictManager = manager ? manager() : nullptr;
+    void *zone = dictManager && storage ? storage(dictManager, userZoneType) : nullptr;
+    return zone && save && save(zone) &&
+        [StatisticsWriter waitUntilIdleBeforeDate:[NSDate dateWithTimeIntervalSinceNow:2]] && !StatisticsSaveFailed.load();
 }
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
     ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
@@ -521,9 +535,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
             BOOL saved=NO;
             if (inactive) {
                 HaoGouInputCore *core=[HaoGouInputCore attachWithError:nil];
-                saved=core && [core saveLearningWithError:nil];
-                QueueLocalStatistics();
-                saved=[StatisticsWriter waitUntilIdleBeforeDate:[NSDate dateWithTimeIntervalSinceNow:2]] && saved && !StatisticsSaveFailed.load();
+                saved=core && [core saveLearningWithError:nil] && SaveStatisticsForBackup();
             }
             BackupPreparedHelperPID=saved?[note.userInfo[@"pid"] intValue]:0;
             BackupPreparedAt=CFAbsoluteTimeGetCurrent();
