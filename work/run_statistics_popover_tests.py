@@ -31,8 +31,8 @@ def run(session=None):
     environment.update(HAOGOU_NEW_SETTINGS="1", HAOGOU_POPOVER_REPORT=str(settings_report), HAOGOU_POPOVER_PREFERENCES="1")
     opened = session.launch([settings_report], probe=settings_probe, preferences=True, environment=environment)[0]
     assert opened["passed"] and opened["selected_page"] == "输入统计" and opened["interface"] == "new"
-    result = {"passed": True, "level": "L1", "settings_interface": "new", "report": str(path), "width_points": 308, "height_points": 128,
-              "account_and_gear_removed": True, "native_numeric_controls_preserved": True,
+    result = {"passed": True, "level": "L1", "settings_interface": "new", "report": str(path), "width_points": 300, "height_points": 116,
+              "account_and_gear_removed": True, "count_text_matches_engine": report["count_text_matches_engine"],
               "native_refresh_preserves_layout": True, "settings_page": opened["selected_page"],
               "speed_removed": report["speed_removed"], "speed_reads": report["speed_reads"],
               "speed_preference_removed": opened["speed_preference_removed"],

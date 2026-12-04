@@ -128,6 +128,53 @@ static void DisableSystemAddressBook(void) {
 }
 
 #ifndef SG_OFF_PREFERENCES
+// 弹窗底部整行可点的文字按钮，悬停时画圆角高亮，像控制中心模块底部的设置行。
+@interface HaoGouPopoverActionRow : NSView
+@property (nonatomic,copy) NSString *title;
+@property (nonatomic,weak) id target;
+@property (nonatomic) SEL action;
+@end
+@implementation HaoGouPopoverActionRow {
+    BOOL _hovered,_pressed;
+    NSTrackingArea *_tracking;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_tracking) [self removeTrackingArea:_tracking];
+    _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
+    [self addTrackingArea:_tracking];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window { _hovered=_pressed=NO;self.needsDisplay=YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)mouseEntered:(NSEvent *)event { _hovered=YES;self.needsDisplay=YES; }
+- (void)mouseExited:(NSEvent *)event { _hovered=NO;self.needsDisplay=YES; }
+- (BOOL)containsEvent:(NSEvent *)event { return NSPointInRect([self convertPoint:event.locationInWindow fromView:nil],self.bounds); }
+- (void)mouseDown:(NSEvent *)event { _pressed=YES;self.needsDisplay=YES; }
+- (void)mouseDragged:(NSEvent *)event { _pressed=[self containsEvent:event];self.needsDisplay=YES; }
+- (void)mouseUp:(NSEvent *)event {
+    BOOL inside=[self containsEvent:event];
+    _pressed=NO;
+    self.needsDisplay=YES;
+    if (inside) [self accessibilityPerformPress];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    if (_hovered||_pressed) {
+        [[NSColor.labelColor colorWithAlphaComponent:_pressed?0.16:0.09] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+    }
+    NSDictionary *attributes=@{NSFontAttributeName:[NSFont systemFontOfSize:13],NSForegroundColorAttributeName:NSColor.labelColor};
+    NSSize size=[self.title sizeWithAttributes:attributes];
+    [self.title drawAtPoint:NSMakePoint(10,floor((NSHeight(self.bounds)-size.height)/2)) withAttributes:attributes];
+}
+- (BOOL)isAccessibilityElement { return YES; }
+- (NSAccessibilityRole)accessibilityRole { return NSAccessibilityButtonRole; }
+- (NSString *)accessibilityLabel { return self.title; }
+- (BOOL)accessibilityPerformPress {
+    if (!self.target || !self.action) return NO;
+    ((void(*)(id,SEL,id))objc_msgSend)(self.target,self.action,self);
+    return YES;
+}
+@end
 static void OpenLocalPreferences(BOOL statistics) {
     NSUInteger generation=++SettingsRequestGeneration;
     SettingsRequestID=NSUUID.UUID.UUIDString;
@@ -154,12 +201,34 @@ static void OpenPopoverStatistics(id object,SEL selector,id sender) {
 }
 static void OpenPopoverStatisticsPage(id object,SEL selector) { OpenPopoverStatistics(object,selector,nil); }
 static id PopoverObject(id object,const char *name) { return ((id(*)(id,SEL))objc_msgSend)(object,sel_registerName(name)); }
+static const void *PopoverTodayKey=&PopoverTodayKey;
+static const void *PopoverTotalKey=&PopoverTotalKey;
+// 数字用圆体半粗，后面跟小号次要色“字”，与设置统计页一致；两列共用一个字号，数字太长时一起缩小。
+static NSAttributedString *PopoverCount(NSInteger value,CGFloat size) {
+    NSString *number=[NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle];
+    NSFont *base=[NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightSemibold];
+    NSFontDescriptor *rounded=[base.fontDescriptor fontDescriptorWithDesign:NSFontDescriptorSystemDesignRounded];
+    NSFont *font=(rounded?[NSFont fontWithDescriptor:rounded size:size]:nil)?:base;
+    NSMutableAttributedString *text=[[NSMutableAttributedString alloc] initWithString:number attributes:@{NSFontAttributeName:font,NSForegroundColorAttributeName:NSColor.labelColor}];
+    [text addAttribute:NSKernAttributeName value:@3 range:NSMakeRange(number.length-1,1)];
+    [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"字" attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];
+    return text;
+}
+static void SetPopoverCounts(NSTextField *today,NSTextField *total,NSInteger todayValue,NSInteger totalValue) {
+    // 标签自带左右各 2 点的内边距，量宽时扣掉。
+    CGFloat size=26,room=NSWidth(today.frame)-6;
+    while (size>14 && MAX(PopoverCount(todayValue,size).size.width,PopoverCount(totalValue,size).size.width)>room) size--;
+    today.attributedStringValue=PopoverCount(todayValue,size);
+    total.attributedStringValue=PopoverCount(totalValue,size);
+}
 static void RefreshCountOnlyPopover(id object,SEL selector) {
     id stats=(id)objc_getClass("SGEngineStats");
     NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)(stats,sel_registerName("totalInput"));
     NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)(stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
     ((void(*)(id,SEL,NSInteger))objc_msgSend)(object,sel_registerName("setAllInputCount:"),total);
     ((void(*)(id,SEL,NSInteger))objc_msgSend)(object,sel_registerName("setTodayInputCount:"),today);
+    NSTextField *todayField=objc_getAssociatedObject(object,PopoverTodayKey),*totalField=objc_getAssociatedObject(object,PopoverTotalKey);
+    if (todayField && totalField) SetPopoverCounts(todayField,totalField,today,total);
 }
 static void RefreshCountOnlyStatus(id object,SEL selector) {
     id stats=(id)objc_getClass("SGEngineStats");
@@ -169,50 +238,45 @@ static void RefreshCountOnlyStatus(id object,SEL selector) {
     ((void(*)(id,SEL,NSInteger))objc_msgSend)(view,sel_registerName("updateTodayNumber:"),today);
     ((void(*)(id,SEL,NSInteger))objc_msgSend)(view,sel_registerName("updateAllNumber:"),total);
 }
+// 弹窗换成两列“今天 | 累计”，底部一行“输入统计…”打开设置统计页。原生子视图全部移除，计数仍由 reloadData 刷新。
 static void CompactStatisticsPopover(id object,SEL selector) {
     ((void(*)(id,SEL))OriginalStatisticsPopoverLoad)(object,selector);
     NSViewController *controller=object;
     NSView *view=controller.view;
     [NSLayoutConstraint deactivateConstraints:view.constraints];
-    for (const char *name : {"headImage","headRank","userNameTxt","settingBtn","speedInputTxt"}) {
-        NSView *unused=PopoverObject(object,name);
-        unused.hidden=YES;
-        if ([unused isKindOfClass:NSControl.class]) {[(NSControl *)unused setTarget:nil];[(NSControl *)unused setAction:NULL];}
-        [unused removeFromSuperview];
-    }
-    view.autoresizesSubviews=NO;
-    view.frame=NSMakeRect(0,0,308,128);
-    controller.preferredContentSize=view.frame.size;
-    NSUInteger column=0;
-    for (const char *name : {"allInputTxt","todayInputTxt"}) {
-        NSView *number=PopoverObject(object,name);
-        number.translatesAutoresizingMaskIntoConstraints=YES;
-        number.autoresizingMask=NSViewNotSizable;
-        number.frame=NSMakeRect(8+154*column++,78,138,28);
-        NSMutableDictionary *units=[PopoverObject(number,"otherAttributeDict") mutableCopy];
-        units[NSForegroundColorAttributeName]=NSColor.labelColor;
-        ((void(*)(id,SEL,id))objc_msgSend)(number,sel_registerName("setOtherAttributeDict:"),units);
-    }
-    NSArray *titles=@[@"累计输入",@"今日输入"];
     for (NSView *child in [view.subviews copy]) {
-        if (![child isKindOfClass:NSTextField.class]) continue;
-        if ([[(NSTextField *)child stringValue] isEqualToString:@"输入速度"]) { [child removeFromSuperview];continue; }
-        NSUInteger index=[titles indexOfObject:[(NSTextField *)child stringValue]];
-        if (index==NSNotFound) continue;
-        child.translatesAutoresizingMaskIntoConstraints=YES;
-        child.autoresizingMask=NSViewNotSizable;
-        child.frame=NSMakeRect(8+154*index,55,138,20);
-        [(NSTextField *)child setAlignment:NSTextAlignmentCenter];
-        [(NSTextField *)child setTextColor:NSColor.secondaryLabelColor];
+        if ([child isKindOfClass:NSControl.class]) {[(NSControl *)child setTarget:nil];[(NSControl *)child setAction:NULL];}
+        [child removeFromSuperview];
     }
-    NSControl *button=PopoverObject(object,"inputPanelBtn");
-    button.translatesAutoresizingMaskIntoConstraints=YES;
-    button.autoresizingMask=NSViewNotSizable;
-    button.frame=NSMakeRect(75,14,158,30);
-    button.target=object;
-    button.action=sel_registerName("openInputStatPanel:");
-    button.accessibilityLabel=@"打开输入统计";
-    button.accessibilityHelp=@"在设置中查看本地字数统计";
+    const CGFloat width=300,height=116,inset=16,gap=12,column=(width-inset*2-gap)/2;
+    view.autoresizesSubviews=NO;
+    view.frame=NSMakeRect(0,0,width,height);
+    controller.preferredContentSize=view.frame.size;
+    NSArray *titles=@[@"今天",@"累计"];
+    for (NSUInteger index=0;index<titles.count;index++) {
+        CGFloat x=inset+(column+gap)*index;
+        NSTextField *title=[NSTextField labelWithString:titles[index]];
+        title.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        title.textColor=NSColor.secondaryLabelColor;
+        title.frame=NSMakeRect(x,86,column,16);
+        [view addSubview:title];
+        NSTextField *count=[NSTextField labelWithString:@""];
+        count.frame=NSMakeRect(x,52,column,32);
+        count.lineBreakMode=NSLineBreakByClipping;
+        count.accessibilityLabel=titles[index];
+        [view addSubview:count];
+        objc_setAssociatedObject(object,index==0?PopoverTodayKey:PopoverTotalKey,count,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSBox *separator=[[NSBox alloc] initWithFrame:NSMakeRect(12,40,width-24,1)];
+    separator.boxType=NSBoxSeparator;
+    [view addSubview:separator];
+    HaoGouPopoverActionRow *row=[[HaoGouPopoverActionRow alloc] initWithFrame:NSMakeRect(6,6,width-12,28)];
+    row.title=@"输入统计…";
+    row.target=object;
+    row.action=sel_registerName("openInputStatPanel:");
+    row.accessibilityHelp=@"在设置中查看输入统计";
+    [view addSubview:row];
+    RefreshCountOnlyPopover(object,sel_registerName("reloadData"));
 }
 static void InstallStatisticsPopover(void) {
     Class controller=objc_getClass("SGInputStatPopViewController");

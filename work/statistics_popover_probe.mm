@@ -104,32 +104,40 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
             pid_t activeBefore=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
             NSViewController *controller=[[objc_getClass("SGInputStatPopViewController") alloc] initWithNibName:@"SGInputStatPopViewController" bundle:NSBundle.mainBundle];
             NSView *view=controller.view;
-            NSArray *numbers=@[Object(controller,"allInputTxt"),Object(controller,"todayInputTxt")];
-            ((void(*)(id,SEL,long))objc_msgSend)(controller,sel_registerName("setAllInputCount:"),12345);
-            ((void(*)(id,SEL,long))objc_msgSend)(controller,sel_registerName("setTodayInputCount:"),678);
-            Require(NSEqualSizes(view.frame.size,NSMakeSize(308,128)),@"compact size");
+            const NSSize compact=NSMakeSize(300,116);
+            Require(NSEqualSizes(view.frame.size,compact),@"compact size");
             Require(NSEqualSizes(controller.preferredContentSize,view.frame.size),@"preferred popover size");
-            for (const char *name : {"headImage","headRank","userNameTxt","settingBtn","speedInputTxt"}) {
+            for (const char *name : {"headImage","headRank","userNameTxt","settingBtn","speedInputTxt","allInputTxt","todayInputTxt","inputPanelBtn"}) {
                 NSView *removed=Object(controller,name);
-                Require(!removed.superview || removed.hidden,@"account and gear removed");
+                Require(!removed.superview,@"native popover views removed");
             }
-            for (NSView *number in numbers) Require(number.superview==view && NSContainsRect(view.bounds,number.frame),@"original numeric view preserved within bounds");
-            Require(fabs(NSMidX([numbers[0] frame])+NSMidX([numbers[1] frame])-NSWidth(view.bounds))<.5,@"two columns balanced");
-            NSControl *button=Object(controller,"inputPanelBtn");
-            Require(fabs(NSMidX(button.frame)-NSMidX(view.bounds))<.5,@"button centered");
-            Require(button.target==controller && button.action==sel_registerName("openInputStatPanel:"),@"button target");
+            NSTextField *counts[2]={nil,nil};
+            NSView *row=nil;
+            for (NSView *child in view.subviews) {
+                Require(NSContainsRect(view.bounds,child.frame),@"popover views within bounds");
+                if ([child isKindOfClass:NSTextField.class]) {
+                    NSUInteger index=[@[@"今天",@"累计"] indexOfObject:child.accessibilityLabel ?: @""];
+                    if (index!=NSNotFound) counts[index]=(NSTextField *)child;
+                }
+                if ([NSStringFromClass(child.class) isEqual:@"HaoGouPopoverActionRow"]) row=child;
+            }
+            Require(counts[0] && counts[1],@"today and total columns");
+            Require(NSMinX(counts[0].frame)<NSMinX(counts[1].frame),@"today column first");
+            Require(fabs(NSMinX(counts[0].frame)+NSMaxX(counts[1].frame)-NSWidth(view.bounds))<.5,@"two columns balanced");
+            Require(row && [row.accessibilityRole isEqual:NSAccessibilityButtonRole] && [row.accessibilityLabel isEqual:@"输入统计…"],@"statistics row is an accessible button");
+            Require(Object(row,"target")==controller && ((SEL(*)(id,SEL))objc_msgSend)(row,sel_registerName("action"))==sel_registerName("openInputStatPanel:"),@"statistics row target");
+            Require(fabs(NSMidX(row.frame)-NSMidX(view.bounds))<.5 && NSMaxY(row.frame)<NSMinY(counts[0].frame),@"statistics row spans the bottom");
             for (NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
                 view.appearance=[NSAppearance appearanceNamed:appearance];
                 Preview(view,[path stringByAppendingFormat:@"-%@.png",appearance]);
             }
+            NSUInteger subviews=view.subviews.count;
             for (NSUInteger refresh=0;refresh<3;refresh++) Void(controller,"reloadData");
             id stats=(id)objc_getClass("SGEngineStats");
             NSInteger total=((NSInteger(*)(id,SEL))objc_msgSend)(stats,sel_registerName("totalInput"));
             NSInteger today=((NSInteger(*)(id,SEL,long))objc_msgSend)(stats,sel_registerName("wordCountByDay:"),(long)NSDate.date.timeIntervalSince1970);
-            NSArray *actual=@[Object(numbers[0],"numTitle"),Object(numbers[1],"numTitle")];
-            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("setAllInputCount:"),total);
-            ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("setTodayInputCount:"),today);
-            Require([actual isEqual:@[Object(numbers[0],"numTitle"),Object(numbers[1],"numTitle")]],@"refresh matches native count formatting");
+            NSString *(^expected)(NSInteger)=^(NSInteger value){ return [[NSNumberFormatter localizedStringFromNumber:@(value) numberStyle:NSNumberFormatterDecimalStyle] stringByAppendingString:@"字"]; };
+            Require([counts[0].stringValue isEqual:expected(today)] && [counts[1].stringValue isEqual:expected(total)],@"refresh shows engine counts");
             NSView *desktop=[[objc_getClass("SGInputStatStatusView") alloc] initWithFrame:NSMakeRect(0,0,200,24)];
             id conversion=Object((id)objc_getClass("ConversionEngine"),"sharedConversionEngine");
             id engine=Object(conversion,"pyEngine");
@@ -138,15 +146,14 @@ __attribute__((constructor)) static void InspectStatisticsPopover(void) {
             Void(desktop,"updateNumbers");
             Void(controller,"reloadData");
             Require(SpeedReads==0,@"popover and desktop refresh never request speed");
-            Require(Object(controller,"allInputTxt")==numbers[0] && Object(controller,"todayInputTxt")==numbers[1],@"refresh retains numeric controls");
-            Require(view.subviews.count==5 && NSEqualSizes(view.frame.size,NSMakeSize(308,128)),@"refresh preserves two-column layout");
+            Require(view.subviews.count==subviews && NSEqualSizes(view.frame.size,compact),@"refresh preserves two-column layout");
             for (NSView *child in view.subviews) if ([child isKindOfClass:NSTextField.class]) Require(![[(NSTextField *)child stringValue] containsString:@"速度"],@"speed title removed");
-            [button sendAction:button.action to:button.target];
+            Require([row accessibilityPerformPress],@"statistics row press");
             Void(controller,"openInputStatPre");
-            Require(LaunchRequests.count==2,@"button and legacy shortcut both launch settings");
+            Require(LaunchRequests.count==2,@"row and legacy shortcut both launch settings");
             report[@"launch_requests"]=LaunchRequests;
             report[@"foreground_preserved"]=@(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==activeBefore);
-            report[@"native_numeric_controls_preserved"]=@YES;
+            report[@"count_text_matches_engine"]=@YES;
             report[@"native_reload_passed"]=@YES;
             report[@"account_and_gear_removed"]=@YES;
             report[@"speed_removed"]=@YES;
