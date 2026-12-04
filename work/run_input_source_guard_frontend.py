@@ -233,6 +233,7 @@ def stop_app(app):
 
 def evidence_passed(preflight, runtime, client, source, idle=None, diagnostic=False):
     return (not diagnostic and guard_build.automatic_commit_valid(client, source) and guard_build.idle_evidence_valid(idle) and
+            guard_build.background_secure_commit_valid(client, source) and
             preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
             client.get("status") == "completed" and client.get("application_switch_verified") is True and
@@ -240,6 +241,16 @@ def evidence_passed(preflight, runtime, client, source, idle=None, diagnostic=Fa
             client.get("return_same_field_yielded") is True and client.get("source_restored") is True and
             client.get("return_source_restored") is True and client.get("roman_field_forced_abc") is True and
             client.get("roman_field_exit_restored") is True)
+
+
+def background_selection_verified(sample, events):
+    start, end = sample.get("before_abc"), sample.get("after_restore")
+    if not isinstance(events, list) or type(start) not in (int, float) or type(end) not in (int, float):
+        return False
+    return any(isinstance(event, dict) and event.get("event") == "tis_select" and event.get("osstatus") == 0 and
+               event.get("focus_pid") == sample["fixture_pid"] and event.get("secure_test_owner_pid") == sample["holder_pid"] and
+               type(event.get("requested_at")) in (int, float) and start <= event["requested_at"] <= end
+               for event in events)
 
 
 def run(session, pending_only=False, trace_input_method=False, manual=False):
@@ -394,6 +405,11 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
                 raise ValueError("Trace belongs to another helper, run or phase")
             result["guard_trace"] = {key: value for key, value in trace.items() if key != "events"}
             result["guard_trace"]["path"] = str(trace_path)
+            if result.get("passed") is True:
+                matched = background_selection_verified(result["client"]["background_secure_input"], trace.get("events"))
+                result["background_secure_selection_verified"] = matched
+                if not matched:
+                    result.update(status="failed_secure_owner_selection", passed=False)
         except (OSError, ValueError) as error:
             result["guard_trace_error"] = str(error)
             if result.get("passed") is True:

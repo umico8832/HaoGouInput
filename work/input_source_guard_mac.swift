@@ -2,6 +2,38 @@ import AppKit
 import ApplicationServices
 import Carbon
 import Foundation
+import IOKit
+
+enum GuardSecureInput: Equatable {
+    case inactive, unknownOwner, owned(pid_t)
+
+    static func current() -> Self {
+        guard IsSecureEventInputEnabled() else { return .inactive }
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != 0 else { return .unknownOwner }
+        defer { IOObjectRelease(root) }
+        let users = IORegistryEntryCreateCFProperty(root, "IOConsoleUsers" as CFString,
+                                                     kCFAllocatorDefault, 0)?.takeRetainedValue()
+        guard let sessions = users as? [[String: Any]] else { return .unknownOwner }
+        return owner(in: sessions)
+    }
+
+    static func owner(in sessions: [[String: Any]]) -> Self {
+        let active = sessions.filter { $0[kCGSessionOnConsoleKey as String] as? Bool == true }
+        guard active.count == 1, let session = active.first,
+              session[kCGSessionUserIDKey as String] as? uid_t == geteuid(),
+              let pid = session["kCGSSessionSecureInputPID"] as? pid_t, pid > 1 else { return .unknownOwner }
+        return .owned(pid)
+    }
+
+    func blocks(_ foregroundPID: pid_t) -> Bool {
+        switch self {
+        case .inactive: return false
+        case .unknownOwner: return true
+        case .owned(let pid): return pid == foregroundPID
+        }
+    }
+}
 
 private final class GuardAXSubscription {
     private var observer: AXObserver?
@@ -184,7 +216,7 @@ final class GuardMacEnvironment: GuardEnvironment {
         }
         guard isCurrent(request) else { return blocked(.stale) }
         guard AXIsProcessTrusted() else { return blocked(.untrusted) }
-        guard !IsSecureEventInputEnabled() else { return blocked(.secureInput) }
+        guard !GuardSecureInput.current().blocks(request.pid) else { return blocked(.secureInput) }
         mailbox.lock(); focusQueries &+= 1; mailbox.unlock()
         let deadline = ProcessInfo.processInfo.systemUptime + 0.32
         let appRead = attribute(AXUIElementCreateSystemWide(), kAXFocusedApplicationAttribute)
@@ -283,7 +315,7 @@ final class GuardMacEnvironment: GuardEnvironment {
     func targetAvailable() -> Bool { target() != nil }
 
     func selectTarget() -> Bool {
-        guard !stopped, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+        guard !stopped, AXIsProcessTrusted(),
               let focus = deliveredFocus, focus.kind == .editable,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == focus.processID,
               currentSource() == .abc,
@@ -293,9 +325,23 @@ final class GuardMacEnvironment: GuardEnvironment {
 #endif
             return false
         }
+        let secureInput = GuardSecureInput.current()
+        guard !secureInput.blocks(focus.processID) else {
+#if HAOGOU_GUARD_FRONTEND
+            GuardFrontendTrace.shared.record("selection_blocked", ["reason": "secureInput"])
+#endif
+            return false
+        }
+#if HAOGOU_GUARD_FRONTEND
+        let requestedAt = ProcessInfo.processInfo.systemUptime
+#endif
         let status = TISSelectInputSource(source)
 #if HAOGOU_GUARD_FRONTEND
-        GuardFrontendTrace.shared.record("tis_select", ["osstatus": status, "current_source": String(describing: currentSource())])
+        var fields: [String: Any] = ["osstatus": status, "current_source": String(describing: currentSource()),
+                                     "focus_pid": focus.processID, "requested_at": requestedAt]
+        if case .owned(let pid) = secureInput, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+           frontendApplications.contains(id) { fields["secure_test_owner_pid"] = pid }
+        GuardFrontendTrace.shared.record("tis_select", fields)
 #endif
         return status == noErr
     }

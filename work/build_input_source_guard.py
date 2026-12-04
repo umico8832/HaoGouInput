@@ -80,6 +80,13 @@ def automatic_commit_valid(client, source):
             client.get("marked_text") is False and client.get("restore_chinese_committed") is True)
 
 
+def background_secure_commit_valid(client, source):
+    sample = client.get("background_secure_input") if isinstance(client, dict) else None
+    return (automatic_commit_valid(sample, source) and sample.get("released") is True and
+            all(type(sample.get(key)) is int and sample[key] > 1 for key in ("fixture_pid", "holder_pid")) and
+            sample["fixture_pid"] != sample["holder_pid"])
+
+
 def validated_frontend_report():
     path = project.ROOT / "build/input-source-guard/frontend-verification.json"
     try:
@@ -98,6 +105,7 @@ def validated_frontend_report():
              value.get("passed") is True and value.get("formal_profile_used") is False and
              idle_evidence_valid(value.get("idle")) and value.get("application_switch_verified") is True and
              value.get("restore_chinese_committed") is True and automatic_commit_valid(value.get("client"), source) and
+             value.get("background_secure_selection_verified") is True and background_secure_commit_valid(value.get("client"), source) and
              value.get("source_hashes") == source_hashes())
     return value if valid else None
 
