@@ -120,7 +120,7 @@ def compare_reports(session, entries, reports):
             statistics = row["disk"].get("LocalInputStatistics.plist", {})
             statistics.pop("updated", None)
     for index, (left, right) in enumerate(zip(old["rows"], new["rows"])):
-        differences = [field for field in ("key", "value", "title", "enabled_before", "disk", "notifications", "received", "opened", "state_changes", "own_state")
+        differences = [field for field in ("key", "value", "title", "filtered_keyboard", "enabled_before", "disk", "notifications", "received", "opened", "state_changes", "own_state")
                        if left.get(field) != right.get(field)]
         # The sender's native ancestors differ between the toolbar page and the SwiftUI host.
         def actions(row):
@@ -171,6 +171,7 @@ def compare_reports(session, entries, reports):
         if differences:
             failures.append({"index": index, "key": left["key"], "value": left["value"], "differences": differences})
     summary = {"passed": not failures, "level": "L1", "settings": len(entries), "steps": len(old["rows"]),
+               "filtered_keyboard_steps": sum(bool(row.get("filtered_keyboard")) for row in new["rows"]),
                "personal_data_used": False, "failures": failures, "reports": {mode: str(session.root / ("settings-write-" + mode + ".json")) for mode in reports},
                "ignored_volatile_fields": ["LocalInputStatistics.plist.updated"],
                "runtime_only_messages": ["enModeToSogouInputController"],

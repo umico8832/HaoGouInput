@@ -8,6 +8,8 @@ static BOOL Recording;
 static NSUInteger PostDepth,ActionDepth;
 static IMP Post2,Post3,Post4,PostOptions;
 static NSMutableDictionary<NSString *,NSValue *> *OriginalActions;
+static NSSet<NSString *> *ReplayLayoutTitles;
+static NSSet<NSString *> *ReplayEnabledLayouts(id,SEL) { return ReplayLayoutTitles; }
 static id Field(id owner,NSString *name) {
     Ivar ivar=owner?class_getInstanceVariable(object_getClass(owner),name.UTF8String):nullptr;
     return ivar?object_getIvar(owner,ivar):nil;
@@ -167,6 +169,8 @@ __attribute__((constructor)) static void CheckWrites(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
         NSMutableDictionary *report=[@{@"level":@"L1",@"personal_data_used":@NO} mutableCopy];
         NSMutableArray *rows=[NSMutableArray array];report[@"rows"]=rows;
+        Method layoutQuery=nullptr;
+        IMP originalLayoutQuery=nullptr;
         @try {
             NSDictionary *env=NSProcessInfo.processInfo.environment;
             BOOL bridge=[env[@"HAOGOU_WRITE_MODE"] isEqual:@"bridge"];
@@ -175,10 +179,16 @@ __attribute__((constructor)) static void CheckWrites(void) {
             // Native pages reload when selected; the new shell never selects those toolbar pages.
             if (!bridge) for (NSString *name in @[@"_commonViewViewController",@"m_controllerKeyPress",@"m_controllerAdvance"])
                 ((void(*)(id,SEL))objc_msgSend)(Field(HaoGouPrefsController(),name),sel_registerName("reloadPreSet"));
-            NSDictionary<NSString *,HaoGouSettingState *> *states=[HaoGouSettingsBackendShared() settingStates];
+            id<HaoGouSettingsBackend> backend=HaoGouSettingsBackendShared();
+            layoutQuery=class_getInstanceMethod(object_getClass(backend),sel_registerName("enabledKeyboardLayoutTitles"));
+            Require(layoutQuery!=nullptr,@"keyboard layout query is available");
+            ReplayLayoutTitles=[NSSet set];
+            originalLayoutQuery=method_setImplementation(layoutQuery,(IMP)ReplayEnabledLayouts);
+            NSDictionary<NSString *,HaoGouSettingState *> *states=[backend settingStates];
             HaoGouSettingState *keyboard=states[@"keyboard.layout"];
-            Require(keyboard.value>=0 && keyboard.options.count>3,@"native keyboard layouts are populated and selected");
+            Require(keyboard.value>=0 && keyboard.options.count>3,@"keyboard fallback exposes the populated native options and selection");
             for (NSString *title in keyboard.options) Require(![title hasPrefix:@"Item "],@"keyboard menu contains no nib placeholders");
+            NSArray<NSString *> *filteredKeyboardChoices=@[keyboard.options.firstObject,keyboard.options.lastObject];
             report[@"initial"]=States(entries);
             Method m=class_getInstanceMethod(NSDistributedNotificationCenter.class,@selector(postNotificationName:object:));Post2=method_setImplementation(m,(IMP)P2);
             m=class_getInstanceMethod(NSDistributedNotificationCenter.class,@selector(postNotificationName:object:userInfo:));Post3=method_setImplementation(m,(IMP)P3);
@@ -200,6 +210,9 @@ __attribute__((constructor)) static void CheckWrites(void) {
                 [steps addObject:@{@"key":prep[0],@"value":prep[1],@"preparation":@YES}];
             for (NSDictionary *entry in entries) {
                 if ([entry[@"key"] isEqual:@"smart.newWord"]) [steps addObject:@{@"key":@"smart.frequency",@"value":@0,@"preparation":@YES}];
+                if ([entry[@"key"] isEqual:@"keyboard.layout"])
+                    for (NSString *title in filteredKeyboardChoices)
+                        [steps addObject:@{@"key":@"keyboard.layout",@"value":@([keyboard.options indexOfObject:title]),@"title":title,@"filtered_keyboard":@YES}];
                 HaoGouSettingState *state=states[entry[@"key"]];
                 NSArray *values=state.kind==HaoGouSettingKindAction?@[@0]:state.kind==HaoGouSettingKindToggle?@[@1,@0,@1]:nil;
                 if ([entry[@"key"] isEqual:@"menubar.total"] || [entry[@"key"] isEqual:@"menubar.today"]) values=@[@1,@1];
@@ -228,6 +241,16 @@ __attribute__((constructor)) static void CheckWrites(void) {
                 NSMutableDictionary *row=[step mutableCopy];[rows addObject:row];
                 row[@"enabled_before"]=@(control.enabled);
                 Require(control.enabled!=[step[@"blocked"] boolValue],[NSString stringWithFormat:@"%@ has expected enabled state",key]);
+                if ([key isEqual:@"keyboard.layout"]) {
+                    BOOL filtered=[step[@"filtered_keyboard"] boolValue];
+                    ReplayLayoutTitles=filtered?[NSSet setWithArray:filteredKeyboardChoices]:[NSSet set];
+                    if (filtered) {
+                        NSMutableSet *allowed=[ReplayLayoutTitles mutableCopy];
+                        [allowed addObject:[(NSPopUpButton *)control titleOfSelectedItem]];
+                        NSArray *choices=[backend settingStates][key].options;
+                        Require([allowed isEqual:[NSSet setWithArray:choices]] && choices.count==allowed.count,@"filtered keyboard replay shows enabled choices plus current");
+                    }
+                }
                 NSDictionary *beforeStates=States(entries);
                 NSView *parent=control.superview;NSWindow *window=control.window;
                 Posts=[NSMutableArray array];Actions=[NSMutableArray array];Opened=[NSMutableArray array];
@@ -271,6 +294,7 @@ __attribute__((constructor)) static void CheckWrites(void) {
             Require(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=getpid(),@"settings never activate");
             report[@"passed"]=@YES;
         } @catch (NSException *exception) {report[@"passed"]=@NO;report[@"error"]=exception.reason ?: exception.name;}
+        @finally { if (originalLayoutQuery) method_setImplementation(layoutQuery,originalLayoutQuery); }
         WriteReport(report);
     });
 }

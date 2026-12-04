@@ -1,5 +1,7 @@
 #import "settings_ui_bridge.h"
 #import "preferences_runtime.h"
+#import <Carbon/Carbon.h>
+#import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -40,6 +42,111 @@ static NSArray<NSMenuItem *> *Choices(NSPopUpButton *popup) {
     }
     return items;
 }
+static CFStringRef TISKey(const char *name) {
+    auto symbol=(const CFStringRef *)dlsym(RTLD_DEFAULT,name);
+    Require(symbol!=nullptr,@"TIS constant is available");
+    return *symbol;
+}
+static NSDictionary<NSString *,NSString *> *SystemLayouts(BOOL all) {
+    auto list=(decltype(&TISCreateInputSourceList))dlsym(RTLD_DEFAULT,"TISCreateInputSourceList");
+    auto property=(decltype(&TISGetInputSourceProperty))dlsym(RTLD_DEFAULT,"TISGetInputSourceProperty");
+    Require(list && property,@"TIS layout APIs are available");
+    NSDictionary *query=@{(__bridge NSString *)TISKey("kTISPropertyInputSourceType"):(__bridge NSString *)TISKey("kTISTypeKeyboardLayout")};
+    CFArrayRef sources=list((__bridge CFDictionaryRef)query,all);
+    NSMutableDictionary *titles=[NSMutableDictionary dictionary];
+    for (CFIndex i=0;sources && i<CFArrayGetCount(sources);i++) {
+        auto source=(TISInputSourceRef)CFArrayGetValueAtIndex(sources,i);
+        NSString *identifier=(__bridge NSString *)property(source,TISKey("kTISPropertyInputSourceID"));
+        NSString *title=(__bridge NSString *)property(source,TISKey("kTISPropertyLocalizedName"));
+        if (identifier.length && title.length) titles[identifier]=title;
+    }
+    if (sources) CFRelease(sources);
+    return titles;
+}
+static NSArray<NSString *> *NativeKeyboardTitles(NSPopUpButton *popup) {
+    NSMutableArray *titles=[NSMutableArray array];
+    NSMutableSet *submenu=[NSMutableSet set];
+    NSArray<NSMenuItem *> *items=Choices(popup);
+    for (NSMenuItem *item in items) if (item.menu!=popup.menu) [submenu addObject:item.title];
+    for (NSMenuItem *item in items) if (item.menu!=popup.menu || ![submenu containsObject:item.title]) [titles addObject:item.title];
+    return titles;
+}
+static NSArray<NSString *> *ExpectedKeyboardTitles(NSPopUpButton *popup,NSSet<NSString *> *enabled) {
+    NSArray<NSString *> *native=NativeKeyboardTitles(popup);
+    NSMutableSet *allowed=[NSMutableSet setWithArray:native];
+    [allowed intersectSet:enabled];
+    if (!allowed.count) return native;
+    if (popup.titleOfSelectedItem) [allowed addObject:popup.titleOfSelectedItem];
+    return [native filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id title,NSDictionary *) {
+        return [allowed containsObject:title];
+    }]];
+}
+static NSSet<NSString *> *FixtureLayoutTitles;
+static NSSet<NSString *> *FixtureEnabledLayouts(id,SEL) { return FixtureLayoutTitles; }
+static HaoGouSettingState *CheckKeyboardOptions(id<HaoGouSettingsBackend> backend,NSPopUpButton *popup,NSArray<NSString *> *expected) {
+    NSArray *native=NativeKeyboardTitles(popup);
+    NSArray *items=popup.itemArray;
+    NSMenuItem *selected=popup.selectedItem;
+    HaoGouSettingState *state=[backend settingStates][@"keyboard.layout"];
+    Require([state.options isEqual:expected] && state.options.count>0,@"keyboard options match the expected nonempty list in native order");
+    Require(state.value>=0 && [state.options[state.value] isEqual:popup.titleOfSelectedItem],@"keyboard options retain the native selection");
+    Require([items isEqual:popup.itemArray] && [native isEqual:NativeKeyboardTitles(popup)] && selected==popup.selectedItem,@"reading keyboard options leaves the native menu untouched");
+    return state;
+}
+static NSDictionary *CheckKeyboardRegression(id owner) {
+    id<HaoGouSettingsBackend> backend=HaoGouSettingsBackendShared();
+    [backend settingStates];
+    NSPopUpButton *popup=IvarObject(owner,@"m_keyboardButton");
+    NSArray<NSString *> *full=NativeKeyboardTitles(popup);
+    NSSet *enabled=[NSSet setWithArray:SystemLayouts(NO).allValues];
+    NSArray *expected=ExpectedKeyboardTitles(popup,enabled);
+    CheckKeyboardOptions(backend,popup,expected);
+    Require(full.count>3 && [NSSet setWithArray:full].count==full.count,@"native keyboard choices are populated and unique by title");
+    NSDictionary *installed=SystemLayouts(YES);
+    NSString *abc=installed[@"com.apple.keylayout.ABC"],*us=installed[@"com.apple.keylayout.US"];
+    Require(abc && us && [full containsObject:abc] && [full containsObject:us],@"native ABC and US fixtures exist");
+    Method method=class_getInstanceMethod(object_getClass(backend),sel_registerName("enabledKeyboardLayoutTitles"));
+    Require(method!=nullptr,@"keyboard layout query is available");
+    IMP original=method_setImplementation(method,(IMP)FixtureEnabledLayouts);
+    @try {
+        FixtureLayoutTitles=[NSSet setWithArray:@[abc,us]];
+        SEL reload=sel_registerName("reloadPreSet");
+        for (NSString *title in @[abc,us,abc,us]) {
+            HaoGouSettingState *state=CheckKeyboardOptions(backend,popup,ExpectedKeyboardTitles(popup,FixtureLayoutTitles));
+            NSUInteger index=[state.options indexOfObject:title];
+            Require(index!=NSNotFound,@"enabled keyboard fixture remains present");
+            [backend setSettingValue:index forKey:@"keyboard.layout"];
+            for (NSUInteger attempt=0;attempt<=3;attempt++) {
+                if (attempt) ((void(*)(id,SEL))objc_msgSend)(owner,reload);
+                Require([popup.titleOfSelectedItem isEqual:title],@"selected keyboard title survives native reload");
+                Require([NativeKeyboardTitles(popup) isEqual:full],@"all native keyboard titles keep their original order after selection and reload");
+                CheckKeyboardOptions(backend,popup,ExpectedKeyboardTitles(popup,FixtureLayoutTitles));
+            }
+        }
+        FixtureLayoutTitles=[NSSet setWithObject:abc];
+        NSArray *pair=[full filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF IN %@",@[abc,us]]];
+        CheckKeyboardOptions(backend,popup,pair);
+        FixtureLayoutTitles=[NSSet setWithObject:us];
+        CheckKeyboardOptions(backend,popup,@[us]);
+        FixtureLayoutTitles=[NSSet setWithObject:@"HT layout without a native menu item"];
+        CheckKeyboardOptions(backend,popup,full);
+        FixtureLayoutTitles=[NSSet set];
+        CheckKeyboardOptions(backend,popup,full);
+
+        FixtureLayoutTitles=[NSSet setWithObject:abc];
+        HaoGouSettingState *state=CheckKeyboardOptions(backend,popup,pair);
+        FixtureLayoutTitles=[NSSet setWithObject:us];
+        ((void(*)(id,SEL))objc_msgSend)(owner,reload);
+        [backend setSettingValue:[state.options indexOfObject:abc] forKey:@"keyboard.layout"];
+        Require([popup.titleOfSelectedItem isEqual:abc],@"layout changes between read and write do not retarget a displayed option index");
+    } @finally {
+        method_setImplementation(method,original);
+        FixtureLayoutTitles=nil;
+    }
+    return @{@"real_enabled_layouts":@(enabled.count),@"real_menu_options":@(expected.count),@"native_options":@(full.count),
+        @"disabled_current_retained":@YES,@"unmatched_fallback":@YES,@"empty_fallback":@YES,@"selection_index_stable":@YES,
+        @"repeated_selection_reload_stable":@YES};
+}
 static NSDictionary *CheckState(NSDictionary *entry,HaoGouSettingState *state,id controller) {
     NSString *ownerName=@{@"Common":@"_commonViewViewController",@"KeyPress":@"m_controllerKeyPress",@"Advance":@"m_controllerAdvance"}[entry[@"owner"]];
     id owner=IvarObject(controller,ownerName);
@@ -53,15 +160,11 @@ static NSDictionary *CheckState(NSDictionary *entry,HaoGouSettingState *state,id
         NSPopUpButton *popup=control;
         NSArray *items=Choices(popup);
         NSArray *titles=[items valueForKey:@"title"];
-        if ([entry[@"key"] isEqual:@"keyboard.layout"]) {
-            NSMutableArray *canonical=[NSMutableArray array];
-            NSMutableSet *submenu=[NSMutableSet set];
-            for (NSMenuItem *parent in popup.itemArray)
-                for (NSMenuItem *child in parent.submenu.itemArray) if (!child.hidden && !child.separatorItem) [submenu addObject:child.title];
-            for (NSMenuItem *item in items) if (item.menu!=popup.menu || ![submenu containsObject:item.title]) [canonical addObject:item];
-            items=canonical;titles=[items valueForKey:@"title"];
+        BOOL keyboard=[entry[@"key"] isEqual:@"keyboard.layout"];
+        if (keyboard) {
+            titles=ExpectedKeyboardTitles(popup,[NSSet setWithArray:SystemLayouts(NO).allValues]);
         }
-        NSUInteger index=[items indexOfObjectIdenticalTo:popup.selectedItem];
+        NSUInteger index=(!keyboard && popup.selectedItem)?[items indexOfObjectIdenticalTo:popup.selectedItem]:NSNotFound;
         if (index==NSNotFound && popup.titleOfSelectedItem) index=[titles indexOfObject:popup.titleOfSelectedItem];
         matches&=state.kind==HaoGouSettingKindChoice && [state.options isEqual:titles] && state.value==(index==NSNotFound?-1:(NSInteger)index);
     } else if ([control isKindOfClass:NSMatrix.class]) {
@@ -85,21 +188,7 @@ __attribute__((constructor)) static void CheckBridge(void) {
             id controller=HaoGouPrefsController();
             Require(controller!=nil,@"native settings controller exists");
             if (getenv("HAOGOU_KEYBOARD_REGRESSION")) {
-                id owner=IvarObject(controller,@"m_controllerKeyPress");
-                NSArray *baseline=[HaoGouSettingsBackendShared() settingStates][@"keyboard.layout"].options;
-                Require([baseline containsObject:@"ABC"],@"ABC fixture is present");
-                for (NSString *title in @[@"ABC",@"美国",@"ABC",@"美国"]) {
-                    NSInteger index=[[HaoGouSettingsBackendShared() settingStates][@"keyboard.layout"].options indexOfObject:title];
-                    Require(index!=NSNotFound,@"keyboard choice remains present");
-                    [HaoGouSettingsBackendShared() setSettingValue:index forKey:@"keyboard.layout"];
-                    for (NSUInteger reload=0;reload<=3;reload++) {
-                        if (reload) ((void(*)(id,SEL))objc_msgSend)(owner,sel_registerName("reloadPreSet"));
-                        HaoGouSettingState *state=[HaoGouSettingsBackendShared() settingStates][@"keyboard.layout"];
-                        Require([state.options isEqual:baseline],@"keyboard choices retain their count and order after selection and reload");
-                        Require(state.value>=0 && [state.options[state.value] isEqual:title],@"selected keyboard title survives native reload");
-                    }
-                }
-                report[@"keyboard_abc_us_repeated_selection_reload_stable"]=@YES;
+                report[@"keyboard"]=CheckKeyboardRegression(IvarObject(controller,@"m_controllerKeyPress"));
             }
             BOOL expectedNew=[NSProcessInfo.processInfo.environment[@"HAOGOU_EXPECT_NEW_SETTINGS"] isEqual:@"1"];
             NSWindow *window=NewWindow();

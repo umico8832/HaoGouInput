@@ -2,6 +2,7 @@
 // 读：直接读取原生控件的状态；写：设置原生控件后发送它原来的 action，保存与通知仍由原生代码完成。
 #import "settings_ui_bridge.h"
 #import "preferences_runtime.h"
+#import <Carbon/Carbon.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <initializer_list>
@@ -121,7 +122,20 @@ NSArray<NSMenuItem *> *MenuChoices(NSPopUpButton *popup) {
         // 原生把最近选中的其他布局复制到顶层；展开后保留子菜单里的固定位置。
         else if (!keyboard || ![submenuTitles containsObject:item.title]) [items addObject:item];
     }
+    NSMenuItem *selected=popup.selectedItem;
+    if (keyboard && selected && !selected.separatorItem && !selected.hasSubmenu &&
+        ![items containsObject:selected] && ![[items valueForKey:@"title"] containsObject:selected.title]) [items addObject:selected];
     return items;
+}
+NSArray<NSMenuItem *> *FilterKeyboardChoices(NSArray<NSMenuItem *> *items,NSString *selectedTitle,NSSet<NSString *> *enabledTitles) {
+    NSMutableArray<NSMenuItem *> *filtered=[NSMutableArray array];
+    BOOL matched=NO;
+    for (NSMenuItem *item in items) {
+        BOOL enabled=[enabledTitles containsObject:item.title];
+        matched|=enabled;
+        if (enabled || [item.title isEqualToString:selectedTitle]) [filtered addObject:item];
+    }
+    return matched?filtered:items;
 }
 // 打开原生二级设置窗口的按钮；其余按钮都是带状态的复选框。
 BOOL IsActionKey(const char *key) {
@@ -223,8 +237,10 @@ void RebuildPhraseDisplay(id manager) {
 @property NSMutableDictionary<NSString *,HaoGouApplicationRow *> *transientApplications;
 @property BOOL statisticsSaveFailed;
 @property(copy,nullable) NSString *phraseLoadingError;
+@property(copy,nullable) NSArray<NSString *> *keyboardOptions;
 + (instancetype)shared;
 - (void)notifyChanged;
+- (NSSet<NSString *> *)enabledKeyboardLayoutTitles;
 @end
 
 @implementation HaoGouSettingsBridgeBackend
@@ -239,6 +255,8 @@ void RebuildPhraseDisplay(id manager) {
             weakBackend.statisticsSaveFailed=![note.userInfo[@"saved"] boolValue];
             [NSNotificationCenter.defaultCenter postNotificationName:HaoGouSettingsStatisticsDidChangeNotification object:weakBackend];
         }];
+        [NSDistributedNotificationCenter.defaultCenter addObserverForName:(__bridge NSString *)kTISNotifyEnabledKeyboardInputSourcesChanged
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){ [weakBackend notifyChanged]; }];
     });
     return backend;
 }
@@ -246,6 +264,19 @@ void RebuildPhraseDisplay(id manager) {
     dispatch_async(dispatch_get_main_queue(),^{
         [NSNotificationCenter.defaultCenter postNotificationName:HaoGouSettingsStatesDidChangeNotification object:self];
     });
+}
+- (NSSet<NSString *> *)enabledKeyboardLayoutTitles {
+    NSDictionary *filter=@{(__bridge NSString *)kTISPropertyInputSourceType:(__bridge NSString *)kTISTypeKeyboardLayout};
+    CFArrayRef sources=TISCreateInputSourceList((__bridge CFDictionaryRef)filter,false);
+    NSMutableSet<NSString *> *titles=[NSMutableSet set];
+    // 原生 changeKeyBoard 按 TIS 的本地化名称找 source ID，菜单项本身不保存 ID。
+    for (CFIndex i=0;sources && i<CFArrayGetCount(sources);i++) {
+        auto source=(TISInputSourceRef)CFArrayGetValueAtIndex(sources,i);
+        NSString *title=(__bridge NSString *)TISGetInputSourceProperty(source,kTISPropertyLocalizedName);
+        if (title.length) [titles addObject:title];
+    }
+    if (sources) CFRelease(sources);
+    return titles;
 }
 - (NSDictionary<NSString *,HaoGouSettingState *> *)settingStates {
     PrepareNativePages();
@@ -259,9 +290,12 @@ void RebuildPhraseDisplay(id manager) {
         if ([control isKindOfClass:NSPopUpButton.class]) {
             NSPopUpButton *popup=(NSPopUpButton *)control;
             NSArray<NSMenuItem *> *items=MenuChoices(popup);
+            BOOL keyboard=[state.key isEqualToString:@"keyboard.layout"];
+            if (keyboard) items=FilterKeyboardChoices(items,popup.titleOfSelectedItem,[self enabledKeyboardLayoutTitles]);
             NSMutableArray *titles=[NSMutableArray array];
             for (NSMenuItem *item in items) [titles addObject:item.title ?: @""];
             state.kind=HaoGouSettingKindChoice;state.options=titles;
+            if (keyboard) self.keyboardOptions=state.options;
             NSUInteger index=popup.selectedItem?[items indexOfObjectIdenticalTo:popup.selectedItem]:NSNotFound;
             if (index==NSNotFound && popup.titleOfSelectedItem) index=[titles indexOfObject:popup.titleOfSelectedItem];
             state.value=index==NSNotFound?-1:(NSInteger)index;
@@ -310,8 +344,15 @@ void RebuildPhraseDisplay(id manager) {
     if ([control isKindOfClass:NSPopUpButton.class]) {
         NSPopUpButton *popup=(NSPopUpButton *)control;
         NSArray<NSMenuItem *> *items=MenuChoices(popup);
-        if (value<0 || value>=(NSInteger)items.count) { [self notifyChanged];return; }
-        NSMenuItem *item=items[value];
+        NSInteger index=value;
+        if ([key isEqualToString:@"keyboard.layout"]) {
+            // 序号对应刚交给界面的标题；系统布局或原生菜单重载后，仍按这个标题选择。
+            NSArray<NSString *> *titles=self.keyboardOptions ?: [self settingStates][key].options;
+            if (value<0 || value>=(NSInteger)titles.count) { [self notifyChanged];return; }
+            index=[[items valueForKey:@"title"] indexOfObject:titles[value]];
+        }
+        if (index<0 || index>=(NSInteger)items.count) { [self notifyChanged];return; }
+        NSMenuItem *item=items[index];
         if (item.menu==popup.menu) [popup selectItem:item];
         SEL generic=sel_registerName("_popUpItemAction:");
         if (item.action && item.action!=generic) [NSApp sendAction:item.action to:item.target from:item];
