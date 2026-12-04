@@ -22,8 +22,7 @@ static const CGFloat StatisticsHeadingHeight=50;
 static const char StatisticsViewKey=1, StatisticsTimerKey=2;
 static const char SaveStatusObserverKey=5;
 static const char InterfaceSettingsKey=6;
-static const char ViewportKey=7, UserWindowSizeKey=8, WindowObserversKey=9, CurrentPageKey=10, OriginalFramesKey=11;
-static BOOL ArrangingWindow;
+static const char ViewportKey=7, WindowPositionObserverKey=9, CurrentPageKey=10, OriginalFramesKey=11;
 static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
@@ -41,7 +40,7 @@ static NSInteger PhraseSystemError;
 struct PhraseInitDiagnostics {int first,second,third;long long elapsed;};
 static PhraseInitDiagnostics SettingsEngineDiagnostics;
 static BOOL OpenRequestedTab(NSInteger index);
-static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow);
+static void ArrangePage(id controller,NSInteger index,BOOL resetScroll);
 
 @interface SGOfflinePreferencesRuntime : NSObject
 + (id)currentController;
@@ -447,11 +446,7 @@ static void SetSettingsFrame(id object,SEL selector,NSRect frame,BOOL display,BO
     ((void(*)(id,SEL,NSRect,BOOL,BOOL))OriginalAnimatedFrame)(object,selector,frame,display,settings?NO:animate);
 }
 static void ZoomSettingsWindow(id object,SEL selector,id sender) {
-    ((void(*)(id,SEL,id))OriginalZoom)(object,selector,sender);
-    if (object==Object(ActiveSettingsController,"m_panel")) {
-        NSWindow *window=object;
-        objc_setAssociatedObject(window,&UserWindowSizeKey,[NSValue valueWithSize:window.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    if (object!=Object(ActiveSettingsController,"m_panel")) ((void(*)(id,SEL,id))OriginalZoom)(object,selector,sender);
 }
 static void SetSettingsLevel(id object,SEL selector,NSWindowLevel level) {
     if (object==Object(ActiveSettingsController,"m_panel")) {
@@ -537,12 +532,9 @@ static NSDictionary *WindowPreferences(void) {
     return [NSDictionary dictionaryWithContentsOfFile:[ProfileRoot() stringByAppendingPathComponent:@"LocalWindowPreferences.plist"]] ?: @{};
 }
 static void ApplyWindowMode(NSWindow *panel,BOOL pinned) {
-    panel.styleMask |= NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable;
     panel.hidesOnDeactivate=NO;
     if ([panel isKindOfClass:NSPanel.class]) [(NSPanel *)panel setFloatingPanel:NO];
     panel.level=pinned?NSFloatingWindowLevel:NSNormalWindowLevel;
-    panel.contentMinSize=NSMakeSize(SettingsContentWidth,220);
-    panel.contentMaxSize=NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
 }
 @implementation HaoGouInterfaceSettings
 - (instancetype)init {
@@ -856,7 +848,7 @@ static CGFloat CompactNativePage(NSView *root,NSInteger index,CGFloat width,CGFl
         }
         top-=rowHeight+2;
     }
-    if (footer) footer.frame=NSMakeRect(width-24-OriginalFrame(root,footer).size.width,16,OriginalFrame(root,footer).size.width,32);
+    if (footer) footer.frame=NSMakeRect(width-24-OriginalFrame(root,footer).size.width,height-naturalHeight+16,OriginalFrame(root,footer).size.width,32);
     for (NSView *view in root.subviews) if (!view.hidden && [view isKindOfClass:NSTextField.class] && ![view.identifier isEqual:@"haogouInterfaceSaveStatus"]) [(NSTextField *)view setTextColor:[(NSTextField *)view font].pointSize<=11?NSColor.secondaryLabelColor:NSColor.labelColor];
     return naturalHeight;
 }
@@ -883,13 +875,11 @@ static void SyncToolbarSelection(id controller,NSInteger index) {
     [panel.effectiveAppearance performAsCurrentDrawingAppearance:^{statistics.image=StatisticsToolbarImage(index==0);}];
     toolbar.selectedItemIdentifier=toolbar.items[index].itemIdentifier;
 }
-static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
+static void ArrangePage(id controller,NSInteger index,BOOL resetScroll) {
     NSWindow *panel=Object(controller,"m_panel");
     if (!panel) return;
-    BOOL previous=ArrangingWindow;ArrangingWindow=YES;
-    CGFloat chrome=panel.frame.size.height-panel.contentView.bounds.size.height;
     NSView *document=index==0?objc_getAssociatedObject(controller,&StatisticsViewKey):NativePage(controller,index);
-    if (!document) {ArrangingWindow=previous;return;}
+    if (!document) return;
     NSScrollView *scroll=objc_getAssociatedObject(panel,&ViewportKey);
     if (!scroll) {
         scroll=[[NSScrollView alloc] initWithFrame:panel.contentView.bounds];
@@ -897,17 +887,8 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
         scroll.drawsBackground=NO;scroll.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
         objc_setAssociatedObject(panel,&ViewportKey,scroll,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    CGFloat width=MAX(SettingsContentWidth,panel.contentView.bounds.size.width);
-    CGFloat natural=index==0?216+HaoGouStatisticsHeatmapHeight(width-56):CompactNativePage(document,index,width,0);
-    NSValue *userSize=objc_getAssociatedObject(panel,&UserWindowSizeKey);
-    if (resizeWindow) {
-        NSSize size=userSize?userSize.sizeValue:NSMakeSize(width,natural);
-        NSRect frame=panel.frame;frame.origin.y=NSMaxY(frame)-(size.height+chrome);frame.size=NSMakeSize(size.width,size.height+chrome);
-        frame=HaoGouConstrainedFrame(frame,(panel.screen ?: NSScreen.mainScreen).visibleFrame);
-        [panel setFrame:frame display:YES];
-    }
     if (panel.contentView!=scroll) {scroll.documentView=nil;panel.contentView=scroll;}
-    width=MAX(1,scroll.contentSize.width);
+    CGFloat width=MAX(1,scroll.contentSize.width);
     if (index==0) document.frame=NSMakeRect(0,0,width,MAX(216+HaoGouStatisticsHeatmapHeight(width-56),scroll.contentSize.height));
     else CompactNativePage(document,index,width,scroll.contentSize.height);
     scroll.documentView=document;document.hidden=NO;document.needsLayout=YES;
@@ -918,7 +899,7 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
         else CompactNativePage(document,index,tiledWidth,scroll.contentSize.height);
     }
     objc_setAssociatedObject(panel,&CurrentPageKey,@(index),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (resizeWindow) {
+    if (resetScroll) {
         [scroll.contentView scrollToPoint:NSMakePoint(0,MAX(0,document.frame.size.height-scroll.contentSize.height))];
         [scroll reflectScrolledClipView:scroll.contentView];
     }
@@ -931,12 +912,9 @@ static void ArrangePage(id controller,NSInteger index,BOOL resizeWindow) {
         panel.hidesOnDeactivate=NO;
     }
     SyncToolbarSelection(controller,index);
-    ArrangingWindow=previous;
 }
 static void ShowStatistics(id controller) {
-    BOOL before=ArrangingWindow;ArrangingWindow=YES;
     ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(controller,sel_registerName("toolbarWillSwitchToIndex:"),1);
-    ArrangingWindow=before;
     SGOfflineStatisticsView *view=objc_getAssociatedObject(controller,&StatisticsViewKey);
     if (!view) {
         view=[[SGOfflineStatisticsView alloc] initWithFrame:NSMakeRect(0,0,SettingsContentWidth,410)];
@@ -950,9 +928,7 @@ static void SwitchTab(id self, SEL selector, NSInteger index) {
     if (index>=toolbar.items.count) return;
     toolbar.selectedItemIdentifier=toolbar.items[index].itemIdentifier;
     if (index==0) { ShowStatistics(self); return; }
-    BOOL before=ArrangingWindow;ArrangingWindow=YES;
     ((void(*)(id,SEL,NSInteger))OriginalSwitchTab)(self,selector,index);
-    ArrangingWindow=before;
     PruneAppearance(self);
     PruneWindows();
     ArrangePage(self,index,YES);
@@ -978,9 +954,7 @@ static void RefreshTab(id self, SEL selector, int index) {
     NSToolbar *toolbar=Object(self,"m_toolbar");
     NSToolbarItem *item=Object(self,"itemUser");
     if ([toolbar.selectedItemIdentifier isEqualToString:item.itemIdentifier]) { ShowStatistics(self); return; }
-    BOOL before=ArrangingWindow;ArrangingWindow=YES;
     ((void(*)(id,SEL,int))OriginalRefreshTab)(self,selector,index);
-    ArrangingWindow=before;
     PruneAppearance(self);
     PruneWindows();
     NSInteger selected=[toolbar.items indexOfObjectPassingTest:^BOOL(NSToolbarItem *candidate,NSUInteger position,BOOL *stop){return [candidate.itemIdentifier isEqual:toolbar.selectedItemIdentifier];}];
@@ -1013,23 +987,30 @@ static void InitPage(id self, SEL selector) {
     // 原生设置按自己的主题项给窗口定外观；主题项已经移除，这里清掉，让旧界面也跟随系统浅色和深色。
     NSApp.appearance=nil;
     for (NSWindow *window in NSApp.windows) window.appearance=nil;
-    __weak id weakController=self;
-    if (!objc_getAssociatedObject(panel,&WindowObserversKey)) {
-        id observer=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-            id controller=weakController;
-            if (!controller || ArrangingWindow) return;
-            NSWindow *window=Object(controller,"m_panel");
-            NSNumber *page=objc_getAssociatedObject(window,&CurrentPageKey);
-            if (!page) return;
-            if (window.inLiveResize) objc_setAssociatedObject(window,&UserWindowSizeKey,[NSValue valueWithSize:window.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            ArrangePage(controller,page.integerValue,NO);
+    PruneWindows();
+    if (!objc_getAssociatedObject(panel,&WindowPositionObserverKey)) {
+        NSString *positionKey=@"HaoGouLegacySettingsPosition";
+        NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+        NSString *savedPosition=[defaults stringForKey:positionKey];
+        NSPoint topLeft=savedPosition?NSPointFromString(savedPosition):NSMakePoint(NSMinX(panel.frame),NSMaxY(panel.frame));
+        panel.frameAutosaveName=@"";
+        panel.styleMask=(panel.styleMask|NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable)&~NSWindowStyleMaskResizable;
+        panel.collectionBehavior=(panel.collectionBehavior&~(NSWindowCollectionBehaviorFullScreenPrimary|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorFullScreenAllowsTiling))|NSWindowCollectionBehaviorFullScreenNone|NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+        panel.tabbingMode=NSWindowTabbingModeDisallowed;
+        [panel standardWindowButton:NSWindowZoomButton].enabled=NO;
+        CGFloat height=CompactNativePage(NativePage(self,1),1,SettingsContentWidth,0);
+        NSRect frame=[panel frameRectForContentRect:NSMakeRect(0,0,SettingsContentWidth,height)];
+        frame.origin=NSMakePoint(topLeft.x,topLeft.y-NSHeight(frame));
+        [panel setFrame:HaoGouConstrainedFrame(frame,(panel.screen ?: NSScreen.mainScreen).visibleFrame) display:NO];
+        panel.contentMinSize=panel.contentView.bounds.size;
+        panel.contentMaxSize=panel.contentView.bounds.size;
+        id observer=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidMoveNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            NSRect frame=[(NSWindow *)note.object frame];
+            [defaults setObject:NSStringFromPoint(NSMakePoint(NSMinX(frame),NSMaxY(frame))) forKey:positionKey];
         }];
-        id ended=[[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidEndLiveResizeNotification object:panel queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-            NSWindow *window=note.object;
-            if (!ArrangingWindow) objc_setAssociatedObject(window,&UserWindowSizeKey,[NSValue valueWithSize:window.contentView.bounds.size],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }];
-        objc_setAssociatedObject(panel,&WindowObserversKey,@[observer,ended],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(panel,&WindowPositionObserverKey,observer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    __weak id weakController=self;
     NSTimer *timer=[NSTimer scheduledTimerWithTimeInterval:2 repeats:YES block:^(NSTimer *timer){
         id controller=weakController;
         if (!controller) { [timer invalidate]; return; }
@@ -1038,7 +1019,6 @@ static void InitPage(id self, SEL selector) {
         PruneWindows();
     }];
     objc_setAssociatedObject(self,&StatisticsTimerKey,timer,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    PruneWindows();
     if ([[NSProcessInfo processInfo].environment[@"SGOFF_SETTINGS_TAB"] isEqualToString:@"0"]) {
         SwitchTab(self,sel_registerName("toolbarWillSwitchToIndex:"),0);
     }

@@ -4,6 +4,11 @@
 static void SeedSettingsPage(void) {
     NSString *page=NSProcessInfo.processInfo.environment[@"HAOGOU_SEED_PAGE"];
     if (page) [NSUserDefaults.standardUserDefaults setObject:page forKey:@"HaoGouSettingsUIPage"];
+    NSString *oldFrame=NSProcessInfo.processInfo.environment[@"HAOGOU_SEED_OLD_FRAME"];
+    if (oldFrame) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"HaoGouSettingsUIPosition"];
+        [NSUserDefaults.standardUserDefaults setObject:oldFrame forKey:@"NSWindow Frame HaoGouSettingsUI"];
+    }
 }
 
 static BOOL RunSemanticSettingsProbe(const char *suite) {

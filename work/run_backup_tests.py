@@ -1,6 +1,7 @@
 import json
 import os
 import plistlib
+import re
 import shutil
 import signal
 import subprocess
@@ -34,15 +35,21 @@ def stop_backup_helpers(session):
             pass
     wait_for_backup_exit(session)
 
-
-def confirmed_export(session, core, ui, destination):
+def configure_helper(session, **values):
     helper = session.app / "Contents/Helpers/HaoGouBackup.app"
     info = helper / "Contents/Info.plist"
     metadata = plistlib.loads(info.read_bytes())
-    metadata["HaoGouBackupTestExportDirectory"] = str(destination)
+    metadata.update(values)
     info.write_bytes(plistlib.dumps(metadata))
     sign(helper)
     sign(session.app)
+
+
+EXPORT_PANEL = {"files": False, "directories": True, "multiple": False, "prompt": "备份到这里"}
+
+
+def confirmed_export(session, core, ui, destination):
+    configure_helper(session, HaoGouBackupTestExportDirectory=str(destination))
     session.lease()
     ready = session.root / "backup-lifecycle-ready.json"
     ui_report = session.root / "backup-ui.json"
@@ -75,8 +82,9 @@ def confirmed_export(session, core, ui, destination):
                     raise RuntimeError("Confirmed export timed out before the helper reported completion")
                 time.sleep(.1)
             launch = json.loads(launch_report.read_text())
-            steps = ["导出好狗备份", "准备操作", "正在导出备份", "备份已导出"]
+            steps = ["导出好狗备份", "正在导出备份", "备份已导出"]
             if (not launch["passed"] or launch["steps"] != steps or launch["input_pids"] != [input_process.pid]
+                    or launch["export_panel"] != EXPORT_PANEL or launch["completion_buttons"] != ["好", "在访达中显示"]
                     or not launch["source_before"] or launch["source_before"] != launch["source_after"]):
                 raise RuntimeError("Confirmed export failed: " + json.dumps(launch, ensure_ascii=False))
             interface = json.loads(ui_report.read_text())
@@ -84,8 +92,10 @@ def confirmed_export(session, core, ui, destination):
                 raise RuntimeError("Confirmed export did not start from the settings export action")
             if input_process.wait(5) != 0 or settings.wait(5) != 0:
                 raise RuntimeError("Input process or settings did not exit normally for the confirmed export")
-            if (destination / "confirmed.haogoubackup").stat().st_size == 0:
-                raise RuntimeError("Confirmed export produced an empty archive")
+            archives = list(destination.glob("*.haogoubackup"))
+            if (len(archives) != 1 or not re.fullmatch(r"好狗备份-\d{4}-\d{2}-\d{2}-\d{6}\.haogoubackup", archives[0].name)
+                    or archives[0].stat().st_size == 0):
+                raise RuntimeError("Confirmed export did not produce a timestamped archive")
             wait_for_backup_exit(session)
             return {"passed": True, "launch": launch, "native_save_acknowledged": True, "input_normal_exit": True,
                     "settings_normal_exit": True, "system_source_unchanged": True}
@@ -115,9 +125,10 @@ def run(session=None):
     # 辅助程序由系统单独启动，报告写在会话数据根目录，不写文稿里的会话目录。
     helper_reports = session.data_root
     shutil.copyfile(session.root / "backup-fixture/test.haogoubackup", helper_reports / "backup-import-fixture.haogoubackup")
-    routes = [("legacy", "0", "choose", ["备份与恢复"]),
-              ("new", "1", "choose", ["备份与恢复"]),
-              ("export", "1", "export", ["导出好狗备份", "准备操作"]),
+    configure_helper(session, HaoGouBackupTestChooseExport=True)
+    routes = [("legacy", "0", "choose", ["备份与恢复", "导出好狗备份"]),
+              ("new", "1", "choose", ["备份与恢复", "导出好狗备份"]),
+              ("export", "1", "export", ["导出好狗备份"]),
               ("import", "1", "import", ["导入好狗备份", "正在检查备份", "准备操作"])]
     for route,flag,action,steps in routes:
         for path in [session.root/"backup-ui.json",helper_reports/"backup-launch.json"]:
@@ -134,7 +145,8 @@ def run(session=None):
         wait_for_backup_exit(session)
         if (not ui_result.get("passed") or ui_result.get("interface") != ("new" if flag == "1" else "legacy")
                 or ui_result.get("action") != action or not launch.get("passed") or launch.get("source") != session.source_id
-                or launch.get("steps") != steps or launch.get("arguments") != 0):
+                or launch.get("steps") != steps or launch.get("arguments") != 0
+                or launch.get("export_panel") != ({} if action == "import" else EXPORT_PANEL)):
             raise RuntimeError("Backup UI or actual NSWorkspace launch failed: " + route + ": "
                                + json.dumps({"ui": ui_result, "launch": launch}, ensure_ascii=False))
         interfaces[route]={"ui":ui_result,"launch":launch}

@@ -10,6 +10,8 @@ private extension NSToolbarItem.Identifier {
 // AppKit 外壳：左侧边栏、右侧正文，标题跟随当前页面（D7）。
 @MainActor
 final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
+    private static let contentSize = NSSize(width: 820, height: 600)
+    private static let positionKey = "HaoGouSettingsUIPosition"
     let model: SettingsModel
     private var subscriptions: Set<AnyCancellable> = []
     private var keyMonitor: Any?
@@ -18,14 +20,15 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
     init(backend: HaoGouSettingsBackend) {
         model = SettingsModel(backend: backend)
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 820, height: 600),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            contentRect: NSRect(origin: .zero, size: Self.contentSize),
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         window.identifier = NSUserInterfaceItemIdentifier("HaoGouSettingsUI")
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 720, height: 500)
+        window.collectionBehavior = [.fullScreenNone, .fullScreenDisallowsTiling]
+        window.tabbingMode = .disallowed
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.level = .normal
@@ -54,9 +57,25 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
 
-        window.setContentSize(NSSize(width: 820, height: 600))
-        if !window.setFrameUsingName("HaoGouSettingsUI") { window.center() }
-        window.setFrameAutosaveName("HaoGouSettingsUI")
+        let position = UserDefaults.standard.string(forKey: Self.positionKey).map(NSPointFromString)
+        let restoredPosition: NSPoint?
+        if let position {
+            restoredPosition = position
+        } else if window.setFrameUsingName("HaoGouSettingsUI", force: true) {
+            restoredPosition = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+        } else {
+            restoredPosition = nil
+        }
+        window.setContentSize(Self.contentSize)
+        window.contentMinSize = Self.contentSize
+        window.contentMaxSize = Self.contentSize
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
+        if let restoredPosition {
+            window.setFrameTopLeftPoint(restoredPosition)
+            window.setFrame(window.constrainFrameRect(window.frame, to: window.screen ?? NSScreen.main), display: false)
+        } else {
+            window.center()
+        }
 
         model.$page.combineLatest(model.$query)
             .sink { [weak window] page, query in
@@ -73,6 +92,13 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             .sink { [weak self] _ in
                 self?.model.backend.leaveApplicationsPage()
                 self?.model.discardIncompletePhrases()
+            }
+            .store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: NSWindow.didMoveNotification, object: window)
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window))
+            .sink { [weak window] _ in
+                guard let frame = window?.frame else { return }
+                UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: frame.minX, y: frame.maxY)), forKey: Self.positionKey)
             }
             .store(in: &subscriptions)
         // ⌘F 聚焦侧栏搜索框，⌘[ 和 ⌘] 后退、前进。

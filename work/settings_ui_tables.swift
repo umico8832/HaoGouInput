@@ -144,7 +144,7 @@ extension SettingsModel {
 private let ruleTitles = ["英文标点", "隐藏行内拼音", "自动切换到英文"]
 private let ruleColumnTitles = ["英文标点", "隐藏行内拼音", "自动切换英文"]
 
-// 表格页不整体滚动：上面的开关卡片固定，下面的表格卡片占满剩余高度，只有表格自己滚动。
+// 表格卡片占满页面剩余高度，表格数据在卡片内滚动。
 struct TableCard<Header: View, Table: View, Footer: View>: View {
     @ViewBuilder let header: Header
     @ViewBuilder let table: Table
@@ -183,18 +183,22 @@ struct BarButton: View {
 }
 
 struct EmptyTableMessage: View {
-    let symbol: String
     let title: String
-    let detail: String
+    var detail: String? = nil
+    var symbol: String? = nil
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(.tertiary)
-                .padding(.bottom, 2)
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 26, weight: .light))
+                    .foregroundStyle(.tertiary)
+                    .padding(.bottom, 2)
+            }
             Text(title).foregroundStyle(.secondary)
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+            if let detail {
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(.tertiary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
@@ -263,33 +267,26 @@ struct ApplicationsPage: View {
                 }
                 .background(SettingHighlight(model: model, id: "apps.browserEnglish"))
             }
-            VStack(alignment: .leading, spacing: 7) {
-                TableCard {
-                    EmptyView()
-                } table: {
-                    ApplicationsTable(model: model)
-                        .overlay {
-                            if model.applications.isEmpty {
-                                EmptyTableMessage(symbol: "square.grid.2x2", title: "还没有按应用调整的规则", detail: "点左下角的 ＋ 选择应用")
-                                    .padding(.top, 28)
-                            }
+            TableCard {
+                EmptyView()
+            } table: {
+                ApplicationsTable(model: model)
+                    .overlay {
+                        if model.applications.isEmpty {
+                            EmptyTableMessage(title: "还没有按应用调整的规则", detail: "点 ＋ 添加", symbol: "square.grid.2x2")
+                                .padding(.top, 28)
                         }
-                } footer: {
-                    BarButton(symbol: "plus", help: "添加应用") { model.chooseApplications() }
-                    BarButton(symbol: "minus", help: "移除选中的应用") { model.removeApplication() }
-                        .disabled(model.selectedApplication == nil)
-                    Spacer()
-                    if let error = model.applicationError {
-                        Text(error).font(.system(size: 11.5)).foregroundStyle(.red).lineLimit(1).padding(.trailing, 6)
                     }
+            } footer: {
+                BarButton(symbol: "plus", help: "添加应用") { model.chooseApplications() }
+                BarButton(symbol: "minus", help: "移除选中的应用") { model.removeApplication() }
+                    .disabled(model.selectedApplication == nil)
+                Spacer()
+                if let error = model.applicationError {
+                    Text(error).font(.system(size: 11.5)).foregroundStyle(.red).lineLimit(1).padding(.trailing, 6)
                 }
-                .background(SettingHighlight(model: model, id: "按应用调整"))
-                Text("规则设为“仅表中勾选的应用”时，这一列的勾选才生效；三项都不勾的应用不保存。")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
             }
+            .background(SettingHighlight(model: model, id: "按应用调整"))
         }
         .onAppear { model.reloadApplications(); model.revealSetting() }
         .onChange(of: model.revealedRow) { model.revealSetting() }
@@ -480,15 +477,17 @@ struct PhrasesPage: View {
                 .frame(height: 40)
                 Rectangle().fill(Palette.separator).frame(height: 1)
             } table: {
-                if model.phrases.isEmpty {
-                    EmptyTableMessage(symbol: "text.quote", title: "还没有自己的短语", detail: "点左下角的 ＋ 添加，输入缩写就能打出整段文字")
-                } else {
-                    PhrasesTable(model: model)
-                        .overlay {
-                            if model.filteredPhrases.isEmpty {
-                                EmptyTableMessage(symbol: "magnifyingglass", title: "没有匹配的短语", detail: "换个缩写或内容试试")
-                            }
+                ZStack {
+                    if !model.phrases.isEmpty {
+                        PhrasesTable(model: model)
+                    }
+                    if model.filteredPhrases.isEmpty {
+                        if model.phraseQuery.isEmpty {
+                            EmptyTableMessage(title: "还没有自己的短语", detail: "点 ＋ 添加")
+                        } else {
+                            EmptyTableMessage(title: "没有匹配的短语")
                         }
+                    }
                 }
             } footer: {
                 BarButton(symbol: "plus", help: "添加短语") { model.addPhrase() }

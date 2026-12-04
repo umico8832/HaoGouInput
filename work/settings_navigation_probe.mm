@@ -219,25 +219,22 @@ __attribute__((constructor)) static void VerifyNavigation(void) {
                 [Steps addObject:^{CheckPage(controller,index);CaptureToolbar(panel,[NSString stringWithFormat:@"toolbar-refresh-%ld",(long)index]);}];
             }
             NSMutableArray *matrices=[NSMutableArray array];
+            NSRect fixedFrame=panel.frame;
             for (NSString *appearance in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
-                for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]]) {
+                [Steps addObject:^{
+                    Report[@"stage"]=@"page_transition_matrix";
+                    // 外观跟随系统，这里用应用外观模拟系统的浅色和深色。
+                    Require([SettingsWindowFollow(panel,appearance) isEqual:appearance],@"navigation follows the system appearance");
+                }];
+                for (NSInteger from=0;from<4;from++) for (NSInteger to=0;to<4;to++) {
+                    [Steps addObject:^{ClickPage(controller,from);}];
                     [Steps addObject:^{
-                        Report[@"stage"]=@"page_transition_matrix";
-                        // 外观跟随系统，这里用应用外观模拟系统的浅色和深色。
-                        Require([SettingsWindowFollow(panel,appearance) isEqual:appearance],@"navigation follows the system appearance");
-                        [panel setContentSize:size.sizeValue];
-                        [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
+                        ClickPage(controller,to);
+                        Require(NSEqualRects(panel.frame,fixedFrame),@"toolbar navigation preserves the fixed window frame");
+                        if (from==3) CaptureToolbar(panel,[NSString stringWithFormat:@"toolbar-%@-%ld",appearance,(long)to]);
                     }];
-                    for (NSInteger from=0;from<4;from++) for (NSInteger to=0;to<4;to++) {
-                        [Steps addObject:^{ClickPage(controller,from);}];
-                        [Steps addObject:^{
-                            ClickPage(controller,to);
-                            Require(NSEqualSizes(panel.contentView.bounds.size,size.sizeValue),@"toolbar navigation preserves manual window size");
-                            if (from==3) CaptureToolbar(panel,[NSString stringWithFormat:@"toolbar-%@-%ld%@",appearance,(long)to,size.sizeValue.width==540?@"":@"-large"]);
-                        }];
-                    }
-                    [matrices addObject:@{@"appearance":appearance,@"size":NSStringFromSize(size.sizeValue),@"transitions":@16}];
                 }
+                [matrices addObject:@{@"appearance":appearance,@"size":NSStringFromSize(fixedFrame.size),@"transitions":@16}];
             }
             [Steps addObject:^{NSApp.appearance=nil;}];
             Report[@"transition_matrices"]=matrices;

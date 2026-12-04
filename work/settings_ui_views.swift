@@ -203,8 +203,7 @@ struct PageScroll<Content: View>: View {
     }
 }
 
-// 不滚动的页面（表格自己滚动），布局与 PageScroll 对齐。外面仍套一层不滚动的 ScrollView，
-// 标题栏才和其他页一样由滚动视图衬底，不出现单独的底色和分隔线。
+// 表格有自己的滚动区域，页面空间不足时仍能滚动到表格底栏。
 struct PageFill<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -216,10 +215,8 @@ struct PageFill<Content: View>: View {
             .padding(.horizontal, 20)
             .padding(.top, 20)
             .padding(.bottom, 20)
-            .containerRelativeFrame([.horizontal, .vertical], alignment: .top)
+            .containerRelativeFrame(.vertical, alignment: .top) { height, _ in max(height, 420) }
         }
-        .scrollDisabled(true)
-        .scrollIndicators(.never)
     }
 }
 
@@ -509,34 +506,31 @@ private struct DataPage: View {
     }()
 
     var body: some View {
-        let rows = Dictionary(uniqueKeysWithValues: SettingsCatalog.sections(.data).flatMap(\.rows).map { ($0.id, $0) })
         Form {
             Section {
                 LabeledContent("上次备份") {
                     Text(model.lastBackup.map(Self.dateFormat.string(from:)) ?? "还没有备份")
                 }
                 .background(SettingHighlight(model: model, id: "上次备份").padding(-6))
-                LabeledContent {
+                LabeledContent("备份") {
                     Button("备份…") { model.backend.exportBackup() }
-                } label: { DetailLabel(title: "备份", detail: rows["备份"]?.detail) }
+                }
                 .background(SettingHighlight(model: model, id: "备份").padding(-6))
-                LabeledContent {
+                LabeledContent("从备份恢复") {
                     Button("恢复…") { model.backend.importBackup() }
-                } label: { DetailLabel(title: "从备份恢复", detail: rows["从备份恢复"]?.detail) }
+                }
                 .background(SettingHighlight(model: model, id: "从备份恢复").padding(-6))
             } header: {
                 Text("备份")
-            } footer: {
-                Text("备份和恢复时会暂时关闭设置窗口。恢复前会先在数据文件夹的 Backups 里留一份现有数据。备份文件不加密，请妥善保管。")
             }
             Section {
                 LabeledContent("数据文件夹") {
                     Button("在访达中显示") { model.backend.revealDataFolder() }
                 }
                 .background(SettingHighlight(model: model, id: "数据文件夹").padding(-6))
-                LabeledContent {
-                    Button("恢复…") { model.backend.restoreAllDefaults() }
-                } label: { DetailLabel(title: "恢复全部默认设置", detail: "所有设置项回到初始值") }
+                LabeledContent("恢复全部默认设置") {
+                    Button("重置…") { model.backend.restoreAllDefaults() }
+                }
                 .background(SettingHighlight(model: model, id: "恢复全部默认设置").padding(-6))
             }
         }
@@ -584,9 +578,9 @@ private struct AboutPage: View {
                     Text(model.backend.engineVersion()).textSelection(.enabled)
                 }
                 .background(SettingHighlight(model: model, id: "输入引擎").padding(-6))
-                LabeledContent {
+                LabeledContent("网络") {
                     Text("不联网")
-                } label: { DetailLabel(title: "网络", detail: "输入、学习和统计只在本机处理") }
+                }
                 .background(SettingHighlight(model: model, id: "网络").padding(-6))
             } header: {
                 VStack(spacing: 6) {

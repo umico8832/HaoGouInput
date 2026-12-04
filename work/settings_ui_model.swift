@@ -133,7 +133,7 @@ enum SettingsCatalog {
         switch page {
         case .general:
             return [
-                SettingSection("默认状态", footer: "切换到好狗输入法时的初始状态。", [
+                SettingSection("默认状态", [
                     SettingRow("中英文", .segmented("default.language")),
                     SettingRow("简繁体", .segmented("default.script")),
                     SettingRow("全半角", .segmented("default.width")),
@@ -173,7 +173,7 @@ enum SettingsCatalog {
                     SettingRow("V 模式", .toggle("smart.vmode"), detail: "以 v 开头输入数字、日期和计算"),
                     SettingRow("Tab 筛选模式", .toggle("smart.tabFilter")),
                 ]),
-                SettingSection("学习", footer: "学习数据只存在本机，可在“数据”页备份。", [
+                SettingSection("学习", [
                     SettingRow("记录新词", .toggle("smart.newWord"), detail: "关闭“动态调频”后可单独设置"),
                 ]),
             ]
@@ -233,8 +233,8 @@ enum SettingsCatalog {
             return [
                 SettingSection("备份", [
                     SettingRow("上次备份", .reference),
-                    SettingRow("备份", .reference, detail: "把词库、学习记录、短语、设置和统计导出成一个文件"),
-                    SettingRow("从备份恢复", .reference, detail: "用备份文件替换现在的全部数据"),
+                    SettingRow("备份", .reference),
+                    SettingRow("从备份恢复", .reference),
                 ]),
                 SettingSection("数据", [SettingRow("数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference)]),
             ]

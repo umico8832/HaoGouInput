@@ -77,6 +77,8 @@ def run(session=None, interface="both"):
             env.pop("HAOGOU_SEED_PAGE")
             env["HAOGOU_EXPECT_FRAME"] = results["new_window"]["saved_frame"]
             results["new_restart"] = launch_check(session, probe, "window", "new_restart", env)
+            env["HAOGOU_SEED_OLD_FRAME"] = results["new_window"]["legacy_autosave_frame"]
+            results["new_migrated_position"] = launch_check(session, probe, "window", "new_migrated_position", env)
         if preferences.read_bytes() != pinned:
             raise RuntimeError("New settings modified legacy window preferences")
         with settings_library(session):

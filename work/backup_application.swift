@@ -180,6 +180,9 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
     private var testSteps: [String] = []
     private var testFailure: String?
     private let testExportDirectory = Bundle.main.infoDictionary?["HaoGouBackupTestExportDirectory"] as? String
+    private let testChooseExport = Bundle.main.infoDictionary?["HaoGouBackupTestChooseExport"] as? Bool == true
+    private var testPanel: [String: Any] = [:]
+    private var testCompletionButtons: [String] = []
 #endif
     init(_ context: BackupContext) { self.context = context }
     deinit { if operationLock >= 0 { close(operationLock) } }
@@ -188,7 +191,8 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
 #if HAOGOU_BACKUP_TESTING
         testSteps.append(title)
         if title == "操作未完成" { testFailure = text }
-        if title == "准备操作", testExportDirectory != nil { return .alertFirstButtonReturn }
+        if title == "备份与恢复", testChooseExport { return .alertFirstButtonReturn }
+        if title == "备份已导出" { testCompletionButtons = buttons }
         return title == "备份与恢复" ? .alertThirdButtonReturn : .alertSecondButtonReturn
 #else
         let alert = NSAlert(); alert.messageText = title; alert.informativeText = text
@@ -197,14 +201,15 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
 #endif
     }
 
-    func chooseFile(_ panel: NSSavePanel) -> URL? {
+    func chooseFile(_ panel: NSOpenPanel) -> URL? {
 #if HAOGOU_BACKUP_TESTING
         testSteps.append(panel.title)
-        if panel is NSOpenPanel { return context.testRoot?.appendingPathComponent("backup-import-fixture.haogoubackup") }
-        if let testExportDirectory {
-            return URL(fileURLWithPath: testExportDirectory).appendingPathComponent("confirmed.haogoubackup")
+        if panel.canChooseDirectories {
+            testPanel = ["files": panel.canChooseFiles, "directories": panel.canChooseDirectories,
+                         "multiple": panel.allowsMultipleSelection, "prompt": panel.prompt]
+            return testExportDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
         }
-        return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".haogoubackup")
+        return context.testRoot?.appendingPathComponent("backup-import-fixture.haogoubackup")
 #else
         return panel.runModal() == .OK ? panel.url : nil
 #endif
@@ -281,7 +286,8 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
             let report: [String: Any] = ["passed": testFailure == nil, "source": context.source,
                                         "source_before": sourceBefore ?? "", "source_after": BackupCoordinator.currentSource() ?? "",
                                         "input_pids": inputPIDs, "failure_detail": testFailure ?? "", "no_personal_data_used": true,
-                                        "arguments": CommandLine.arguments.count - 1, "steps": testSteps]
+                                        "arguments": CommandLine.arguments.count - 1, "steps": testSteps,
+                                        "export_panel": testPanel, "completion_buttons": testCompletionButtons]
             try? JSONSerialization.data(withJSONObject: report).write(to: root.appendingPathComponent("backup-launch.json"), options: .atomic)
         }
 #endif
@@ -292,26 +298,36 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         alert("准备操作", details + "\n\n请先保存编辑中的内容。操作会关闭好狗设置，并暂时停用好狗输入法；完成后尝试恢复原输入源。", buttons: ["继续", "取消"]) == .alertFirstButtonReturn
     }
     func exportBackup() throws {
-        let panel = NSSavePanel()
+        let panel = NSOpenPanel()
         panel.title = "导出好狗备份"; panel.canCreateDirectories = true
-        panel.allowedContentTypes = [UTType(exportedAs: "dev.haogou.backup", conformingTo: .data)]
-        let formatter = DateFormatter(); formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        panel.nameFieldStringValue = "好狗备份-" + formatter.string(from: Date()) + ".haogoubackup"
-        guard let destination = chooseFile(panel) else { return }
-        var existing = stat()
-        guard !destination.path.hasPrefix(context.root.path + "/"), !destination.path.hasPrefix(context.host.path + "/"),
-              lstat(destination.path, &existing) != 0, errno == ENOENT else { throw BackupError.unsafePath }
-        guard confirm("将导出一份完整的用户数据备份。请选择尚不存在的备份文件名。") else { return }
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.prompt = "备份到这里"
+        panel.directoryURL = BackupStorage.lastExportFolder(domain: context.identifier)
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents", isDirectory: true)
+        guard let folder = chooseFile(panel) else { return }
+        guard ![context.root, context.host].contains(where: { folder.path == $0.path || folder.path.hasPrefix($0.path + "/") })
+        else { throw BackupError.unsafePath }
+        let accessing = folder.startAccessingSecurityScopedResource()
+        defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
+        try BackupStorage.directory(folder)
         let coordinator = BackupCoordinator(context)
         defer { coordinator.finish() }
         do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
-        let dateSaved = try work("正在导出备份") { [context] in
+        let result = try work("正在导出备份") { [context] in
             try BackupStorage.exportUserBackup(BackupStorage.snapshot(context.profile, version: context.version),
-                                               to: destination, domain: context.identifier)
+                                               in: folder, domain: context.identifier)
         }
         let restored = coordinator.finish()
-        alert("备份已导出", destination.path + (dateSaved ? "" : "\n无法记录上次备份时间。")
-            + (restored ? "" : "\n请从系统输入菜单重新选择好狗输入法。"))
+        let choice = alert("备份已导出", result.url.path + (result.preferencesSaved ? "" : "\n无法记录上次备份时间和文件夹。")
+            + (restored ? "" : "\n请从系统输入菜单重新选择好狗输入法。"), buttons: ["好", "在访达中显示"])
+#if !HAOGOU_BACKUP_TESTING
+        if choice == .alertSecondButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([result.url])
+        }
+#endif
     }
     func importBackup() throws {
         let panel = NSOpenPanel(); panel.title = "导入好狗备份"

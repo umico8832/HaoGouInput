@@ -60,6 +60,8 @@ static void InspectPage(NSInteger index) {
         @"document_height":@(document.bounds.size.height),@"resizable":@((panel.styleMask&NSWindowStyleMaskResizable)!=0),@"minimizable":@((panel.styleMask&NSWindowStyleMaskMiniaturizable)!=0)} mutableCopy];
     result[@"min_content_height"]=@(panel.contentMinSize.height);
     result[@"max_content_height"]=@(panel.contentMaxSize.height);
+    result[@"content_height"]=@(panel.contentView.bounds.size.height);
+    result[@"zoom_enabled"]=@([panel standardWindowButton:NSWindowZoomButton].enabled);
     result[@"window_class"]=NSStringFromClass(panel.class);
     result[@"speed_setting_removed"]=@(![labels containsObject:@"输入速度"]);
     result[@"interface_controls"]=@(InterfaceControls(panel.contentView));

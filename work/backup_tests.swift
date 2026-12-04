@@ -48,6 +48,12 @@ import Foundation
         try BackupStorage.export(archive, to: selectedFile)
         try rejects("export never overwrites an existing backup") { try BackupStorage.export(archive, to: selectedFile) }
         try require(try BackupStorage.read(selectedFile) == encoded, "export and import work when directory reads are denied, and existing export remains intact")
+        let first = try BackupStorage.export(archive, in: selectedFolder)
+        let second = try BackupStorage.export(archive, in: selectedFolder)
+        let stem = first.deletingPathExtension().lastPathComponent
+        try require(stem.range(of: "^好狗备份-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$", options: .regularExpression) != nil
+                    && second.lastPathComponent == stem + "-2.haogoubackup", "timestamp and collision suffix require no directory listing")
+        try require(try BackupStorage.read(first) == encoded && BackupStorage.read(second) == encoded, "numbered export leaves the first archive intact")
         try rejects("truncated archive rejected") { _ = try BackupStorage.decode(Data(encoded.prefix(encoded.count / 2))) }
         var envelope = try PropertyListSerialization.propertyList(from: encoded, format: nil) as! [String: Any]
         var payload = envelope["payload"] as! Data; payload[0] ^= 1; envelope["payload"] = payload
@@ -146,11 +152,17 @@ import Foundation
             case "export", "failed-export":
                 let archive = try BackupStorage.snapshot(profile, version: "0.5.26")
                 if CommandLine.arguments[2] == "export" {
-                    try require(try BackupStorage.exportUserBackup(archive, to: destination, domain: domain), "successful export records its completion date")
+                    let folder = root.appendingPathComponent("native-export", isDirectory: true)
+                    try make(folder)
+                    let exported = try BackupStorage.exportUserBackup(archive, in: folder, domain: domain)
+                    try require(exported.preferencesSaved && BackupStorage.lastExportFolder(domain: domain)?.path == folder.path,
+                                "successful export records its completion date and destination folder")
+                    try FileManager.default.moveItem(at: exported.url, to: destination)
                 } else {
-                    try rejects("failed export does not overwrite available backup") {
-                        _ = try BackupStorage.exportUserBackup(archive, to: destination, domain: domain)
+                    try rejects("export rejects a file as a destination directory") {
+                        _ = try BackupStorage.exportUserBackup(archive, in: destination, domain: domain)
                     }
+                    try require(BackupStorage.lastExportFolder(domain: domain)?.lastPathComponent == "native-export", "failed export preserves the previous destination")
                 }
             case "restore", "crash-restore":
                 let before = root.appendingPathComponent("native-recovery"); try make(before)

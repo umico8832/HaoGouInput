@@ -123,7 +123,7 @@ struct StatisticsPage: View {
                     .font(.callout)
                     .foregroundStyle(Color(nsColor: .systemOrange))
             } else if stats.total == nil {
-                Text("切换到好狗输入法打几个字后，这里会显示统计。")
+                Text("还没有输入统计")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

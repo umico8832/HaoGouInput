@@ -72,18 +72,13 @@ __attribute__((constructor)) static void TestPage(void){
             Require(HaoGouSaveStatistics(@{@"total":@18572,@"today":@426,@"day":HaoGouStatisticsDayKey(now),@"updated":now},snapshot,nil),@"page fixture restored");
             ((void(*)(id,SEL))objc_msgSend)(document,sel_registerName("refresh"));
             report[@"daily_maximum_preserved_across_snapshot_refresh"]=@YES;
-            NSArray *sizes=@[[NSValue valueWithSize:NSMakeSize(540,240)],[NSValue valueWithSize:NSMakeSize(760,430)]];
-            for(NSValue *size in sizes){
-                [panel setContentSize:size.sizeValue];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-                document=[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
-                for(NSView *child in document.subviews)if(!child.hidden)Require(NSContainsRect(document.bounds,child.frame),@"statistics controls inside scroll document");
-                CGFloat minimum=216+HaoGouStatisticsHeatmapHeight(document.frame.size.width-56);
-                Require(document.frame.size.height>=minimum-1,@"small viewport preserves full chart document");
-                Require(document.window==panel && document.frame.size.width>0,@"resized statistics document stays attached");
-            }
-            report[@"scrolling_and_resizing"]=@YES;
-            [panel setContentSize:NSMakeSize(540,376)];[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-            document=[(NSScrollView *)panel.contentView documentView];[document layoutSubtreeIfNeeded];
+            NSScrollView *scroll=(NSScrollView *)panel.contentView;
+            [document layoutSubtreeIfNeeded];
+            for(NSView *child in document.subviews)if(!child.hidden)Require(NSContainsRect(document.bounds,child.frame),@"statistics controls inside scroll document");
+            CGFloat minimum=216+HaoGouStatisticsHeatmapHeight(document.frame.size.width-56);
+            Require(document.frame.size.height>=minimum-1,@"fixed viewport preserves full chart document");
+            Require(scroll.hasVerticalScroller && document.frame.size.width<=scroll.contentSize.width+.5,@"statistics page scrolls vertically and fits the window width");
+            report[@"fixed_viewport_layout"]=@YES;
             for(NSString *mode in @[@"light",@"dark"]){
                 panel.appearance=[NSAppearance appearanceNamed:[mode isEqual:@"dark"]?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
                 [document setNeedsDisplay:YES];

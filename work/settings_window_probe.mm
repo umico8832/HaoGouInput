@@ -68,8 +68,9 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
             Require(GuardLaunches==1,@"guard settings action requests exactly one launch");
             report[@"guard_settings_launch_captured"]=@YES;
             report[@"controls_in_common_page"]=@YES;
-            Require((panel.styleMask&NSWindowStyleMaskResizable) && (panel.styleMask&NSWindowStyleMaskMiniaturizable),@"ordinary window controls enabled");
-            Require([panel standardWindowButton:NSWindowMiniaturizeButton].enabled && [panel standardWindowButton:NSWindowZoomButton].enabled,@"minimize and zoom buttons enabled");
+            Require(!(panel.styleMask&NSWindowStyleMaskResizable) && (panel.styleMask&NSWindowStyleMaskMiniaturizable),@"window is fixed and can minimize");
+            Require([panel standardWindowButton:NSWindowMiniaturizeButton].enabled && ![panel standardWindowButton:NSWindowZoomButton].enabled,@"zoom button is disabled");
+            Require((panel.collectionBehavior&NSWindowCollectionBehaviorFullScreenNone) && (panel.collectionBehavior&NSWindowCollectionBehaviorFullScreenDisallowsTiling),@"full screen and tiling are disabled");
             Require(!panel.hidesOnDeactivate,@"window remains visible when inactive");
             BOOL restart=getenv("HAOGOU_WINDOW_RESTART")!=NULL;
             if (restart) {
@@ -98,30 +99,29 @@ __attribute__((constructor)) static void VerifySettingsWindow(void) {
                 Change(mode,0);
                 NSToolbar *toolbar=Object(controller,"m_toolbar");
                 NSMutableArray *sizes=[NSMutableArray array];
-                for (NSValue *size in @[[NSValue valueWithSize:NSMakeSize(760,360)],[NSValue valueWithSize:NSMakeSize(540,240)]]) {
-                    [panel setContentSize:size.sizeValue];
-                    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidEndLiveResizeNotification object:panel];
-                    for (NSInteger index=0;index<4;index++) {
-                        toolbar.selectedItemIdentifier=[toolbar.items[index] itemIdentifier];
-                        ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),index);
-                        Require((Choice(panel.contentView,@"haogouWindowMode")!=nil)==(index==1) && Choice(panel.contentView,@"haogouCandidateTheme")==nil,@"interface controls exist only on common page");
-                        Require((GuardButton(panel.contentView)!=nil)==(index==1),@"guard entry exists only on common page");
-                        Require(panel.level==NSNormalWindowLevel,@"normal window mode retained across pages");
-                        [panel.contentView layoutSubtreeIfNeeded];
-                        Require(fabs(panel.contentView.bounds.size.width-size.sizeValue.width)<1 && fabs(panel.contentView.bounds.size.height-size.sizeValue.height)<1,@"manual size retained across pages");
-                        Require([panel.contentView isKindOfClass:NSScrollView.class],@"scroll viewport retained");
-                        NSScrollView *scroll=(NSScrollView *)panel.contentView;
-                        NSView *document=scroll.documentView;
-                        Require(document.frame.size.width<=scroll.contentSize.width+.5,[NSString stringWithFormat:@"document fits resized width (page %ld: %g <= %g)",(long)index,document.frame.size.width,scroll.contentSize.width]);
-                        for (NSView *child in document.subviews) if (!child.hidden) Require(NSContainsRect(document.bounds,child.frame),@"resized controls within document");
-                        [scroll.contentView scrollToPoint:NSZeroPoint];
-                        NSButton *footer=nil;
-                        for (NSView *child in document.subviews) if ([child isKindOfClass:NSButton.class] && [[(NSButton *)child title] isEqual:@"恢复默认设置"]) footer=(NSButton *)child;
-                        if (footer) Require(NSIntersectsRect(scroll.documentVisibleRect,footer.frame),@"footer reachable when window is small");
-                        [sizes addObject:@{@"page":@(index),@"width":@(panel.contentView.bounds.size.width),@"height":@(panel.contentView.bounds.size.height)}];
-                    }
+                NSRect fixedFrame=panel.frame;
+                [panel zoom:nil];
+                Require(NSEqualRects(panel.frame,fixedFrame),@"legacy zoom does not change the window");
+                for (NSInteger index=0;index<4;index++) {
+                    toolbar.selectedItemIdentifier=[toolbar.items[index] itemIdentifier];
+                    ((void(*)(id,SEL,NSInteger))objc_msgSend)(controller,sel_registerName("toolbarWillSwitchToIndex:"),index);
+                    Require((Choice(panel.contentView,@"haogouWindowMode")!=nil)==(index==1) && Choice(panel.contentView,@"haogouCandidateTheme")==nil,@"interface controls exist only on common page");
+                    Require((GuardButton(panel.contentView)!=nil)==(index==1),@"guard entry exists only on common page");
+                    Require(panel.level==NSNormalWindowLevel,@"normal window mode retained across pages");
+                    [panel.contentView layoutSubtreeIfNeeded];
+                    Require(NSEqualRects(panel.frame,fixedFrame),@"fixed window frame retained across pages");
+                    Require([panel.contentView isKindOfClass:NSScrollView.class],@"scroll viewport retained");
+                    NSScrollView *scroll=(NSScrollView *)panel.contentView;
+                    NSView *document=scroll.documentView;
+                    Require(document.frame.size.width<=scroll.contentSize.width+.5,[NSString stringWithFormat:@"document fits viewport width (page %ld: %g <= %g)",(long)index,document.frame.size.width,scroll.contentSize.width]);
+                    for (NSView *child in document.subviews) if (!child.hidden) Require(NSContainsRect(document.bounds,child.frame),@"controls within scroll document");
+                    [scroll.contentView scrollToPoint:NSZeroPoint];
+                    NSButton *footer=nil;
+                    for (NSView *child in document.subviews) if ([child isKindOfClass:NSButton.class] && [[(NSButton *)child title] isEqual:@"恢复默认设置"]) footer=(NSButton *)child;
+                    if (footer) Require(NSIntersectsRect(scroll.documentVisibleRect,footer.frame),@"footer reachable by scrolling");
+                    [sizes addObject:@{@"page":@(index),@"width":@(panel.contentView.bounds.size.width),@"height":@(panel.contentView.bounds.size.height)}];
                 }
-                report[@"resized_pages"]=sizes;
+                report[@"fixed_size_pages"]=sizes;
                 report[@"other_pages_have_no_interface_controls"]=@YES;
                 Change(mode,1);
             }

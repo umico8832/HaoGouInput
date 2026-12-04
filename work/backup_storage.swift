@@ -195,22 +195,55 @@ enum BackupStorage {
 
     static func export(_ archive: BackupArchive, to destination: URL) throws {
         try canonical(destination)
+        _ = try publish(archive, in: destination.deletingLastPathComponent()) {
+            $0 == 1 ? destination.lastPathComponent : nil
+        }
+    }
+
+    private static func publish(_ archive: BackupArchive, in folder: URL, filename: (Int) -> String?) throws -> URL {
         let data = try encode(archive)
-        let temporary = destination.deletingLastPathComponent().appendingPathComponent(".haogou-export-" + UUID().uuidString)
+        let temporary = folder.appendingPathComponent(".haogou-export-" + UUID().uuidString)
         try writeNew(data, to: temporary)
         var published = false
         defer { if !published { unlink(temporary.path) } }
         _ = try decode(read(temporary))
-        // RENAME_EXCL preserves an existing backup even if it appeared after the save panel closed.
-        guard renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw BackupError.io }
-        published = true
+        for number in 1...fileLimit {
+            guard let name = filename(number) else { break }
+            let destination = folder.appendingPathComponent(name)
+            if renamex_np(temporary.path, destination.path, UInt32(RENAME_EXCL)) == 0 {
+                published = true
+                return destination
+            }
+            guard errno == EEXIST else { throw BackupError.io }
+        }
+        throw BackupError.io
     }
 
-    static func exportUserBackup(_ archive: BackupArchive, to destination: URL, domain: String) throws -> Bool {
-        try export(archive, to: destination)
+    static func lastExportFolder(domain: String) -> URL? {
+        guard let path = CFPreferencesCopyValue("LastExportFolder" as CFString, domain as CFString,
+                                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? String,
+              path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    static func export(_ archive: BackupArchive, in folder: URL) throws -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        let stem = "好狗备份-" + formatter.string(from: archive.createdAt)
+        return try publish(archive, in: folder) { number in
+            stem + (number == 1 ? "" : "-\(number)") + ".haogoubackup"
+        }
+    }
+
+    static func exportUserBackup(_ archive: BackupArchive, in folder: URL, domain: String) throws -> (url: URL, preferencesSaved: Bool) {
+        let destination = try export(archive, in: folder)
+        CFPreferencesSetValue("LastExportFolder" as CFString, folder.path as CFString, domain as CFString,
+                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         CFPreferencesSetValue("LastBackupDate" as CFString, Date() as NSDate, domain as CFString,
                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-        return CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return (destination, CFPreferencesSynchronize(domain as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost))
     }
 
     static func syncDirectory(_ url: URL) throws {

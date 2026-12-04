@@ -319,16 +319,15 @@ private final class SettingsSemanticProbe {
             throw SettingsProbeFailure(description: "statistics content host and output directory exist")
         }
         var captures: [[String: Any]] = []
-        for size in [window.contentMinSize, NSSize(width: 960, height: 700)] {
-            window.setContentSize(size)
-            try await wait("statistics scroll document fits viewport width") {
-                content.layoutSubtreeIfNeeded()
-                return self.views(content).compactMap { $0 as? NSScrollView }.contains {
-                    guard let document = $0.documentView else { return false }
-                    return document.window === window && document.frame.width > 0 && document.frame.width <= $0.contentSize.width + 1
-                }
+        try await wait("statistics scroll document fits the fixed viewport") {
+            content.layoutSubtreeIfNeeded()
+            return self.views(content).compactMap { $0 as? NSScrollView }.contains {
+                guard let document = $0.documentView else { return false }
+                return document.window === window && document.frame.width > 0 && document.frame.width <= $0.contentSize.width + 1
             }
-            let width = content.bounds.width - 40
+        }
+        let viewportWidth = content.bounds.width - 40
+        for width in [viewportWidth, viewportWidth + 140] {
             for year in stats.years {
                 model.statisticsYear = year
                 model.hoveredDay = stats.todayKey
@@ -365,7 +364,7 @@ private final class SettingsSemanticProbe {
                         throw SettingsProbeFailure(description: "SwiftUI statistics PNG encodes")
                     }
                     let name = scheme == .dark ? "dark" : "light"
-                    let path = URL(fileURLWithPath: directory).appendingPathComponent("statistics-new-heatmap-\(Int(size.width))-\(year)-\(name).png")
+                    let path = URL(fileURLWithPath: directory).appendingPathComponent("statistics-new-heatmap-\(Int(width))-\(year)-\(name).png")
                     try png.write(to: path)
                     captures.append(["path": path.path, "width": image.width, "height": image.height, "year": year,
                                      "scheme": name, "blue_pixels": bluePixels])
@@ -373,7 +372,7 @@ private final class SettingsSemanticProbe {
             }
         }
         model.hoveredDay = nil
-        report["scrolling_and_resizing"] = true
+        report["fixed_viewport_layout"] = true
         report["swiftui_heatmap_captures"] = captures
         report["calendar_cells_and_hover_hit_testing"] = true
         report["limitations"] = ["Offscreen heatmap rendering, grid hit testing and model hover state; physical hover and keyboard shortcuts require L2"]
@@ -384,29 +383,41 @@ private final class SettingsSemanticProbe {
         guard let window = controller.window else { throw SettingsProbeFailure(description: "new settings window exists") }
         try checkPage(controller, .about)
         try require(window.level == .normal, "new settings ignore legacy pin mode")
-        try require(window.styleMask.contains([.resizable, .miniaturizable, .closable]), "ordinary resizable window controls exist")
+        try require(window.styleMask.contains([.miniaturizable, .closable]) && !window.styleMask.contains(.resizable),
+                    "settings window can close and minimize at a fixed size")
+        try require(window.standardWindowButton(.zoomButton)?.isEnabled == false
+                    && window.collectionBehavior.contains([.fullScreenNone, .fullScreenDisallowsTiling]),
+                    "zoom, full screen and tiling are disabled")
+        try require(window.contentView?.bounds.size == NSSize(width: 820, height: 600), "fixed default content size")
         try require(!window.hidesOnDeactivate, "window stays present when inactive")
         // 外观跟随系统，这里用应用外观模拟系统的浅色和深色。
         try require(window.appearance == nil && NSApp.appearance == nil, "settings window does not force an appearance")
         defer { NSApp.appearance = nil }
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             NSApp.appearance = NSAppearance(named: name)
-            try require(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name,
-                        "settings window follows \(name.rawValue)")
+            try await wait("settings window follows \(name.rawValue)") {
+                window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name
+            }
         }
         NSApp.appearance = nil
         report["follows_system_appearance"] = true
         if let expected = environment["HAOGOU_EXPECT_FRAME"] {
-            try require(window.frame == NSRectFromString(expected), "window position and size survive process restart")
-            report["restart_geometry_and_page"] = true
+            try require(window.frame == NSRectFromString(expected), "window position survives process restart at the default size")
+            report["restart_position_and_page"] = true
         }
         let original = window.frame
-        let resized = NSSize(width: window.contentMinSize.width + 83, height: window.contentMinSize.height + 67)
-        window.setContentSize(resized)
         window.setFrameOrigin(NSPoint(x: original.origin.x + 13, y: original.origin.y + 17))
         let expected = window.frame
+        if let screen = window.screen {
+            let oldWidth = 940
+            let oldHeight = 660
+            report["legacy_autosave_frame"] = [
+                Int(expected.minX), Int(expected.maxY) - oldHeight, oldWidth, oldHeight,
+                Int(screen.frame.minX), Int(screen.frame.minY), Int(screen.frame.width), Int(screen.frame.height)
+            ].map(String.init).joined(separator: " ")
+        }
         try await select(.punctuation, in: controller)
-        try require(window.frame == expected, "page change retains manually resized and moved window")
+        try require(window.frame == expected, "page change retains the fixed size and moved position")
         window.close()
         try reopen()
         try await wait("reopen restores the selected page") { controller.model.page == .punctuation }
@@ -433,6 +444,24 @@ private final class SettingsSemanticProbe {
         }
         let appTable = views(root).compactMap { $0 as? NSTableView }.first { $0.identifier?.rawValue == "HaoGouApplicationsTable" }!
         try require(appTable.numberOfColumns == 4, "merged table has application and three rules")
+        model.backend.addApplicationURLs([URL(fileURLWithPath: "/System/Applications/Notes.app")])
+        model.reloadApplications()
+        func checkRuleColumn(scope: Int, enabled: Bool) async throws {
+            model.setScope(scope, column: 0)
+            try await wait("rule column updates for scope \(scope)") {
+                root.layoutSubtreeIfNeeded()
+                guard model.applicationRules[0].scope == scope,
+                      let row = model.applications.firstIndex(where: { $0.identifier == "com.apple.Notes" }),
+                      let view = appTable.view(atColumn: 1, row: row, makeIfNecessary: true),
+                      let button = self.views(view).compactMap({ $0 as? NSButton }).first else { return false }
+                return button.isEnabled == enabled
+                    && (appTable.headerView as? PlainTableHeaderView)?.dimmedColumns.contains(1) == !enabled
+            }
+        }
+        try await checkRuleColumn(scope: 0, enabled: false)
+        try await checkRuleColumn(scope: 1, enabled: false)
+        try await checkRuleColumn(scope: 2, enabled: true)
+        report["application_rule_column_follows_scope"] = true
         report["application_columns_and_scope_capabilities"] = true
         try await select(.phrases, in: controller)
         model.phraseQuery = "filtered-out"
