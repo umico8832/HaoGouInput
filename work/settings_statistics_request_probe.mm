@@ -30,9 +30,11 @@ __attribute__((constructor)) static void VerifyStatisticsRequest(void) {
             }];
             NSViewController *controller=[[objc_getClass("SGInputStatPopViewController") alloc] initWithNibName:@"SGInputStatPopViewController" bundle:NSBundle.mainBundle];
             (void)controller.view;
-            NSControl *button=((id(*)(id,SEL))objc_msgSend)(controller,sel_registerName("inputPanelBtn"));
-            Require(button && button.target==controller && button.action==sel_registerName("openInputStatPanel:"),@"statistics popover exposes its real settings action");
-            Require([button sendAction:button.action to:button.target],@"popover action delivered");
+            NSView *row=nil;
+            for (NSView *child in controller.view.subviews) if ([NSStringFromClass(child.class) isEqual:@"HaoGouPopoverActionRow"]) row=child;
+            Require(row && ((id(*)(id,SEL))objc_msgSend)(row,sel_registerName("target"))==controller &&
+                    ((SEL(*)(id,SEL))objc_msgSend)(row,sel_registerName("action"))==sel_registerName("openInputStatPanel:"),@"statistics popover exposes its real settings action");
+            Require([row accessibilityPerformPress],@"popover action delivered");
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
                 @try {
                     Require(Launches.count==1 && Notifications.count>=1,@"popover requests launch and scoped navigation");
