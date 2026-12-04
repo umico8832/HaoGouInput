@@ -25,6 +25,7 @@ final class GuardRuntime {
     private var lockDescriptor: Int32 = -1
     private(set) var paused = false
     private var finished = false
+    var onStateChange: (() -> Void)?
     var onFinish: (() -> Void)?
     var onTerminateRequest: (() -> Void)?
 
@@ -71,7 +72,7 @@ final class GuardRuntime {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             source.setEventHandler { [weak self] in
                 guard let self else { return }
-                if number == SIGUSR1 { self.paused.toggle(); self.coordinator.pause(self.paused) }
+                if number == SIGUSR1 { _ = self.togglePause() }
                 else { self.finish(); self.onTerminateRequest?() }
             }
             source.resume(); sources.append((number,source))
@@ -93,6 +94,7 @@ final class GuardRuntime {
                 if configuration != self.coordinator.policy.configuration {
                     try self.coordinator.configure(configuration)
                     self.coordinator.pause(self.paused)
+                    self.onStateChange?()
                 }
             } catch { self.finish() }
         }
@@ -102,7 +104,10 @@ final class GuardRuntime {
     }
 
     func togglePause() -> Bool {
-        paused.toggle(); coordinator.pause(paused); return paused
+        paused.toggle()
+        coordinator.pause(paused)
+        onStateChange?()
+        return paused
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name, action: @escaping () -> Void) {

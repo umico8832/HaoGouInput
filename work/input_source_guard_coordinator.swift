@@ -79,6 +79,7 @@ final class GuardCoordinator {
     private var retryCount = 0
     private var retryStarted: TimeInterval?
     private var refreshRevision: UInt64 = 0
+    var missChanged: ((GuardMiss) -> Void)?
     private(set) var lastMiss: GuardMiss?
     private(set) var policy = InputSourceGuardPolicy() {
         didSet {
@@ -165,7 +166,9 @@ final class GuardCoordinator {
     }
 
     private func recordMiss(_ reason: GuardMiss.Reason, _ applicationID: String?) {
-        lastMiss = GuardMiss(reason: reason, applicationID: applicationID, date: Date())
+        let miss = GuardMiss(reason: reason, applicationID: applicationID, date: Date())
+        lastMiss = miss
+        missChanged?(miss)
     }
 
     private func recordUnrestorable(_ result: GuardFocusRead) {

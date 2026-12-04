@@ -47,6 +47,8 @@ enum GuardCoordinatorTests {
         }
         do {
             let (e, c) = fixture()
+            var pushedMiss: GuardMiss?
+            c.missChanged = { pushedMiss = $0 }
             e.source = .target
             try c.configure(configuration)
             for _ in 0..<1000 { c.refresh() }
@@ -63,6 +65,7 @@ enum GuardCoordinatorTests {
             e.focus = nil; c.refresh(); pump(0.02)
             e.focus = focus; c.refresh(); pump(0.04)
             check("return_same_field_yields", e.selections == 1)
+            check("miss_change_reaches_subscriber", pushedMiss != nil && pushedMiss == c.lastMiss)
             check("yield_is_remembered_as_last_miss", c.lastMiss?.reason == .recentlyRestored && c.lastMiss?.applicationID == app)
             e.source = .other; c.refresh()
             check("other_source_cancels_application_subscription", !e.observing)

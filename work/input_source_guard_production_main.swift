@@ -7,6 +7,7 @@ final class GuardApplicationDelegate: NSObject, NSApplicationDelegate {
     let developer: Bool
     let awaitsRequest: Bool
     private(set) var runtime: GuardRuntime?
+    private var lastMiss: GuardMiss?
     private lazy var requests = GuardAppRequests(host: self)
 
     init(context: GuardRuntimeContext, settingsRequested: Bool, developer: Bool, awaitsRequest: Bool) {
@@ -18,10 +19,7 @@ final class GuardApplicationDelegate: NSObject, NSApplicationDelegate {
         do { try GuardRuntime(session: context).restrictProcess() }
         catch { NSApp.terminate(nil); return }
         requests.observeAppRequests()
-        if context.validated, (try? context.configuration().enabled) == true {
-            do { try startRuntime(prepared: false) }
-            catch { runtime = nil }
-        }
+        retrySavedRuntime()
         if settingsRequested {
             requests.openRequestedSettings()
         }
@@ -34,33 +32,48 @@ final class GuardApplicationDelegate: NSObject, NSApplicationDelegate {
     private func startRuntime(prepared: Bool) throws {
         if runtime != nil { return }
         let service = GuardRuntime(session: context)
+        service.coordinator.missChanged = { [weak self] miss in
+            self?.lastMiss = miss
+            self?.requests.stateChanged()
+        }
+        service.onStateChange = { [weak self] in self?.requests.runtimeChanged() }
         service.onTerminateRequest = { NSApp.terminate(nil) }
         service.onFinish = { [weak self] in
             guard let self else { return }
             self.runtime = nil
-            self.requests.reloadSettings()
+            self.requests.runtimeChanged()
             self.terminateIfIdle()
         }
         do { try service.start(prepared: prepared); runtime = service }
         catch { service.onFinish = {}; service.finish(); throw error }
     }
 
-    func connect(_ controller: GuardSettingsController) {
-        controller.prepareRuntime = { [weak self] in
+    func connect(_ model: GuardSettingsModel) {
+        model.prepareRuntime = { [weak self] in
             guard let self else { throw GuardError.invalidSession }
             try self.startRuntime(prepared: true)
         }
-        controller.stopPreparedRuntime = { [weak self] in self?.runtime?.finish() }
-        controller.onPause = { [weak self] in self?.runtime?.togglePause() ?? false }
-        controller.onClose = { [weak self] in DispatchQueue.main.async { self?.terminateIfIdle() } }
+        model.stopPreparedRuntime = { [weak self] in self?.runtime?.finish() }
+        model.onPause = { [weak self] in self?.runtime?.togglePause() ?? false }
+        model.runtimeRunning = { [weak self] in self?.runtime != nil }
+        model.runtimePaused = { [weak self] in self?.runtime?.paused ?? false }
+        model.lastMiss = { [weak self] in self?.lastMiss }
+#if HAOGOU_GUARD_CONTROL_FIXTURE
+        attachGuardControlFixture(model: model, context: context)
+#endif
     }
 
-    private func terminateIfIdle() {
-        if runtime == nil && !requests.windowVisible { NSApp.terminate(nil) }
+    func retrySavedRuntime() {
+        guard runtime == nil, context.validated, (try? context.configuration().enabled) == true else { return }
+        try? startRuntime(prepared: false)
+    }
+
+    func terminateIfIdle() {
+        if runtime == nil && !requests.windowVisible && !requests.hasClients { NSApp.terminate(nil) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { false }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { runtime == nil }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { runtime == nil && !requests.hasClients }
     func applicationWillTerminate(_ notification: Notification) {
         runtime?.onFinish = {}; runtime?.finish()
         requests.stopObserving()
@@ -80,7 +93,7 @@ enum InputSourceGuardProductionMain {
             } else if command == .awaitRequest,
                       Bundle.main.bundleIdentifier?.range(of:"^dev\\.ht[0-9]{3}t\\.inputguard$",options:.regularExpression) != nil {
                 let root=Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                context=try GuardTestSession(path:root.path);developer=true
+                context=try GuardTestSession(path:root.path, allowBackground: true, workspaceLaunch: true);developer=true
             } else {
                 context = try GuardProductionContext(); developer = false
             }
