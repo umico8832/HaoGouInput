@@ -35,7 +35,9 @@ def run():
         frontend.write_json(directory / "trace.json", trace)
         with patch.object(frontend.uuid, "uuid4", return_value="fixture-run"), \
              patch.object(frontend, "DIRECTORY", proof.parent), \
-             patch.object(frontend, "validate_tools", return_value={"source_hashes": {"fixture": "known"}}), \
+             patch.object(frontend, "validate_tools", return_value={"source_hashes": {"fixture": "known"}, "tool_hashes": {"tool": "known"}}), \
+             patch.object(frontend, "source_hashes", return_value={"fixture": "known"}), \
+             patch.object(frontend, "tool_hashes", return_value={"tool": "known"}), \
              patch.object(frontend, "prepare_tools") as prepare, \
              patch.object(frontend, "launch", return_value=process) as launch, \
              patch.object(frontend, "read_response", return_value=preflight), \
@@ -56,6 +58,7 @@ def run():
             checks["pending_replaces_previous_proof"] = not saved["restore_chinese_committed"] and not saved["application_switch_verified"]
             preflight["accessibility_trusted"] = True
             value = frontend.run(session, pending_only=True)
+            checks["preflight_does_not_replace_qualification"] = json.loads(proof.read_text()) == saved
             checks["stale_trace_not_mixed_into_current_run"] = "guard_trace" not in value and "guard_trace_error" in value
             checks["pending_only_never_opens_frontend_even_when_trusted"] = value["status"] == "pending_frontend_authorization" and launch.call_count == 2 and not register.called
         with patch.object(build_input_source_guard.project, "ROOT", root):
@@ -73,48 +76,41 @@ def run():
     idle = {"passed": True, "source_stayed_target": True, "resources_measured": True,
             "duration_seconds": 60, "focus_queries": 0, "application_subscriptions": 0,
             "cpu_seconds": 0.02, "phys_footprint_start": 1000, "phys_footprint_end": 1100}
+    source_id = "dev.ht999t.inputmethod.test.pinyin"
     client = dict(passed=True, status="completed", application_switch_verified=True,
                   same_field_yielded=True, excluded_abc_preserved=True, return_same_field_yielded=True,
-                  source_restored=True, return_source_restored=True, posted_key_pairs=0,
-                  roman_field_forced_abc=True, roman_field_exit_restored=True)
+                  source_restored=True, return_source_restored=True, posted_key_pairs=7,
+                  roman_field_forced_abc=True, roman_field_exit_restored=True,
+                  active_context_source=source_id, actual_text="美国", marked_text=False, restore_chinese_committed=True)
     preflight = {"accessibility_trusted": True}
     runtime = {"runtime_started": True, "accessibility_trusted": True}
-    checks["complete_synthetic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, idle, chinese_recorded=True)
-    checks["manual_chinese_record_required"] = not frontend.evidence_passed(preflight, runtime, client, idle)
-    checks["instrumented_diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, idle, diagnostic=True, chinese_recorded=True)
-    for field in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored", "return_source_restored", "application_switch_verified", "roman_field_forced_abc", "roman_field_exit_restored"]:
-        checks[field + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{field: False}), idle, chinese_recorded=True)
-    checks["incomplete_client_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, dict(client, status="restore_not_stable"), idle, chinese_recorded=True)
-    checks["idle_evidence_required"] = not frontend.evidence_passed(preflight, runtime, client, chinese_recorded=True)
-    checks["idle_query_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, focus_queries=1), chinese_recorded=True)
-    checks["idle_subscription_disqualifies_proof"] = not frontend.evidence_passed(preflight, runtime, client, dict(idle, application_subscriptions=1), chinese_recorded=True)
-    checks["partial_evidence_cannot_pass"] = not frontend.evidence_passed({"accessibility_trusted": True}, {"runtime_started": True}, {"passed": True}, chinese_recorded=True)
-    source_id = "dev.ht999t.inputmethod.test.pinyin"
-    hashes = {"fixture": "known"}
-    record = {"status": "manual_completed", "restore_chinese_committed": True, "source_restored": True,
-              "actual_text": "美国", "marked_text": False, "test_source": source_id, "source_hashes": hashes,
-              "macos_version": build_input_source_guard.validation_os()}
-    checks["manual_record_accepted"] = frontend.manual_chinese_valid(record, source_id, hashes)
-    for key, value in [("status", "manual_no_restore"), ("restore_chinese_committed", 1), ("source_restored", False),
-                       ("actual_text", "meiguo"), ("marked_text", True), ("test_source", "dev.sgoff.inputmethod.sogou.pinyin"),
-                       ("source_hashes", {"fixture": "stale"}), ("macos_version", "0.0.0")]:
-        checks["manual_record_invalid_" + key + "_rejected"] = not frontend.manual_chinese_valid(dict(record, **{key: value}), source_id, hashes)
-    checks["missing_manual_record_rejected"] = not frontend.manual_chinese_valid(None, source_id, hashes)
-    checks["manual_record_extra_space_accepted"] = frontend.manual_chinese_valid(dict(record, actual_text="美国 \n"), source_id, hashes)
-    checks["manual_record_extra_text_rejected"] = not frontend.manual_chinese_valid(dict(record, actual_text="美国meiguo"), source_id, hashes)
+    checks["complete_automatic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, source_id, idle)
+    checks["diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, source_id, idle, diagnostic=True)
+    for key in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored",
+                "return_source_restored", "application_switch_verified", "roman_field_forced_abc", "roman_field_exit_restored",
+                "restore_chinese_committed"]:
+        checks[key + "_required"] = not frontend.evidence_passed(preflight, runtime, dict(client, **{key:False}), source_id, idle)
+    for key, bad in [("actual_text", "meiguo "), ("actual_text", ""), ("marked_text", True), ("actual_text", "美国 "),
+                     ("active_context_source", "com.apple.keylayout.ABC"), ("posted_key_pairs", 0), ("status", "interrupted_typing")]:
+        checks["reject_" + key + "_" + str(bad)] = not frontend.evidence_passed(preflight, runtime, dict(client, **{key:bad}), source_id, idle)
+    for bad_idle in [None, dict(idle, focus_queries=1), dict(idle, application_subscriptions=1)]:
+        checks["reject_idle_" + str(bad_idle)] = not frontend.evidence_passed(preflight, runtime, client, source_id, bad_idle)
     session = Mock(app=Path("/synthetic/HaoGouInput.app"), data_root=Path("/synthetic/data"))
-    initial = {"run_input_source_guard_frontend.py": "old", "input_source_guard_frontend_probe.m": "old", "input_source_guard_mac.swift": "frozen"}
-    updated = dict(initial, **{"run_input_source_guard_frontend.py": "new", "input_source_guard_frontend_probe.m": "new"})
-    with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
-         patch.object(frontend, "source_hashes", return_value=updated), \
+    runtime_sources = {"input_source_guard_mac.swift": "frozen"}
+    initial = {"input_source_guard_frontend_probe.m": "old", **runtime_sources}
+    updated = dict(initial, **{"input_source_guard_frontend_probe.m": "new"})
+    manifest = {"source_hashes": runtime_sources, "tool_hashes": initial}
+    with patch.object(frontend, "validate_tools", return_value=manifest), \
+         patch.object(frontend, "source_hashes", return_value=runtime_sources), \
+         patch.object(frontend, "tool_hashes", return_value=updated), \
          patch("test_input_source.registration_path", return_value=Path("/synthetic/absent-registration.app")), \
          patch.object(frontend, "inventory", return_value={"synthetic": "unchanged"}), \
          patch.object(frontend.subprocess, "run"), patch.object(frontend, "sign") as sign, \
          patch.object(frontend, "write_json"):
         refreshed = frontend.refresh_clients(session)
         checks["client_refresh_never_signs_authorized_helper"] = refreshed["authorized_helper_unchanged"] and [call.args[0] for call in sign.call_args_list] == [frontend.helper_app(session).parent / "GuardFixture.app", frontend.helper_app(session).parent / "GuardOutside.app", session.app]
-    with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
-         patch.object(frontend, "source_hashes", return_value=dict(updated, **{"input_source_guard_mac.swift": "changed"})), \
+    with patch.object(frontend, "validate_tools", return_value=manifest), \
+         patch.object(frontend, "source_hashes", return_value={"input_source_guard_mac.swift": "changed"}), \
          patch.object(frontend.subprocess, "run") as command:
         checks["helper_source_change_rejects_client_refresh"] = False
         try:
@@ -138,8 +134,9 @@ def run():
         def compile_fixture(command, **kwargs):
             if "-o" in command:
                 Path(command[command.index("-o") + 1]).write_text("new synthetic client")
-        with patch.object(frontend, "validate_tools", return_value={"source_hashes": initial}), \
-             patch.object(frontend, "source_hashes", return_value=updated), \
+        with patch.object(frontend, "validate_tools", return_value=manifest), \
+             patch.object(frontend, "source_hashes", return_value=runtime_sources), \
+             patch.object(frontend, "tool_hashes", return_value=updated), \
              patch.object(test_input_source, "registration_path", return_value=registered), \
              patch.object(test_input_source, "install_registration_copy", return_value=registered), \
              patch.object(test_input_source, "current_source", return_value="com.apple.keylayout.ABC") as current, \
@@ -162,6 +159,26 @@ def run():
                 frontend.refresh_clients(session)
             except ValueError:
                 checks["running_registration_copy_cannot_be_refreshed"] = not command.called
+    with tempfile.TemporaryDirectory() as temporary:
+        sessions = {}
+        for n, trusted, owner, tool_version in [
+                (1, True, -1, "current"), (2, False, -1, "current"),
+                (3, True, frontend.os.getpid(), "current"), (4, True, -1, "old")]:
+            root = Path(temporary).resolve() / str(n)
+            session = Mock(root=root, data_root=root, app=root / "fixture.app", foreground=True)
+            sessions[root] = session
+            frontend.helper_app(session).mkdir(parents=True)
+            directory = frontend.data_directory(session)
+            directory.mkdir()
+            frontend.write_json(root / "session.json", {"owner_pid": owner})
+            frontend.write_json(directory / "tools.json", {"source_hashes": runtime_sources, "tool_hashes": tool_version})
+            frontend.write_json(directory / "preflight.json", {"accessibility_trusted": trusted})
+        with patch("development_hygiene.session_roots", return_value=sessions.keys()), \
+             patch.object(frontend.TestSession, "load", side_effect=sessions.__getitem__), \
+             patch.object(frontend, "tool_hashes", return_value="current"):
+            selected = frontend.reusable_session(runtime_sources)
+            checks["prefer_trusted_current_inactive_session"] = selected is sessions[Path(temporary).resolve() / "1"]
+            checks["never_reuse_stale_runtime"] = frontend.reusable_session({"changed": "source"}) is None
     if not all(checks.values()):
         raise RuntimeError("Frontend safety checks failed: " + json.dumps(checks))
     return {"passed": True, "checks": checks, "level": "L1", "scope": "synthetic safety paths; no windows, registration, input selection or keyboard events"}

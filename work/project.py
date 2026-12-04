@@ -36,6 +36,7 @@ def source_hashes():
            "statistics_storage.mm","statistics_storage.h","statistics_heatmap.mm","statistics_heatmap.h","local_settings.mm","local_settings.h",
            "input_core_adapter.mm","input_core_adapter.h","preferences_customization.mm",
            "input_source_guard_client.mm","input_source_guard_client.h","build_input_source_guard.py",
+           "input_source_guard_input.h","input_source_guard_input.mm","input_source_guard_app_requests.swift",
            "input_source_guard_policy.swift","input_source_guard_coordinator.swift","input_source_guard_mac.swift",
            "input_source_guard_storage.swift","input_source_guard_service.swift","input_source_guard_settings.swift",
            "input_source_guard_production_context.swift","input_source_guard_production_main.swift",

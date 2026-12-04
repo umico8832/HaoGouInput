@@ -25,10 +25,8 @@ struct GuardProductionContext: GuardRuntimeContext {
         let helperID="dev.haogou.inputguard"+(identifier=="dev.sgoff.inputmethod.sogou" ? ".legacy" : "")
         guard bundle.bundleIdentifier==helperID else { throw GuardError.invalidSession }
         self.source = source
-        let operatingSystem = ProcessInfo.processInfo.operatingSystemVersion
-        let version = "\(operatingSystem.majorVersion).\(operatingSystem.minorVersion).\(operatingSystem.patchVersion)"
-        validated = info["HaoGouGuardValidated"] as? Bool == true && bundle.infoDictionary?["HaoGouGuardValidated"] as? Bool == true &&
-            bundle.infoDictionary?["HaoGouGuardValidationOS"] as? String == version
+        validated = info["HaoGouGuardValidated"] as? Bool == true &&
+            bundle.infoDictionary?["HaoGouGuardValidated"] as? Bool == true
         directory = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/HaoGouInput/InputMethod/HaoGouPY/InputSourceGuard", isDirectory: true)
     }

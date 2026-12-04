@@ -18,10 +18,10 @@ ABC 下的上下文查询因 AX 调用失败或超时而缺少结果时，从首
 
 | 部分 | 文件与职责 |
 |---|---|
-| 输入进程接入 | `input_source_guard_client.h/.mm`：后台读取独立开关配置，异步请求辅助程序，不调用引擎 |
-| 设置入口 | `preferences_customization.mm`：常用页随正文滚动的按钮，其他页不显示 |
-| 辅助程序入口 | `input_source_guard_production_main.swift`、`input_source_guard_production_context.swift`：宿主、来源、资格及系统版本检查 |
-| 设置与保存 | `input_source_guard_settings.swift`、`input_source_guard_storage.swift`：应用列表、原子保存、失败回退、暂停 |
+| 输入进程接入 | `input_source_guard_input.h/.mm`：接入启动和停用事件，后台读取独立开关配置，按资格请求辅助程序 |
+| 设置入口 | `preferences_customization.mm`：常用页按钮经 `input_source_guard_client.h/.mm` 打开保持设置 |
+| 辅助程序入口 | `input_source_guard_production_main.swift`、`input_source_guard_production_context.swift`：核对宿主、目标和资格，启动与回收服务 |
+| 设置与保存 | `input_source_guard_settings.swift`、`input_source_guard_storage.swift`：应用列表、原子保存、失败回退、暂停；`input_source_guard_app_requests.swift` 接收设置和备份请求 |
 | 策略与调度 | `input_source_guard_policy.swift`、`input_source_guard_coordinator.swift`：资格判断、次数限制、过期请求取消 |
 | 启动命令 | `input_source_guard_launch.swift`：无参数启动等待本地请求，显式后台和设置命令保持兼容 |
 | 系统接口 | `input_source_guard_mac.swift`：公开 TIS、辅助功能观察，独立工作队列查询焦点 |
@@ -42,7 +42,24 @@ ABC 下的上下文查询因 AX 调用失败或超时而缺少结果时，从首
 
 ## 验收门槛
 
-构建器检查隔离前台报告、测试源、中文恢复（来自人工记录）、应用切换、源码哈希和系统版本，无强制放行参数。源码哈希覆盖输入法、辅助程序和取证工具，不含设置程序、备份、统计图和图标这类不进入输入法与辅助程序的文件，也不含版本号。`frontend_validated()` 只认定 L2 证据；宿主及辅助程序的生产资格还受 `PRODUCTION_RESTORE_RELEASED` 独立锁约束，开放门槛与后续正式环境观察统一由[重大决定 D8](decisions.md#d8-输入源保持在真实验收前锁住)维护，取证入口不改这把锁。锁打开时，没有当前源码的 L2 证据仍不放行。
+构建器按 [D8](decisions.md#d8-输入源保持在真实验收前锁住) 检查同一次 HT 运行的自动上屏、恢复场景与空闲证据。宿主和辅助程序都需带有构建写入的资格，生产锁可以独立关闭。报告保存实测 macOS 版本，获资格的构建将它写入辅助包的 `HaoGouGuardValidationOS` 供排查。构建和运行时均不比较系统版本。
+
+资格指纹使用 `work/build_input_source_guard.py` 的显式清单。下表文件均在 `work/`，共同前缀为 `input_source_guard_`。
+
+| 文件（省略共同前缀） | 影响换回的职责 |
+|---|---|
+| `input.h`、`input.mm` | 声明输入进程接入接口；监听启动及停用，读取开关，按资格和节流条件拉起辅助程序 |
+| `launch.swift` | 识别后台启动与等待本地请求的命令 |
+| `production_main.swift` | 服务启动、暂停、停止及进程退出条件 |
+| `production_context.swift` | 验证宿主、目标源、双端资格及运行配置来源 |
+| `policy.swift` | 配置校验、排除、频率限制、让步与恢复条件 |
+| `coordinator.swift` | 焦点补读、恢复排队、取消及切换前复核 |
+| `mac.swift` | 查询焦点及输入源，向系统实际请求切换 |
+| `service.swift` | 运行时事件订阅、暂停、配置重载及资源回收 |
+| `storage.swift` | 安全读取和保存运行时使用的开关与排除名单 |
+| `platform.h`、`platform.m` | 声明并调用服务启动所需的系统沙盒接口 |
+
+专供前台取证的 Swift 条件块与资源采样代码不参与资格计算。取证工具另留编译输入和 HT 程序包的校验值，供会话复用时核对。构建脚本、网络审查、设置界面、备份、统计、字数弹窗和皮肤等资源均在资格清单之外。
 
 ```sh
 make build
@@ -64,17 +81,17 @@ PYTHONDONTWRITEBYTECODE=1 python3 work/run_input_source_guard_tests.py --new-ses
 
 报告在 `work/build/input-source-guard/verification.json`。真实输入源不可用时，不显示验收窗口、不发送按键；不得用正式输入源或个人词库代替。
 
-自动恢复的隔离取证入口为 `make accept-input-guard`，可用 `SESSION=/绝对路径/HTxxx` 复用会话。它为 HT 身份构建独立取证辅助程序和普通应用、排除应用两个测试客户端；辅助程序通过系统后台启动，先在自身进程检查辅助功能权限，不弹授权请求。缺权限时返回 `pending_accessibility`（L1），不登记或选择输入源、不显示窗口、不发按键。只想检查权限时使用 `make accept-input-guard PENDING_ONLY=1`，即使已有权限也不进入前台。
+自动恢复的隔离取证入口为 `make accept-input-guard`，默认优先复用指纹和工具输入相同、控制进程已结束的前台会话，优先尝试上次预检已有权限的副本。可用 `SESSION=/绝对路径/HTxxx` 指定要续跑的会话。它为 HT 身份构建独立取证辅助程序和普通应用、排除应用两个测试客户端；辅助程序通过系统后台启动，先在自身进程检查辅助功能权限，不弹授权请求。缺权限时返回 `pending_accessibility`（L1），不登记或选择输入源、不显示窗口、不发按键。只想检查权限时使用 `make accept-input-guard PENDING_ONLY=1`，即使已有权限也不进入前台。
 
-报告中的 `authorization.name`、`authorization.path` 给出须在“系统设置 → 隐私与安全性 → 辅助功能”手动添加的具体辅助程序，名称含 HT 编号，路径为该会话 `HaoGouInput.app/Contents/Helpers/HaoGouGuardFrontend.app`。授权后执行报告的 `resume_command`；此命令复用同一会话、程序和签名，不重建辅助程序。会话程序哈希改变会拒绝运行；源码变更后不能用旧会话出具当前资格，应另建会话并重新授权。待续会话须保留，开发清理只默认保留最近两份会话，继续大量测试前应先完成授权与取证。报告的续跑命令使用 `DEV_RUN=` 绕过自动开发清理，保留当前及历史取证会话；需要清理时按[安装与清理](../development/install-and-cleanup.md#开发产物保留与清理)另行核对。
+会话报告中的 `authorization.name`、`authorization.path` 给出须在“系统设置 → 隐私与安全性 → 辅助功能”手动添加的具体辅助程序，名称含 HT 编号，路径为该会话 `HaoGouInput.app/Contents/Helpers/HaoGouGuardFrontend.app`。授权后执行报告的 `resume_command`；此命令复用同一会话、程序和签名，不重建辅助程序。程序包或运行时指纹改变会拒绝用旧副本取证。仅客户端源码变动可用 `work/run_input_source_guard_frontend.py --session … --refresh-clients` 刷新客户端；其余编译输入变动须准备新会话。每个 HT 辅助程序使用本机会话身份签名，并由自身预检实际权限。待续会话须保留，开发清理只默认保留最近两份会话，继续大量测试前应先完成授权与取证。报告的续跑命令使用 `DEV_RUN=` 绕过自动开发清理，保留当前及历史取证会话；需要清理时按[安装与清理](../development/install-and-cleanup.md#开发产物保留与清理)另行核对。
 
-权限和测试源就绪后，工具在内屏打开普通应用测试输入框，先建立 HT 输入上下文，再启动实际 `GuardRuntime`。先在 HT 输入源下空闲至少 60 秒，核对辅助程序焦点查询和应用通知订阅次数均为 0；记录同进程 CPU 时间增量及起止 `phys_footprint` 字节数，资源读取失败或期间离开 HT 均不能通过。计数仅在进程内存中维护，CPU 与内存仅由取证入口采集，无常驻诊断落盘。CPU 秒数来自 `getrusage(RUSAGE_SELF)` 的用户态与内核态时间，内存来自 `proc_pid_rusage` 的 `ri_phys_footprint`；采样包含取证控制定时器的开销，正式程序没有此采样定时器。随后把输入源切成 ABC，观察辅助程序自动恢复为 HT，0.8 秒后确认仍为 HT；恢复之后不强设输入上下文。随后检查同一输入框再次切 ABC 会让步、切到排除应用保持 ABC、回到原输入框仍让步，以及持续为 ABC 时换到普通应用的新输入框后再次恢复。最后模拟时钟数字框这类只允许英文的输入框：系统强制切到 ABC 后辅助程序须继续运行，并记录期间的输入源变化。实测辅助程序会在框内换回测试源，系统不会再抢回，因此随后“换到普通新输入框仍为测试源”只证明没有崩溃和卡住，不单独证明离开时的恢复；离开时的恢复由前面的新输入框场景覆盖。自动流程不发送按键。
+权限和测试源就绪后，工具在内屏打开普通应用测试输入框，先建立 HT 输入上下文，再启动实际 `GuardRuntime`。先在 HT 输入源下空闲至少 60 秒，核对辅助程序焦点查询和应用通知订阅次数均为 0；记录同进程 CPU 时间增量及起止 `phys_footprint` 字节数，资源读取失败或期间离开 HT 均不能通过。计数仅在进程内存中维护，CPU 与内存仅由取证入口采集，无常驻诊断落盘。CPU 秒数来自 `getrusage(RUSAGE_SELF)` 的用户态与内核态时间，内存来自 `proc_pid_rusage` 的 `ri_phys_footprint`；采样包含取证控制定时器的开销，正式程序没有此采样定时器。随后把输入源切成 ABC，观察辅助程序自动恢复为 HT，0.8 秒后确认仍为 HT；恢复之后不强设输入上下文。在初次恢复的空白测试框内，客户端确认内屏窗口有焦点、第一响应者为该文本框、当前活动输入上下文属于该框，且上下文及系统输入源均为本次 HT。随后将七对虚拟键码（`meiguo` 和空格）投入本进程事件队列，每次投递均复核焦点与来源。只有上屏文字严格等于“美国”且没有组字标记才继续。随后检查同一输入框再次切 ABC 会让步、切到排除应用保持 ABC、回到原输入框仍让步，以及持续为 ABC 时换到普通应用的新输入框后再次恢复。最后模拟时钟数字框这类只允许英文的输入框：系统强制切到 ABC 后辅助程序须继续运行，并记录期间的输入源变化。实测辅助程序会在框内换回测试源，系统不会再抢回，因此随后“换到普通新输入框仍为测试源”只证明没有崩溃和卡住，不单独证明离开时的恢复；离开时的恢复由前面的新输入框场景覆盖。新框再次恢复时也核对该框的活动输入上下文。
 
-恢复后的中文上屏用 `make accept-input-guard DEV_RUN= MANUAL=1 SESSION=…` 记录：测试窗口等人点进并按回车后自行切到 ABC，辅助程序恢复后由人用实体键盘输入 `meiguo` 和空格，记录输入源与文字时间线，不测空闲开销。不让人点菜单栏切源，因为测试客户端是辅助类应用，点菜单栏会让前台离开测试窗口。记录写在 `work/build/input-source-guard/manual-chinese-verification.json`，每次人工运行替换上一份；自动取证只认状态完整、没有未确认文字且去掉首尾空白后正好是“美国”、测试源、源码哈希及系统版本都与本次一致的记录，因此先做人工记录再跑自动取证。缺少有效记录时，自动部分即使全部满足也只返回 `pending_manual_chinese`。失焦、超时、恢复不稳或任一场景失败均不能生成通过资格。
+需要与实体键盘对照时，可用 `make accept-input-guard DEV_RUN= MANUAL=1 SESSION=…`。测试窗口在回车后切 ABC，记录换回后的手动输入。每次手动运行替换 `work/build/input-source-guard/manual-chinese-verification.json`，自动流程只采信自己的客户端实测结果。
 
 只有 `HAOGOU_GUARD_FRONTEND` 取证构建包含内部追踪：记录焦点读取结果、失败阶段及 AX 状态码、角色与焦点种类、策略变化、补读安排和取消、恢复请求、执行前复核及 `TISSelectInputSource` 状态码。记录不包含文字、选区或按键；详细事件在内存中最多保留 512 条，超过后继续累计汇总并标记丢弃条数。正常结束先等待已开始的查询收尾，再写 `guard-frontend/trace.json`；权限预检也写当前运行的追踪。`verification.json` 的 `guard_trace` 保存同次运行的计数与完整追踪路径，旧运行的记录不会混入；正式构建不编入记录器及落盘入口。
 
-会话报告和权限证据放在 HT 数据根目录的 `guard-frontend/`，构建器读取的汇总为 `work/build/input-source-guard/frontend-verification.json`。只有真实前台观测全部满足、源码及会话程序哈希未变、系统版本一致时才写入通过字段（L2）；pending 和失败会替换旧汇总，`frontend_validated()` 返回 false。取证构建以专用编译标记把 AX 查询和恢复限定在本会话两个合成客户端内，生产构建不包含这层限制；60 秒空闲检查失焦或输入源改变即中断。结束时停止本次辅助程序及测试客户端；仅在仍由测试控制的输入源与焦点上恢复原状态，不覆盖用户后续选择。
+会话报告和权限证据放在 HT 数据根目录的 `guard-frontend/`，构建器读取的汇总为 `work/build/input-source-guard/frontend-verification.json`。只有正式取证流程的全部前台观测通过，且运行时指纹、测试工具输入及会话程序包前后一致，才写入通过字段（L2）。自动取证失败或待授权会替换资格汇总；单独预检、诊断和人工记录仅写自身结果。取证构建以专用编译标记把 AX 查询和恢复限定在本会话两个合成客户端内，生产构建不包含这层限制；60 秒空闲检查失焦或输入源改变即中断。结束时停止本次辅助程序及测试客户端；仅在仍由测试控制的输入源与焦点上恢复原状态，不覆盖用户后续选择。
 
 正式环境观察项目见[验收清单的“输入源保持”一节](../development/acceptance-checklist.md#输入源保持)，开放与重新锁定的条件按 [D8](decisions.md#d8-输入源保持在真实验收前锁住) 执行。正式安装替换须单独明确授权。本取证入口不修改正式资格、正式安装或生产开关。
 

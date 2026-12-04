@@ -1,5 +1,5 @@
 #import <Foundation/Foundation.h>
-#import "input_source_guard_client.h"
+#import "input_source_guard_input.h"
 #include <unistd.h>
 
 int main(int argc,const char **argv) {

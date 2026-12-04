@@ -46,7 +46,8 @@ def run(session=None, register_source=True):
                        "test_input_source_helpers.py", "test_input_source.py", "input_source_guard_settings_tests.swift", "input_source_guard_sandbox_tests.swift", "input_source_guard_launch.swift", "input_source_guard_launch_tests.swift"]
     audit_names += ["test_input_source_guard_validation.py","input_source_guard_client_tests.mm","input_source_guard_client.mm","input_source_guard_client.h","input_source_guard_request_tests.mm"]
     audit_names += ["run_input_source_guard_frontend.py", "input_source_guard_frontend_main.swift",
-                    "input_source_guard_frontend_probe.m", "test_input_source_guard_frontend.py", "developer_window.h"]
+                    "input_source_guard_frontend_probe.m", "input_source_guard_frontend_resources.h",
+                    "input_source_guard_input.h", "input_source_guard_input.mm", "test_input_source_guard_frontend.py", "developer_window.h"]
     hashes = {name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in audit_names}
     executable = build()
     symbols = subprocess.check_output(["nm", str(executable)], text=True)
@@ -85,11 +86,11 @@ def run(session=None, register_source=True):
         subprocess.run(["xcrun","swiftc","-swift-version","5",*[str(project.ROOT/name) for name in [
             "input_source_guard_policy.swift","input_source_guard_coordinator.swift","input_source_guard_mac.swift",
             "input_source_guard_storage.swift","input_source_guard_service.swift","input_source_guard_sandbox_tests.swift"]],
-            str(DIRECTORY/"platform.o"),"-import-objc-header",str(project.ROOT/"input_source_guard_platform.h"),"-o",str(protection)],check=True,capture_output=True,text=True)
+            str(DIRECTORY/"platform.o"),"-import-objc-header",str(project.ROOT/"input_source_guard_frontend_resources.h"),"-o",str(protection)],check=True,capture_output=True,text=True)
         results["production_protection"]=json.loads(subprocess.check_output([str(protection),str(Path(temporary)/"protected-data")],text=True,timeout=10))
         client=DIRECTORY/"client-tests"
         subprocess.run(["xcrun","clang++","-std=c++17","-fobjc-arc","-framework","Foundation","-framework","AppKit","-include",str(project.write_runtime_header()),
-                        str(project.ROOT/"input_source_guard_client.mm"),str(project.ROOT/"input_source_guard_client_tests.mm"),"-o",str(client)],check=True,capture_output=True,text=True)
+                        str(project.ROOT/"input_source_guard_input.mm"),str(project.ROOT/"input_source_guard_client_tests.mm"),"-o",str(client)],check=True,capture_output=True,text=True)
         results["startup_parser"]=json.loads(subprocess.check_output([str(client),str(Path(temporary)/"client-config")],text=True,timeout=5))
         host=Path(temporary)/"RequestFixture.app"
         preferences=host/"Contents/Preferences.app"

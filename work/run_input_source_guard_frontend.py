@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 from contextlib import ExitStack
 import json
 import os
@@ -24,6 +25,20 @@ def source_hashes():
     return guard_build.source_hashes()
 
 
+CLIENT_SOURCES = {"input_source_guard_frontend_probe.m", "developer_window.h"}
+HELPER_SWIFT = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift",
+                "input_source_guard_mac.swift", "input_source_guard_storage.swift",
+                "input_source_guard_service.swift", "input_source_guard_frontend_main.swift"]
+
+
+def tool_hashes():
+    names = CLIENT_SOURCES | set(HELPER_SWIFT) | {
+        "input_source_guard_platform.h", "input_source_guard_platform.m", "data_access_lock.h",
+        "input_source_guard_frontend_resources.h", "run_input_source_guard_frontend.py",
+    }
+    return {name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in names}
+
+
 def data_directory(session):
     return session.data_root / "guard-frontend"
 
@@ -40,6 +55,7 @@ def write_json(path, value):
 
 def prepare_tools(session, expected_hashes=None):
     expected_hashes = expected_hashes or source_hashes()
+    tool_inputs = tool_hashes()
     directory = data_directory(session)
     directory.mkdir(mode=0o700)
     helper = helper_app(session)
@@ -49,12 +65,9 @@ def prepare_tools(session, expected_hashes=None):
                    check=True, capture_output=True, text=True)
     executable = helper / "Contents/MacOS/HaoGouGuardFrontend"
     executable.parent.mkdir(parents=True)
-    names = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift",
-             "input_source_guard_mac.swift", "input_source_guard_storage.swift",
-             "input_source_guard_service.swift", "input_source_guard_frontend_main.swift"]
     subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-D", "HAOGOU_GUARD_FRONTEND", "-target", "arm64-apple-macos13.0",
-                    "-import-objc-header", str(project.ROOT / "input_source_guard_platform.h"),
-                    *[str(project.ROOT / name) for name in names], str(native), "-o", str(executable)],
+                    "-import-objc-header", str(project.ROOT / "input_source_guard_frontend_resources.h"),
+                    *[str(project.ROOT / name) for name in HELPER_SWIFT], str(native), "-o", str(executable)],
                    check=True, capture_output=True, text=True)
     for app, role, identifier, name in [
         (helper, "helper", session.prefix + ".guardfrontend", "好狗输入源保持取证 " + session.namespace),
@@ -73,16 +86,30 @@ def prepare_tools(session, expected_hashes=None):
                     HaoGouFrontendDirectory=str(directory), HaoGouFrontendNamespace=session.namespace,
                     HaoGouGuardTargetSource=session.source_id)
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        sign(app)
+        if role == "helper":
+            subprocess.run(["codesign", "--force", "--sign", guard_build.signing_identity(),
+                            "--timestamp=none", str(app)], check=True, capture_output=True)
+        else:
+            sign(app)
     sign(session.app)
     subprocess.run(["/usr/bin/trash", "-s", str(native)], check=True, capture_output=True)
-    if source_hashes() != expected_hashes:
+    if source_hashes() != expected_hashes or tool_hashes() != tool_inputs:
         raise RuntimeError("Sources changed while preparing HT tools; prepare a fresh session before authorization")
-    write_json(directory / "tools.json", {"source_hashes": expected_hashes, "app_hashes": inventory(session.app)})
+    write_json(directory / "tools.json", {"source_hashes": expected_hashes, "tool_hashes": tool_inputs, "app_hashes": inventory(session.app)})
+
+
+def read_manifest(session):
+    path = data_directory(session) / "tools.json"
+    if path.resolve() != path:
+        raise ValueError("HT tools manifest must not redirect")
+    value = json.loads(path.read_text())
+    if not isinstance(value, dict):
+        raise ValueError("Invalid HT tools manifest")
+    return value
 
 
 def validate_tools(session):
-    manifest = json.loads((data_directory(session) / "tools.json").read_text())
+    manifest = read_manifest(session)
     if manifest["app_hashes"] != inventory(session.app):
         raise ValueError("HT tools changed; do not rebuild an authorized helper in place")
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)],
@@ -90,14 +117,42 @@ def validate_tools(session):
     return manifest
 
 
+def reusable_session(expected_hashes):
+    from development_hygiene import session_roots, owner_alive
+
+    tools = tool_hashes()
+    candidates = []
+    for root in session_roots():
+        try:
+            session = TestSession.load(root)
+            if not session.foreground or not helper_app(session).is_dir():
+                continue
+            if owner_alive(json.loads((root / "session.json").read_text())):
+                continue
+            directory = data_directory(session)
+            manifest = read_manifest(session)
+            if manifest.get("source_hashes") != expected_hashes or manifest.get("tool_hashes") != tools:
+                continue
+            report = directory / "preflight.json"
+            trusted = (report.resolve() == report and report.is_file() and
+                       json.loads(report.read_text()).get("accessibility_trusted") is True)
+            candidates.append((trusted, (root / "session.json").stat().st_mtime_ns, session))
+        except (OSError, ValueError, KeyError):
+            continue
+    if candidates:
+        # 历史权限只决定尝试顺序；实际运行仍校验程序包并由该副本自己查询 AX 权限。
+        return max(candidates, key=lambda item: item[:2])[2]
+    return None
+
+
 def refresh_clients(session):
     manifest = validate_tools(session)
     current = source_hashes()
-    changed = {name for name in current.keys() | manifest["source_hashes"].keys()
-               if current.get(name) != manifest["source_hashes"].get(name)}
-    allowed = {"run_input_source_guard_frontend.py", "input_source_guard_frontend_probe.m"}
-    if not changed or not changed <= allowed:
-        raise ValueError("Client refresh requires unchanged helper and input-method sources")
+    tools = tool_hashes()
+    previous = manifest.get("tool_hashes", {})
+    changed = {name for name in tools.keys() | previous.keys() if tools.get(name) != previous.get(name)}
+    if current != manifest["source_hashes"] or not changed or not changed <= CLIENT_SOURCES:
+        raise ValueError("Client refresh requires unchanged runtime and helper sources")
     helper = helper_app(session)
     helper_before = inventory(helper)
     import test_input_source
@@ -125,12 +180,12 @@ def refresh_clients(session):
             raise RuntimeError("Refreshed registration clients differ or changed the authorized helper")
         write_json(session.root / "registration-copy.json", {"path": str(registered), "hashes": inventory(registered)})
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)], check=True, capture_output=True)
-    if inventory(helper) != helper_before or source_hashes() != current:
+    if inventory(helper) != helper_before or source_hashes() != current or tool_hashes() != tools:
         raise RuntimeError("Authorized helper or sources changed during client refresh")
     record = {"changed_sources": sorted(changed), "authorized_helper_unchanged": True,
               "authorized_helper_hashes": helper_before, "registration_clients_refreshed": registered.exists()}
     write_json(data_directory(session) / "tools.json",
-               {"source_hashes": current, "app_hashes": inventory(session.app), "client_refresh": record})
+               {"source_hashes": current, "tool_hashes": tools, "app_hashes": inventory(session.app), "client_refresh": record})
     return record
 
 
@@ -164,25 +219,8 @@ def stop_app(app):
                 pass
 
 
-def manual_chinese_valid(record, source_id, hashes):
-    # 中文上屏由人用实体键盘在同一测试源、同一份源码和系统版本下记录；模拟按键在本机不稳定。
-    return (isinstance(record, dict) and record.get("status") == "manual_completed" and
-            record.get("restore_chinese_committed") is True and record.get("source_restored") is True and
-            isinstance(record.get("actual_text"), str) and record["actual_text"].strip() == "美国" and
-            record.get("marked_text") is False and
-            record.get("test_source") == source_id and record.get("source_hashes") == hashes and
-            record.get("macos_version") == guard_build.validation_os())
-
-
-def read_manual_record():
-    try:
-        return json.loads(MANUAL_RECORD.read_text())
-    except (OSError, ValueError):
-        return None
-
-
-def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False, chinese_recorded=False):
-    return (not diagnostic and chinese_recorded is True and guard_build.idle_evidence_valid(idle) and
+def evidence_passed(preflight, runtime, client, source, idle=None, diagnostic=False):
+    return (not diagnostic and guard_build.automatic_commit_valid(client, source) and guard_build.idle_evidence_valid(idle) and
             preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
             client.get("status") == "completed" and client.get("application_switch_verified") is True and
@@ -194,13 +232,15 @@ def evidence_passed(preflight, runtime, client, idle=None, diagnostic=False, chi
 
 def run(session, pending_only=False, trace_input_method=False, manual=False):
     DIRECTORY.mkdir(parents=True, exist_ok=True)
-    write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
+    qualifying_run = not (manual or pending_only or trace_input_method)
+    if qualifying_run:
+        write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
     if not session.foreground:
         raise ValueError("Frontend evidence requires a foreground HT session")
     session.validate()
-    session.lease()
     directory = data_directory(session)
     manifest = validate_tools(session)
+    session.lease()
     run_id = str(uuid.uuid4())
     request = {"run_id": run_id, "mode": "preflight", "owner_pid": os.getpid(), "test_source": session.source_id, "manual": manual}
     write_json(directory / "request.json", request)
@@ -232,14 +272,14 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
         if preflight.get("helper_bundle") != str(helper):
             raise RuntimeError("Accessibility evidence came from a different helper")
         result["preflight"] = preflight
+        if not pending_only and (source_hashes() != manifest["source_hashes"] or tool_hashes() != manifest.get("tool_hashes")):
+            result.update(status="pending_stale_session", passed=None)
+            return result
         if preflight.get("accessibility_trusted") is not True:
             result.update(status="pending_accessibility", passed=None)
             return result
         if pending_only:
             result.update(status="pending_frontend_authorization", passed=None)
-            return result
-        if source_hashes() != manifest["source_hashes"]:
-            result.update(status="pending_stale_session", passed=None)
             return result
         import test_input_source
         import deploy
@@ -277,7 +317,7 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
                       key_events_posted=client.get("posted_key_pairs", 0) > 0,
                       input_source_selection_attempted=client.get("input_source_selection_attempted", False))
         if manual:
-            # 人工输入只记录中文上屏，不测空闲开销；最新一次记录替换旧记录，供之后的自动取证引用。
+            # 人工输入只记录中文上屏，不测空闲开销；最新一次记录替换旧记录，仅作单独观察。
             record = {key: client.get(key) for key in ["status", "actual_text", "marked_text", "source_restored",
                                                          "source_restored_at", "context_source_after_restore"]}
             record.update(run_id=run_id, session=str(session.root), test_source=session.source_id,
@@ -287,29 +327,19 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
             write_json(MANUAL_RECORD, record)
             result.update(status=client.get("status", "manual_failed"), passed=None,
                           restore_chinese_committed=record["restore_chinese_committed"],
-                          manual_record_valid=manual_chinese_valid(record, session.source_id, source_hashes()),
                           helper_alive_through_test=process.poll() is None)
             return result
         idle = read_response(directory / "idle.json", run_id, process)
         result["idle"] = idle
         helper_live = process.poll() is None
-        unchanged = source_hashes() == manifest["source_hashes"] and inventory(session.app) == manifest["app_hashes"]
-        manual_record = read_manual_record()
-        chinese_recorded = manual_chinese_valid(manual_record, session.source_id, manifest["source_hashes"])
-        result["manual_chinese"] = {"path": str(MANUAL_RECORD), "valid": chinese_recorded,
-                                    "run_id": manual_record.get("run_id") if isinstance(manual_record, dict) else None}
-        automated = (evidence_passed(preflight, runtime, client, idle, diagnostic=trace_input_method, chinese_recorded=True) and
-                     helper_live and unchanged and client_process.returncode == 0)
-        passed = automated and chinese_recorded
-        if trace_input_method:
-            status = "diagnostic_only"
-        elif passed:
-            status = "completed"
-        else:
-            status = "pending_manual_chinese" if automated else "failed_frontend"
-        result.update(passed=None if status == "pending_manual_chinese" else passed, status=status,
-                      restore_chinese_committed=passed,
-                      application_switch_verified=passed and client["application_switch_verified"],
+        unchanged = (source_hashes() == manifest["source_hashes"] and tool_hashes() == manifest["tool_hashes"]
+                     and inventory(session.app) == manifest["app_hashes"])
+        passed = (evidence_passed(preflight, runtime, client, session.source_id, idle, diagnostic=trace_input_method)
+                  and helper_live and unchanged and client_process.returncode == 0)
+        status = "diagnostic_only" if trace_input_method else ("completed" if passed else "failed_frontend")
+        result.update(passed=passed, status=status,
+                      restore_chinese_committed=guard_build.automatic_commit_valid(client, session.source_id),
+                      application_switch_verified=client.get("application_switch_verified") is True,
                       helper_alive_through_test=helper_live, sources_unchanged=unchanged)
         return result
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
@@ -357,7 +387,8 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
                 result.update(status="failed_trace", passed=False)
         DIRECTORY.mkdir(parents=True, exist_ok=True)
         write_json(directory / "verification.json", result)
-        write_json(DIRECTORY / "frontend-verification.json", result)
+        if qualifying_run:
+            write_json(DIRECTORY / "frontend-verification.json", result)
 
 
 def main():
@@ -373,13 +404,16 @@ def main():
     if args.refresh_clients and (not args.session or args.pending_only):
         parser.error("--refresh-clients requires --session and cannot run preflight")
     DIRECTORY.mkdir(parents=True, exist_ok=True)
-    write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
+    if not (args.manual or args.trace_input_method or args.pending_only or args.refresh_clients):
+        write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
     if args.session:
         session = TestSession.load(args.session)
     else:
         expected_hashes = source_hashes()
-        session = TestSession(foreground=True).prepare()
-        prepare_tools(session, expected_hashes)
+        session = reusable_session(expected_hashes)
+        if session is None:
+            session = TestSession(foreground=True).prepare()
+            prepare_tools(session, expected_hashes)
     if args.refresh_clients:
         print(json.dumps(refresh_clients(session), ensure_ascii=False, indent=2))
         return 0

@@ -63,6 +63,8 @@ WORK_FILES = frozenset({
     "work/input_comparison_probe.mm", "work/input_core_adapter.h",
     "work/input_core_adapter.mm", "work/input_source_guard_client.h",
     "work/input_source_guard_client.mm",
+    "work/input_source_guard_app_requests.swift", "work/input_source_guard_frontend_resources.h",
+    "work/input_source_guard_input.h", "work/input_source_guard_input.mm",
     "work/input_source_guard_client_tests.mm",
     "work/input_source_guard_coordinator.swift",
     "work/input_source_guard_coordinator_tests.swift",

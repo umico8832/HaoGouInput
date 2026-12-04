@@ -275,7 +275,7 @@ def main():
     frameworks.mkdir()
     from run_core_adapter_tests import build_bridge
     bridge=build_bridge(frameworks/"HaoGouCoreBridge.dylib")
-    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib","-Wl,-needed_library,"+str(bridge),"-Wl,-rpath,@loader_path",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),str(ROOT/"dictionary_save_guard.mm"),str(ROOT/"local_settings.mm"),str(ROOT/"input_source_guard_client.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
+    subprocess.run(["xcrun","clang++","-arch","arm64","-mmacosx-version-min="+project.CONFIG["minimum_macos"],"-std=c++17","-fobjc-arc","-dynamiclib","-include",str(header),"-framework","Foundation","-framework","AppKit","-framework","Carbon","-install_name","@rpath/HaoGou.dylib","-Wl,-needed_library,"+str(bridge),"-Wl,-rpath,@loader_path",str(ROOT/"offline_compatibility.mm"),str(ROOT/"statistics_storage.mm"),str(ROOT/"offline_network.mm"),str(ROOT/"dictionary_save_guard.mm"),str(ROOT/"local_settings.mm"),str(ROOT/"input_source_guard_input.mm"),"-o",str(frameworks/"HaoGou.dylib")],check=True)
     removed = []
     for p in list((DEST / "Contents").iterdir()):
         if p.suffix==".app" or p.name in component_policy.REMOVED_ROOT_COMPONENTS | {"CodeResources", "_CodeSignature"}:

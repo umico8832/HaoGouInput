@@ -11,10 +11,10 @@
 #import <objc/message.h>
 #import "statistics_storage.h"
 #import "offline_network.h"
-#import "input_source_guard_client.h"
 #import "data_access_lock.h"
 #ifndef SG_OFF_PREFERENCES
 #import "input_core_adapter.h"
+#import "input_source_guard_input.h"
 #endif
 #ifdef HAOGOU_TEST_SANDBOX
 #import "test_isolation.h"
@@ -270,7 +270,6 @@ static void QueueLocalStatistics(void) {
 static void DeactivateAndSaveStatistics(id self,SEL selector,id sender) {
     ((void(*)(id,SEL,id))OriginalDeactivateServer)(self,selector,sender);
     QueueLocalStatistics();
-    HaoGouEnsureInputGuard();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{QueueLocalStatistics();});
 }
 #endif
@@ -409,7 +408,6 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         InstallCountOnlyStatusView();
         HaoGouInstallOfflineNetwork();
 #ifndef SG_OFF_PREFERENCES
-        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){HaoGouResumeInputGuard();}];
         StatisticsWriter=[[HaoGouStatisticsWriter alloc] initWithCompletion:^(BOOL saved){
             StatisticsSaveFailed.store(!saved);
             [[NSDistributedNotificationCenter defaultCenter] postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".statisticsSaveStatus"] object:nil
@@ -452,6 +450,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         if (!inputSourceName) _exit(73);
         method_setImplementation(inputSourceName,(IMP)OfflineInputSourceName);
         OriginalDeactivateServer=method_setImplementation(class_getInstanceMethod(controller,sel_registerName("deactivateServer:")),(IMP)DeactivateAndSaveStatistics);
+        HaoGouInstallInputGuard(controller);
         class_addMethod(controller,sel_registerName("SGOffOpenSettings:"),(IMP)OpenSettingsAction,"v@:@");
         class_addMethod(controller,sel_registerName("SGOffOpenStatistics:"),(IMP)OpenStatisticsAction,"v@:@");
         [[NSDistributedNotificationCenter defaultCenter] addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".requestLocalStatistics"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *notification){QueueLocalStatistics();}];

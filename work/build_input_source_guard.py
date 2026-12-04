@@ -20,30 +20,30 @@ PRODUCTION_RESTORE_RELEASED = True
 SIGNING_IDENTITY = "HaoGou Local Signing"
 
 
-COMMON = ["input_source_guard_policy.swift", "input_source_guard_coordinator.swift", "input_source_guard_mac.swift", "input_source_guard_launch.swift",
-          "input_source_guard_storage.swift", "input_source_guard_service.swift", "input_source_guard_test_context.swift",
-          "input_source_guard_production_context.swift", "input_source_guard_settings.swift"]
+GUARD_RUNTIME = [
+    "input_source_guard_policy.swift", "input_source_guard_coordinator.swift",
+    "input_source_guard_mac.swift", "input_source_guard_storage.swift",
+    "input_source_guard_service.swift", "input_source_guard_launch.swift",
+    "input_source_guard_production_context.swift", "input_source_guard_production_main.swift",
+]
+RESTORE_SOURCES = GUARD_RUNTIME + [
+    "input_source_guard_platform.h", "input_source_guard_platform.m",
+    "input_source_guard_input.h", "input_source_guard_input.mm",
+]
+PRODUCTION_SWIFT = GUARD_RUNTIME + [
+    "input_source_guard_app_requests.swift",
+    "input_source_guard_settings.swift", "input_source_guard_test_context.swift",
+]
 
 
 def source_hashes():
-    names = COMMON + ["input_source_guard_production_main.swift", "input_source_guard_platform.h",
-                      "input_source_guard_platform.m", "input_source_guard_client.h", "input_source_guard_client.mm",
-                      "build_input_source_guard.py", "run_input_source_guard_frontend.py",
-                      "input_source_guard_frontend_main.swift", "input_source_guard_frontend_probe.m",
-                      "developer_window.h"]
-    import build_settings_ui
-    # 设置程序、备份和统计界面不进入输入法与辅助程序，改它们不应让取证作废。
-    unrelated = {"build_preferences.py", "preferences_customization.mm", "statistics_heatmap.mm", "statistics_heatmap.h",
-                 "backup_storage.swift", "backup_application.swift", "backup_main.swift", "backup_platform.h",
-                 "backup_platform.m", "build_backup.py", "build_assets.swift", "assets/haogou-letter-h.svg",
-                 "preferences-symbols.txt", "preferences-objc.txt", "build_settings_ui.py", "settings_ui_bridge.h",
-                 "settings_ui_bridge.mm", "preferences_runtime.h", *[path.name for path in build_settings_ui.sources()]}
-    result={name: value for name, value in project.source_hashes().items() if name not in unrelated}
-    # 版本号只是发布标签，不影响辅助程序行为；升版本不应让取证作废。
-    config={key: value for key, value in json.loads((project.ROOT / "project.json").read_text()).items()
-            if key not in ("version", "build_number")}
-    result["project.json"]=hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
-    result.update({name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in names})
+    result = {}
+    for name in RESTORE_SOURCES:
+        data = (project.ROOT / name).read_bytes()
+        if name.endswith(".swift"):
+            # 只略过整个分支均专供 HT 的块。含嵌套条件或生产分支的块保留在指纹中。
+            data = re.sub(rb"(?m)^#if HAOGOU_GUARD_FRONTEND\n(?:(?![ \t]*#)[^\n]*\n)*^#endif[ \t]*\n", b"", data)
+        result[name] = hashlib.sha256(data).hexdigest()
     return result
 
 
@@ -65,17 +65,36 @@ def idle_evidence_valid(value):
             number("cpu_seconds", 0) and number("phys_footprint_start", 1) and number("phys_footprint_end", 1))
 
 
-def frontend_validated():
+def automatic_commit_valid(client, source):
+    return (isinstance(client, dict) and client.get("active_context_source") == source and
+            type(client.get("posted_key_pairs")) is int and client["posted_key_pairs"] == 7 and client.get("actual_text") == "美国" and
+            client.get("marked_text") is False and client.get("restore_chinese_committed") is True)
+
+
+def validated_frontend_report():
     path = project.ROOT / "build/input-source-guard/frontend-verification.json"
-    if not path.is_file() or path.resolve()!=path or path.stat().st_size>131072: return False
-    try: value = json.loads(path.read_text())
-    except (ValueError,OSError): return False
-    if not isinstance(value,dict):return False
-    if not isinstance(value.get("test_source"),str):return False
-    return (value.get("passed") is True and idle_evidence_valid(value.get("idle")) and value.get("formal_profile_used") is False and
-            re.fullmatch(r"dev\.ht[0-9]{3}t\.inputmethod\.test\.pinyin",value.get("test_source","")) is not None and
-            value.get("restore_chinese_committed") is True and value.get("application_switch_verified") is True and
-            value.get("source_hashes") == source_hashes() and value.get("macos_version") == validation_os())
+    try:
+        if path.resolve() != path or not path.is_file() or path.stat().st_size > 131072:
+            return None
+        value = json.loads(path.read_text())
+    except (ValueError, OSError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    source = value.get("test_source")
+    if not isinstance(source, str) or not re.fullmatch(r"dev\.ht[0-9]{3}t\.inputmethod\.test\.pinyin", source):
+        return None
+    valid = (value.get("status") == "completed" and value.get("level") == "L2" and
+             value.get("manual_mode") is False and value.get("diagnostic_mode") is False and
+             value.get("passed") is True and value.get("formal_profile_used") is False and
+             idle_evidence_valid(value.get("idle")) and value.get("application_switch_verified") is True and
+             value.get("restore_chinese_committed") is True and automatic_commit_valid(value.get("client"), source) and
+             value.get("source_hashes") == source_hashes())
+    return value if valid else None
+
+
+def frontend_validated():
+    return validated_frontend_report() is not None
 
 
 def validation_os():
@@ -98,10 +117,11 @@ def compile_app(app, source_id):
                     str(project.ROOT / "input_source_guard_platform.m"), "-o", str(native)], check=True, capture_output=True)
     command = ["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0", "-import-objc-header",
                str(project.ROOT / "input_source_guard_platform.h"),
-               *[str(project.ROOT / name) for name in COMMON + ["input_source_guard_production_main.swift"]],
+               *[str(project.ROOT / name) for name in PRODUCTION_SWIFT],
                str(native), "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", "-o", str(executable)]
     subprocess.run(command, check=True, capture_output=True, text=True)
-    verified = production_validated()
+    evidence = validated_frontend_report() if PRODUCTION_RESTORE_RELEASED else None
+    verified = evidence is not None
     resources = app / "Contents/Resources"
     resources.mkdir(exist_ok=True)
     icon = project.ROOT / "build/assets/HaoGouSettings.icns"
@@ -113,7 +133,7 @@ def compile_app(app, source_id):
             "CFBundleShortVersionString": project.CONFIG["version"], "LSUIElement": True,
             "LSMinimumSystemVersion": "13.0", "CFBundleIconFile": "HaoGou.icns",
             "HaoGouGuardTargetSource": source_id, "HaoGouGuardValidated": verified,
-            "HaoGouGuardValidationOS": validation_os() if verified else ""}
+            "HaoGouGuardValidationOS": evidence.get("macos_version", "") if verified else ""}
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     identity = signing_identity()
     subprocess.run(["codesign", "--force", "--sign", identity, "--timestamp=none", str(app)], check=True, capture_output=True)

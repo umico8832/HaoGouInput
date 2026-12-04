@@ -24,7 +24,7 @@ def run(picker_mode=None):
                     str(project.ROOT/"input_source_guard_ui_probe.mm"),"-o",str(child_probe)],check=True,capture_output=True)
     sign(child_probe)
     subprocess.run(["xcrun","swiftc","-swift-version","5","-target","arm64-apple-macos13.0","-import-objc-header",str(project.ROOT/"input_source_guard_platform.h"),
-        *[str(project.ROOT/name) for name in build_input_source_guard.COMMON+["input_source_guard_production_main.swift"]],
+        *[str(project.ROOT/name) for name in build_input_source_guard.PRODUCTION_SWIFT],
         str(project.ROOT/"build/input-source-guard/guard-platform.o"),"-Xlinker","-needed_library","-Xlinker",str(child_probe),
         "-o",str(helper/"Contents/MacOS/HaoGouInputGuard")],check=True,capture_output=True,text=True)
     info=helper/"Contents/Info.plist";metadata=plistlib.loads(info.read_bytes())

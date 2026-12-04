@@ -51,6 +51,10 @@ static void Write(NSString *name, NSDictionary *value) {
     if (self.finished) return;
     self.finished=YES;
     self.generation++;
+    if ([Role isEqual:@"fixture"] && !Manual && self.report[@"active_context_source"] && !self.report[@"actual_text"]) {
+        self.report[@"actual_text"] = self.text.string ?: @"";
+        self.report[@"marked_text"] = @(self.text.hasMarkedText);
+    }
     self.report[@"status"]=status;
     self.report[@"passed"]=([status isEqual:@"completed"] && [self.report[@"application_switch_verified"] boolValue])?@YES:@NO;
     if ([Role isEqual:@"outside"]) {
@@ -111,20 +115,57 @@ static void Write(NSString *name, NSDictionary *value) {
     if (NSProcessInfo.processInfo.systemUptime>=deadline) { next(); return; }
     [self later:0.05 action:^{[self observeABC:deadline next:next];}];
 }
-// 自动流程不发模拟按键：本机模拟按键上屏不稳定，换回后的中文上屏由人工键盘记录（--manual）证明。
-// 这里停 0.8 秒确认输入源仍是测试源，再继续让步、排除应用和新输入框场景。
+- (BOOL)fieldUsesTarget {
+    NSTextInputContext *context = self.text.inputContext;
+    return [self focused] && self.window.firstResponder == self.text && context != nil &&
+        NSTextInputContext.currentInputContext == context && [context.selectedKeyboardInputSource isEqual:Target] &&
+        [CurrentSource() isEqual:Target];
+}
+- (void)typePinyin:(NSUInteger)index {
+    if (![self fieldUsesTarget]) { [self finish:@"interrupted_typing"]; return; }
+    static const CGKeyCode keys[] = {kVK_ANSI_M, kVK_ANSI_E, kVK_ANSI_I, kVK_ANSI_G, kVK_ANSI_U, kVK_ANSI_O, kVK_Space};
+    if (index == sizeof(keys) / sizeof(keys[0])) {
+        [self waitFor:^BOOL {
+            return ![self fieldUsesTarget] || ([self.text.string isEqual:@"美国"] && !self.text.hasMarkedText);
+        } deadline:NSProcessInfo.processInfo.systemUptime+2 next:^{
+            if (![self fieldUsesTarget]) { [self finish:@"interrupted_after_typing"]; return; }
+            self.report[@"actual_text"] = [self.text.string copy];
+            self.report[@"marked_text"] = @(self.text.hasMarkedText);
+            self.report[@"restore_chinese_committed"] = @YES;
+            if (![self select:@"com.apple.keylayout.ABC"]) return;
+            [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
+                self.report[@"same_field_yielded"] = @YES;
+                [self switchOutside];
+            }];
+        }];
+        return;
+    }
+    for (NSNumber *down in @[@YES, @NO]) {
+        CGEventRef raw = CGEventCreateKeyboardEvent(NULL, keys[index], down.boolValue);
+        if (!raw) { [self finish:@"key_creation_failed"]; return; }
+        CGEventSetFlags(raw, 0);
+        NSEvent *event = [NSEvent eventWithCGEvent:raw];
+        CFRelease(raw);
+        if (!event) { [self finish:@"key_creation_failed"]; return; }
+        [NSApp postEvent:event atStart:NO];
+    }
+    self.report[@"posted_key_pairs"] = @(index+1);
+    [self later:0.12 action:^{ [self typePinyin:index+1]; }];
+}
 - (void)confirmRestore:(BOOL)returning {
     [self later:0.8 action:^{
         if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"restore_not_stable"]; return; }
-        if (returning) {
-            self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
-            [self romanField];
-            return;
-        }
-        if (![self select:@"com.apple.keylayout.ABC"]) return;
-        [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
-            self.report[@"same_field_yielded"]=@YES;
-            [self switchOutside];
+        [self waitFor:^BOOL { return ![self focused] || [self fieldUsesTarget]; }
+              deadline:NSProcessInfo.processInfo.systemUptime+2 next:^{
+            if (![self fieldUsesTarget]) { [self finish:@"interrupted_after_restore"]; return; }
+            if (returning) {
+                self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
+                [self romanField];
+                return;
+            }
+            self.report[@"active_context_source"] = self.text.inputContext.selectedKeyboardInputSource;
+            if (self.text.string.length || self.text.hasMarkedText) { [self finish:@"field_not_empty"]; return; }
+            [self typePinyin:0];
         }];
     }];
 }
