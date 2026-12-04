@@ -35,6 +35,8 @@ final class SettingsGuardClient: ObservableObject {
     @Published private(set) var lastMiss: Miss?
     @Published private(set) var excluded: [ExcludedApp] = []
     @Published private(set) var error: String?
+    // 收到辅助程序的状态快照后为真；启动或通信失败时回到假。
+    @Published private(set) var loaded = false
 
     private struct Command {
         let sequence: Int
@@ -166,6 +168,7 @@ final class SettingsGuardClient: ObservableObject {
                 lastMiss = Miss(appName: name, reason: reason, date: date)
             } else { lastMiss = nil }
             readError = info["readError"] as? String
+            loaded = true
         }
         if ack != nil { operationError = info["error"] as? String }
         error = readError ?? operationError
@@ -189,6 +192,7 @@ final class SettingsGuardClient: ObservableObject {
         closeConnection()
         paused = false
         running = false
+        loaded = false
         lastMiss = nil
         accessibilityGranted = false
         operationError = message

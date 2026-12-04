@@ -239,7 +239,7 @@ enum SettingsCatalog {
                 SettingSection("数据", [SettingRow("数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference)]),
             ]
         case .inputSourceGuard:
-            return [SettingSection("", [SettingRow("自动换回好狗输入法", .reference, detail: "系统把输入法切成 ABC 时，在普通输入框里自动换回好狗")])]
+            return [SettingSection("", [SettingRow("自动换回好狗输入法", .reference, detail: "系统切成 ABC 时换回好狗"), SettingRow("不自动换回的应用", .reference)])]
         case .about:
             return [SettingSection("", [SettingRow("版本", .reference), SettingRow("输入引擎", .reference), SettingRow("网络", .reference)])]
         }

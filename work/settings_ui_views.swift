@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // 浅色深色跟随系统。设置页用系统分组表单；表格页和统计页的自绘卡片取同样的颜色（D7）。
 // 自绘卡片照系统分组表单取色：卡片底色、行间细线、圆角都与表单一致，不加描边。
@@ -543,24 +544,202 @@ private struct DataPage: View {
     }
 }
 
+// 开关、暂停、名单和授权都发给输入源保持辅助程序执行，页面只显示它回传的状态。
 private struct GuardPage: View {
     @ObservedObject var model: SettingsModel
+    @StateObject private var client = SettingsGuardClient()
+    @State private var selection: String?
+
+    private static let timeFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.dateStyle = .short
+        format.timeStyle = .short
+        format.doesRelativeDateFormatting = true
+        return format
+    }()
+
+    private enum Status { case failed(String), stopped, needsPermission, paused, on }
+
+    // 没权限时开关关着也要显示，开启前得先授权；读不到状态时给重试。
+    private var status: Status? {
+        guard client.loaded else { return client.error.map(Status.failed) }
+        if !client.accessibilityGranted { return .needsPermission }
+        guard client.enabled else { return nil }
+        if !client.running { return .stopped }
+        return client.paused ? .paused : .on
+    }
+
+    // 状态行已经说明的错误不在卡片下面重复。
+    private var footerError: String? {
+        guard client.loaded, let error = client.error else { return nil }
+        return client.accessibilityGranted || !error.contains("辅助功能") ? error : nil
+    }
 
     var body: some View {
         let row = SettingsCatalog.sections(.inputSourceGuard)[0].rows[0]
-        Form {
-            Section {
-                LabeledContent {
-                    Button("打开设置…") { model.backend.openInputSourceGuard() }
-                } label: { DetailLabel(title: row.title, detail: row.detail) }
-                .background(SettingHighlight(model: model, id: row.id).padding(-6))
-            } footer: {
-                Text("需要在“系统设置 › 隐私与安全性 › 辅助功能”里允许好狗输入源保持。不自动换回的应用和临时暂停在它的设置窗口里调整。")
+        PageFill {
+            VStack(alignment: .leading, spacing: 7) {
+                CardSection {
+                    CardRow(divider: status != nil) {
+                        RowLabel(row: row)
+                    } control: {
+                        Toggle(row.title, isOn: Binding(get: { client.enabled }, set: { client.setEnabled($0) }))
+                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                            .disabled(!client.loaded)
+                    }
+                    .background(SettingHighlight(model: model, id: row.id))
+                    if let status {
+                        CardRow(divider: client.enabled && client.lastMiss != nil) {
+                            RowLabel("状态")
+                        } control: {
+                            statusControl(status)
+                        }
+                    }
+                    if client.enabled, let miss = client.lastMiss {
+                        CardRow(divider: false) {
+                            RowLabel("上次没换回")
+                        } control: {
+                            Text("\(miss.appName) · \(miss.reason) · \(Self.timeFormat.string(from: miss.date))")
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                }
+                if let error = footerError {
+                    Text(error)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                }
+            }
+            if client.loaded && client.enabled {
+                TableCard {
+                    HStack {
+                        Text("不自动换回的应用").font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 40)
+                    Rectangle().fill(Palette.separator).frame(height: 1)
+                } table: {
+                    GuardExcludedTable(client: client, selection: $selection)
+                        .overlay {
+                            if client.excluded.isEmpty { EmptyTableMessage(title: "点 ＋ 添加") }
+                        }
+                } footer: {
+                    BarButton(symbol: "plus", help: "添加应用") { chooseApplications() }
+                    BarButton(symbol: "minus", help: "移除选中的应用") {
+                        if let selection { client.remove(bundleID: selection) }
+                        selection = nil
+                    }
+                    .disabled(selection == nil)
+                    Spacer()
+                }
+                .background(SettingHighlight(model: model, id: "不自动换回的应用"))
             }
         }
-        .formStyle(.grouped)
-        .onAppear { model.revealSetting() }
+        .onAppear {
+            client.refresh()
+            model.revealSetting()
+        }
+        .onDisappear { client.disconnect() }
+        // 从系统设置授权回来时重新读一次状态。
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in client.refresh() }
         .onChange(of: model.revealedRow) { model.revealSetting() }
+    }
+
+    private func statusControl(_ status: Status) -> some View {
+        let (text, color, action, perform): (String, Color, String, () -> Void) = switch status {
+        case .failed(let message): (message, Color(nsColor: .systemRed), "重试", client.refresh)
+        case .stopped: ("没在运行", Color(nsColor: .systemRed), "重试", client.refresh)
+        case .needsPermission: ("需要辅助功能权限", Color(nsColor: .systemOrange), "授权…", client.requestAccessibility)
+        case .paused: ("已暂停", Color(nsColor: .systemOrange), "继续", client.resume)
+        case .on: ("已开启", Color(nsColor: .systemGreen), "暂停", client.pause)
+        }
+        return HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(text).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Button(action, action: perform)
+        }
+    }
+
+    private func chooseApplications() {
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
+              window.attachedSheet == nil else { return }
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK else { return }
+            for url in panel.urls { client.add(appURL: url) }
+        }
+    }
+}
+
+private struct GuardExcludedTable: NSViewRepresentable {
+    @ObservedObject var client: SettingsGuardClient
+    @Binding var selection: String?
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> NSScrollView {
+        let table = NSTableView()
+        table.identifier = NSUserInterfaceItemIdentifier("HaoGouGuardExcludedTable")
+        table.rowHeight = 30
+        table.allowsColumnResizing = false
+        table.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app"))
+        column.title = "不自动换回的应用"
+        column.width = 300
+        column.minWidth = 110
+        column.maxWidth = 2000
+        table.addTableColumn(column)
+        table.delegate = context.coordinator
+        table.dataSource = context.coordinator
+        let scroll = makeCardTable(table, headerInset: 12)
+        table.headerView = nil
+        return scroll
+    }
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let table = scroll.documentView as? NSTableView else { return }
+        context.coordinator.parent = self
+        context.coordinator.updating = true
+        defer { context.coordinator.updating = false }
+        table.reloadData()
+        table.sizeToFit()
+        if let selection, let index = client.excluded.firstIndex(where: { $0.bundleID == selection }) {
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+        } else { table.deselectAll(nil) }
+    }
+    @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+        var parent: GuardExcludedTable
+        var updating = false
+        init(_ parent: GuardExcludedTable) { self.parent = parent }
+        func numberOfRows(in tableView: NSTableView) -> Int { parent.client.excluded.count }
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard !updating, let table = notification.object as? NSTableView else { return }
+            let rows = parent.client.excluded
+            parent.selection = rows.indices.contains(table.selectedRow) ? rows[table.selectedRow].bundleID : nil
+        }
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
+            let rows = parent.client.excluded
+            guard rows.indices.contains(index) else { return nil }
+            let app = rows[index]
+            let label = NSTextField(labelWithString: app.displayName)
+            label.lineBreakMode = .byTruncatingMiddle
+            label.toolTip = app.bundleID
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let icon = NSImageView(image: app.icon)
+            icon.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 20), icon.heightAnchor.constraint(equalToConstant: 20)])
+            let stack = NSStackView(views: [icon, label])
+            stack.spacing = 8
+            return stack
+        }
     }
 }
 
