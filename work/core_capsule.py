@@ -7,6 +7,7 @@ import struct
 import subprocess
 import time
 
+import candidate_skin
 import core_integrity
 import project
 import release
@@ -80,7 +81,7 @@ def managed_root(root):
     return root
 
 
-def verify_core(root, app):
+def verify_core(root, app, *, allow_registered_replacements=False):
     root, app = managed_root(root), Path(app)
     manifest = json.loads((root / "manifest.json").read_text())
     expected = manifest["core"]
@@ -89,9 +90,14 @@ def verify_core(root, app):
         raise RuntimeError("Frozen runtime paths must not redirect through links")
     if any(p.is_symlink() for p in (app / "Contents/Resources").rglob("*")):
         raise RuntimeError("Frozen runtime resources must not redirect through links")
+    registered_replacements = 0
     for relative, digest in expected["resources"].items():
-        if release.digest(app / relative) != digest:
+        actual_digest = release.digest(app / relative)
+        if actual_digest == digest:
+            continue
+        if not allow_registered_replacements or not candidate_skin.allows_replacement(relative, digest, actual_digest):
             raise RuntimeError("A frozen runtime resource changed: " + relative)
+        registered_replacements += 1
     actual_resources = {str(p.relative_to(app)) for p in (app / "Contents/Resources").rglob("*") if p.is_file()}
     if actual_resources != set(expected["resources"]):
         raise RuntimeError("Frozen runtime resource membership changed")
@@ -100,7 +106,8 @@ def verify_core(root, app):
     if native_fingerprint(app / expected["executable"]) != expected["native_fingerprint"]:
         raise RuntimeError("Frozen native runtime sections or library dependencies changed")
     return {"passed": True, "native_sections_verified": len(expected["native_fingerprint"]["sections"]),
-            "runtime_resource_files_verified": len(expected["resources"])}
+            "runtime_resource_files_verified": len(expected["resources"]),
+            "registered_resource_replacements": registered_replacements}
 
 
 def verify(root):
@@ -172,5 +179,5 @@ if __name__ == "__main__":
         else:
             if not args.app: parser.error("--app is required")
             verify(args.capsule)
-            result = verify_core(args.capsule, args.app)
+            result = verify_core(args.capsule, args.app, allow_registered_replacements=True)
     print(json.dumps(result, ensure_ascii=False, indent=2))

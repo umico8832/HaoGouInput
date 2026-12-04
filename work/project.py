@@ -29,6 +29,7 @@ def settings_bundle(app):
 
 def source_hashes():
     import hashlib
+    import candidate_skin
     names=["project.json","base_program.json","project.py","build_offline.py","build_preferences.py",
            "component_policy.py","network_policy.py","device_grade_policy.py","native_network_policy.py","native_network_guards.json",
            "network_audit.py","network_review.json","run_native_network_tests.py","native_network_probe.mm","run_core_adapter_tests.py",
@@ -49,6 +50,7 @@ def source_hashes():
     import build_settings_ui
     names += ["build_settings_ui.py", "settings_ui_bridge.h", "settings_ui_bridge.mm", "preferences_runtime.h"]
     names += [path.name for path in build_settings_ui.sources()]
+    names += ["candidate_skin.py", *(candidate_skin.asset_path(name).as_posix() for name in candidate_skin.REPLACEMENTS)]
     return {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
 
 

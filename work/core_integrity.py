@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import candidate_skin
 import lief
 import project
 import network_policy
@@ -75,6 +76,7 @@ def verify_product(app=project.APP):
     if not expected or expected != actual:
         raise RuntimeError("Bundled engine resources differ from the original program")
     result["bundled_engine_resources_verified"] = len(expected)
+    result["candidate_skin"] = candidate_skin.verify(SOURCE, Path(app), component_policy.RETAINED_SKINS)
     result["offline_entry_guards"] = len(network_policy.ENTRY_GUARDS)
     result["protected_methods_unpatched"] = len(network_policy.PROTECTED_METHODS)
     result["components"] = component_policy.verify(app)

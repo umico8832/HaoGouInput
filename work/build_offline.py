@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 
+import candidate_skin
 import lief
 import project
 import core_integrity
@@ -300,6 +301,7 @@ def main():
             if p.is_dir(): shutil.rmtree(p)
             else: p.unlink()
             removed.append("Resources/Skins/"+p.name)
+    candidate_skin.install(DEST, ROOT)
     info = DEST / "Contents/Info.plist"
     data = plistlib.loads(info.read_bytes())
     data["CFBundleIdentifier"] = IDENTIFIER

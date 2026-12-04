@@ -2,9 +2,12 @@ import argparse
 import json
 from pathlib import Path
 import plistlib
+import shutil
 import subprocess
 import tempfile
+from unittest.mock import patch
 
+import candidate_skin
 import component_policy
 import core_capsule
 import core_integrity
@@ -19,6 +22,46 @@ def rejected(operation):
     return False
 
 
+def check_badge_replacements(root, app, temporary):
+    baseline = Path(temporary) / "baseline"
+    baseline.mkdir()
+    manifest = json.loads((root / "manifest.json").read_text())
+    snapshots = {}
+    for name, (original, _) in candidate_skin.REPLACEMENTS.items():
+        relative = candidate_skin.DEFAULT_SKIN / name
+        manifest["core"]["resources"][relative.as_posix()] = original
+        target = app / relative
+        snapshots[target] = target.read_bytes()
+        shutil.copyfile(project.ROOT / candidate_skin.asset_path(name), target)
+    (baseline / "manifest.json").write_text(json.dumps(manifest))
+    target = next(iter(snapshots))
+    with patch.object(core_capsule, "CAPSULES", Path(temporary)):
+        def compare():
+            return core_capsule.verify_core(baseline, app, allow_registered_replacements=True)
+
+        checks = {
+            "registered_badges_accepted": compare()["registered_resource_replacements"] == len(snapshots),
+            "strict_baseline_rejects_changed_badges": rejected(lambda: core_capsule.verify_core(baseline, app)),
+        }
+        approved = target.read_bytes()
+        target.write_bytes(approved + b"unexpected change")
+        checks["unregistered_badge_bytes_rejected"] = rejected(compare)
+        target.unlink()
+        checks["missing_registered_badge_rejected"] = rejected(compare)
+        target.write_bytes(approved)
+        resource = app / candidate_skin.DEFAULT_SKIN / "Skin/skin.plist"
+        original_resource = resource.read_bytes()
+        resource.write_bytes(original_resource + b"unexpected change")
+        checks["unregistered_skin_file_change_rejected"] = rejected(compare)
+        resource.write_bytes(original_resource)
+        manifest["core"]["resources"][target.relative_to(app).as_posix()] = "0" * 64
+        (baseline / "manifest.json").write_text(json.dumps(manifest))
+        checks["unregistered_baseline_rejected"] = rejected(compare)
+    for target, original_bytes in snapshots.items():
+        target.write_bytes(original_bytes)
+    return checks
+
+
 def run(root):
     root = core_capsule.managed_root(root)
     core_capsule.verify(root)
@@ -26,6 +69,7 @@ def run(root):
         app = Path(temporary) / "HaoGouInput.app"
         subprocess.run(["ditto", str(root / "HaoGouInput.app"), str(app)], check=True)
         checks = {"baseline_matches": core_capsule.verify_core(root, app)["passed"]}
+        checks.update(check_badge_replacements(root, app, temporary))
         info = project.settings_bundle(app) / "Contents/Info.plist"
         before = info.read_bytes()
         values = plistlib.loads(before)

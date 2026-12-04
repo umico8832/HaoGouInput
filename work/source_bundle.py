@@ -45,6 +45,7 @@ WORK_FILES = frozenset({
     "work/base_program.json", "work/build_assets.swift",
     "work/build_input_source_guard.py", "work/build_offline.py",
     "work/build_preferences.py", "work/check_commit_message.py", "work/check_docs.py",
+    "work/candidate_skin.py",
     "work/compare_input.py", "work/component_policy.py",
     "work/contacts_probe.mm", "work/core_adapter_host_probe.m",
     "work/core_adapter_probe.mm", "work/core_capsule.py",
@@ -138,6 +139,11 @@ ASSET_FILES = frozenset({
     "work/assets/haogou-color-h.png", "work/assets/haogou-flat-h.png",
     "work/assets/haogou-letter-h.svg", "work/assets/haogou-mono-h.png",
     "work/assets/icon-edit-prompts.json",
+    "work/assets/candidate-skin/make_h.py",
+    "work/assets/candidate-skin/out/Skin_chars_0.png", "work/assets/candidate-skin/out/Skin_chars_0@2x.png",
+    "work/assets/candidate-skin/out/Skin_chars_0_10.png", "work/assets/candidate-skin/out/Skin_chars_0_10@2x.png",
+    "work/assets/candidate-skin/out/SkinDark_chars_0.png", "work/assets/candidate-skin/out/SkinDark_chars_0@2x.png",
+    "work/assets/candidate-skin/out/SkinDark_chars_0_10.png", "work/assets/candidate-skin/out/SkinDark_chars_0_10@2x.png",
 })
 
 ANALYSIS_FILES = frozenset({
