@@ -8,10 +8,10 @@
 
 - 原版 `/Library/Input Methods/SogouInput.app` 保持不变。唯一正式安装是 `/Library/Input Methods/SGOffInput.app`，只通过 `work/app_update.py` 更新或回退；替换正式安装需要用户明确授权。
 - 个人数据（`~/Library/Application Support/HaoGouInput/` 下的词库、学习、统计）不读取、不输出、不复制进测试。`work/private/` 不提交；其中的底包、测试会话和更新事务只由项目工具按任务访问，不手动浏览，早期快照和凭据按个人数据对待。
-- 测试只用 `work/test_session.py` 建立的隔离 HT 会话；测试源不可用时记为待验收，不改用正式输入源或正式数据。
+- 测试只用 `work/test_session.py` 建立的隔离 HT 会话；测试源不可用时记为待验收，不改用正式输入源或正式数据。L3 正式版走查是例外，边界见[验收分级](docs/development/testing.md#验收分级)。
 - 原生核心冻结：除已登记补丁外原生指令和内置引擎资源不变，引擎调用留在原线程，不重写候选框和输入算法。
 - 保持完全离线：新增或未审查的网络调用不能通过验收。
-- 结果按[验收分级](docs/development/testing.md#验收分级)标注；没到 L3 的不说"可用"或"已验收"。输入源保持的自动恢复在 L3 通过前保持锁住。
+- 结果按[验收分级](docs/development/testing.md#验收分级)标注；没到 L3 的不说"可用"或"已验收"。输入源保持生产锁的开放条件见 [D8](docs/architecture/decisions.md#d8-输入源保持在真实验收前锁住)。
 - 反汇编、符号和反编译资料须标明性质，不当作原厂源码。
 - 不自动注销或重启系统，不新增常驻诊断记录、自动监测任务或登录启动项。能后台完成的不激活窗口；前台窗口规则见[窗口与焦点](docs/development/testing.md#窗口与焦点)。
 - 只读审查不运行会安装、替换输入法或写用户数据的脚本。

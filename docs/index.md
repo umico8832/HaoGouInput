@@ -8,7 +8,7 @@
 |---|---|---|
 | `project/` | 当前状态、1.0 路线、版本里程碑 | status 只放当前快照，history 每版一行 |
 | `releases/` | 各版本发布说明 | 每个版本系列一份（如 `0.9.md`），小版本在同一份里追加一节；已发布的节只修断链和路径 |
-| `acceptance/` | 用户 L3 验收记录 | 每轮一份，由 history.md 对应版本行链接 |
+| `acceptance/` | L3 验收记录 | 每轮一份，由 history.md 对应版本行链接 |
 | `architecture/` | 组件、核心边界、离线、重大决定和各功能的设计 | 只写稳定事实和约束 |
 | `design/` | 界面规格与原型 | 只写规格，不写进度 |
 | `development/` | 协作、测试与验收、安装与清理、Git、源码工程 | 写执行方式 |
@@ -31,7 +31,7 @@
 | 原生补丁、冻结边界、对接接口 | [architecture/core-boundary.md](architecture/core-boundary.md) |
 | 离线范围与网络审查 | [architecture/offline-network.md](architecture/offline-network.md) |
 | 验收分级、测试隔离、make 入口、窗口与焦点 | [development/testing.md](development/testing.md) |
-| 1.0 手动验收清单 | [development/acceptance-checklist.md](development/acceptance-checklist.md) |
+| 1.0 验收清单 | [development/acceptance-checklist.md](development/acceptance-checklist.md) |
 | 安装、更新、回退、开发产物保留 | [development/install-and-cleanup.md](development/install-and-cleanup.md) |
 | Claude 与 Codex 分工、任务单、调用 Codex | [development/collaboration.md](development/collaboration.md) |
 | 提交格式与 GitHub 同步范围 | [development/git-rules.md](development/git-rules.md) |
@@ -46,7 +46,7 @@
 - "正在、尚未、待验收"这类进度只写在 status.md；README、architecture 和 development 只写稳定事实。
 - status.md 是快照：内容整段替换，不按轮次追加。问题解决后移出；值得长期留的写进 history 或 decisions。
 - 发布一个版本时，在该系列的 `releases/<系列>.md` 写一节（新系列新建一份），在 history.md 更新该系列的一行，更新 status.md。不往 AGENTS.md、README 或 status 追加版本经过。
-- 版本说明只写发布那一刻的事实（L1、L2、安装结果）。用户的 L3 结果写进 `acceptance/` 的验收记录，并从 history.md 链接，不回填版本说明。
+- 版本说明只写发布那一刻的事实（L1、L2、安装结果）。L3 结果写进 `acceptance/` 的验收记录，并从 history.md 链接，不回填版本说明。
 - 版本号、有效回退路径这类安装时生成的信息由 `make status` 给出，status.md 不抄写。
 - 版本说明的结构：改了什么、为什么改、验证（标明分级）、已知限制、回退位置。
 - 验证结果写明分级（L1、L2、L3，定义见[测试与验收](development/testing.md#验收分级)），不再在每份文档里重复"后台检查不等于真实验收"之类的说明。
