@@ -1,4 +1,5 @@
 import fcntl
+import hashlib
 import json
 import os
 import plistlib
@@ -217,11 +218,12 @@ def confirmed_roundtrip(session, ui, destination, typing_probe=None):
             check_transitions(session, settings, operations)
             saved = window_command(session, settings, "readExport")["values"]
             changed = window_command(session, settings, "edit")["values"]
-            if not saved["native_check"] or any(saved[key] == changed[key] for key in saved if key != "native_check"):
+            if (saved["app_checks"].get(session.settings_id) != [True] * 3
+                    or changed["app_checks"].get("com.apple.Notes") != [True] * 3
+                    or any(changed["app_checks"].get(session.settings_id, []))
+                    or any(saved[key] == changed[key] for key in saved)):
                 raise RuntimeError(f"Restore fixture lacks distinct values: {saved}, {changed}")
-            if not window_command(session, settings, "removeExternalRule")["values"]["native_check"]:
-                raise RuntimeError("Rule fixture did not retain a stale row for the reload check")
-            expected = {**saved, "native_check": False}
+            expected = saved
             archives = list(destination.glob("*.haogoubackup"))
             if len(archives) != 1 or not re.fullmatch(r"好狗备份-\d{4}-\d{2}-\d{2}-\d{6}\.haogoubackup", archives[0].name):
                 raise RuntimeError("Confirmed export did not produce a timestamped archive")
@@ -282,6 +284,22 @@ def confirmed_roundtrip(session, ui, destination, typing_probe=None):
                         check_transitions(session, settings, operations)
                     finally:
                         os.kill(input_process.pid, signal.SIGCONT)
+            # schema 1 只有主目录；用同一份导出生成旧格式夹具，保持旧版负载和外层校验。
+            current_rules = window_command(session, settings, "edit")["values"]["app_checks"]
+            legacy = plistlib.loads(plistlib.loads(archives[0].read_bytes())["payload"])
+            del legacy["applicationLists"]
+            legacy["schema"] = 1
+            payload = plistlib.dumps(legacy, fmt=plistlib.FMT_BINARY)
+            (session.data_root / "backup-import-fixture.haogoubackup").write_bytes(plistlib.dumps(
+                {"payload": payload, "sha256": hashlib.sha256(payload).hexdigest()}, fmt=plistlib.FMT_BINARY))
+            window_command(session, settings, "import")
+            completed_operation(session, "import")
+            operations += 1
+            legacy_result = check_transitions(session, settings, operations)
+            # 恢复会清掉只停留在表内的临时行，只比较有勾选的持久名单。
+            persisted_rules = {key: checks for key, checks in current_rules.items() if any(checks)}
+            if legacy_result["app_checks"] != persisted_rules or legacy_result["setting"] != saved["setting"]:
+                raise RuntimeError("Schema 1 failed to restore settings while retaining all three current lists")
             window_command(session, settings, "finish")
             settings.wait(5)
         finally:
@@ -298,6 +316,16 @@ def confirmed_roundtrip(session, ui, destination, typing_probe=None):
     helper = session.app / "Contents/Helpers/HaoGouBackup.app"
     marker = session.profile / "backup-window-closed-marker"
     marker.write_bytes(b"archived fixture")
+    rule_folder = session.profile.parent / "SogouPY"
+    names = ("cnUseEnSymAppsSet.plist", "hideInlineUserSet.plist", "autoEngUserSet.plist")
+    def closed_lists(label):
+        return {name: plistlib.dumps([{"identifier": f"dev.ht.{label}.{index}", "isCheck": "1",
+                                       "from": "user", "name": label, "iconPath": ""}])
+                for index, name in enumerate(names)}
+
+    saved_lists = closed_lists("exported")
+    for name, data in saved_lists.items():
+        (rule_folder / name).write_bytes(data)
     previous = set(destination.glob("*.haogoubackup"))
     with typing_input(session, typing_probe) as (input_process, before_export):
         subprocess.run(["open", "-g", "-a", str(helper), session.prefix + ".backup://export"], check=True)
@@ -309,6 +337,8 @@ def confirmed_roundtrip(session, ui, destination, typing_probe=None):
         raise RuntimeError("Closed-window export did not create one new archive")
     archive = created.pop()
     shutil.copyfile(archive, session.data_root / "backup-import-fixture.haogoubackup")
+    for name, data in closed_lists("changed").items():
+        (rule_folder / name).write_bytes(data)
     marker.write_bytes(b"modified fixture")
     before_import = import_with_typing(session, typing_probe, lambda: subprocess.run(
         ["open", "-g", "-a", str(helper), session.prefix + ".backup://import"], check=True))
@@ -316,7 +346,10 @@ def confirmed_roundtrip(session, ui, destination, typing_probe=None):
         statistics["settings_closed"] = check_restored_counts(session, typing_probe, before_export, before_import, archive)
     if marker.read_bytes() != b"archived fixture":
         raise RuntimeError("Closed-window restore did not recover its own export")
+    if any((rule_folder / name).read_bytes() != data for name, data in saved_lists.items()):
+        raise RuntimeError("Closed-window restore did not recover the three distinct native application lists")
     return {"passed": True, "level": "L2" if session.foreground else "L1", "session": session.namespace,
+            "three_lists_restored_open_and_closed": True, "legacy_preserved_lists": True,
             "settings_stayed_open": True, "settings_closed_roundtrip": True, "reacquired_shared_lock": True,
             "selected_folder_read_denied": True, "mouse_input_checked": session.foreground,
             "cancel_and_crash_recovery_checked": not session.foreground, "save_timeout_checked": typing_probe is not None,

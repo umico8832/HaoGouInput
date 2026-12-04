@@ -32,6 +32,7 @@ struct BackupArchive: Codable {
     let createdAt: Date
     let directories: [String]
     let files: [BackupFile]
+    let applicationLists: [BackupFile]?
 }
 
 private struct BackupEnvelope: Codable {
@@ -53,6 +54,8 @@ enum BackupStorage {
     static let fileLimit = 10000
     static let format = "dev.haogou.profile-backup"
     static let engine = "6.25.1.11973"
+
+    static let applicationListNames = ["cnUseEnSymAppsSet.plist", "hideInlineUserSet.plist", "autoEngUserSet.plist"]
 
     static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -105,11 +108,18 @@ enum BackupStorage {
     }
 
     static func validate(_ archive: BackupArchive) throws {
-        guard archive.format == format, archive.schema == 1, archive.engine == engine else { throw BackupError.incompatible }
+        guard archive.format == format, (1...2).contains(archive.schema), archive.engine == engine else { throw BackupError.incompatible }
         guard !archive.appVersion.isEmpty, archive.appVersion.count < 80,
               archive.createdAt.timeIntervalSince1970.isFinite,
-              archive.files.count + archive.directories.count <= fileLimit else { throw BackupError.invalid }
-        var seen = Set<String>(), directories = Set<String>(), total = 0
+              (archive.schema == 2) == (archive.applicationLists != nil),
+              archive.files.count + archive.directories.count + (archive.applicationLists?.count ?? 0) <= fileLimit else { throw BackupError.invalid }
+        var seenLists = Set<String>(), total = 0
+        for list in archive.applicationLists ?? [] {
+            guard applicationListNames.contains(list.path), seenLists.insert(list.path).inserted,
+                  list.bytes.count <= limit - total, digest(list.bytes) == list.sha256 else { throw BackupError.invalid }
+            total += list.bytes.count
+        }
+        var seen = Set<String>(), directories = Set<String>()
         for path in archive.directories {
             guard validPath(path), seen.insert(path.precomposedStringWithCanonicalMapping.lowercased()).inserted else { throw BackupError.invalid }
             directories.insert(path)
@@ -125,14 +135,39 @@ enum BackupStorage {
         }
     }
 
+    private static func exists(_ url: URL) throws -> Bool {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return true }
+        if errno == ENOENT { return false }
+        throw BackupError.io
+    }
+
+    private static func readLists(in folder: URL, limit: Int) throws -> [BackupFile] {
+        guard try exists(folder) else { return [] }
+        try directory(folder)
+        var remaining = limit
+        return try applicationListNames.compactMap { name in
+            let url = folder.appendingPathComponent(name)
+            guard try exists(url) else { return nil }
+            let bytes = try read(url, limit: remaining)
+            remaining -= bytes.count
+            return BackupFile(path: name, bytes: bytes, sha256: digest(bytes))
+        }
+    }
+
     static func snapshot(_ profile: URL, version: String) throws -> BackupArchive {
+        let folder = profile.deletingLastPathComponent().appendingPathComponent("SogouPY")
+        return try snapshot(profile, version: version, lists: readLists(in: folder, limit: limit))
+    }
+
+    private static func snapshot(_ profile: URL, version: String, lists: [BackupFile]) throws -> BackupArchive {
         try directory(profile)
-        var directories: [String] = [], files: [BackupFile] = [], total = 0
+        var directories: [String] = [], files: [BackupFile] = [], total = lists.reduce(0) { $0 + $1.bytes.count }
         func walk(_ folder: URL, prefix: String) throws {
             try directory(folder)
             for child in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
                 let path = prefix + child.lastPathComponent
-                guard validPath(path), files.count + directories.count < fileLimit else { throw BackupError.unsafePath }
+                guard validPath(path), files.count + directories.count + lists.count < fileLimit else { throw BackupError.unsafePath }
                 var info = stat()
                 guard lstat(child.path, &info) == 0 else { throw BackupError.io }
                 if info.st_mode & S_IFMT == S_IFDIR {
@@ -146,8 +181,8 @@ enum BackupStorage {
             }
         }
         try walk(profile, prefix: "")
-        let archive = BackupArchive(format: format, schema: 1, engine: engine, appVersion: version,
-                                    createdAt: Date(), directories: directories, files: files)
+        let archive = BackupArchive(format: format, schema: 2, engine: engine, appVersion: version,
+                                    createdAt: Date(), directories: directories, files: files, applicationLists: lists)
         try validate(archive)
         return archive
     }
@@ -255,6 +290,7 @@ enum BackupStorage {
 
     static func sameContents(_ first: BackupArchive, _ second: BackupArchive) -> Bool {
         Set(first.directories) == Set(second.directories) &&
+            first.applicationLists?.sorted(by: { $0.path < $1.path }) == second.applicationLists?.sorted(by: { $0.path < $1.path }) &&
             first.files.sorted(by: { $0.path < $1.path }) == second.files.sorted(by: { $0.path < $1.path })
     }
 
@@ -268,36 +304,81 @@ enum BackupStorage {
         try export(old, to: recovery)
         try syncDirectory(backups)
         try checkpoint("recoverySaved")
-        let stage = profile.deletingLastPathComponent().appendingPathComponent(".haogou-restore-" + UUID().uuidString)
+        let parent = profile.deletingLastPathComponent()
+        let listFolder = parent.appendingPathComponent("SogouPY")
+        guard let oldLists = old.applicationLists else { throw BackupError.invalid }
+        let expectedLists = archive.applicationLists ?? oldLists
+        let expected = BackupArchive(format: format, schema: 2, engine: engine, appVersion: version, createdAt: archive.createdAt,
+                                     directories: archive.directories, files: archive.files, applicationLists: expectedLists)
+        let transaction = parent.appendingPathComponent(".haogou-restore-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: transaction, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let stage = transaction.appendingPathComponent("profile")
+        var keepTransaction = false
+        defer { if !keepTransaction { try? FileManager.default.removeItem(at: transaction) } }
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        var swapped = false, keepStage = false
-        defer { if !swapped && !keepStage { try? FileManager.default.removeItem(at: stage) } }
+        var swapped = false, createdListFolder = false
+        var undo: [() -> Bool] = []
+        let changes = applicationListNames.filter { name in
+            oldLists.first { $0.path == name } != expectedLists.first { $0.path == name }
+        }
         do {
             for path in archive.directories.sorted(by: { $0.split(separator: "/").count < $1.split(separator: "/").count }) {
                 try FileManager.default.createDirectory(at: stage.appendingPathComponent(path), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             }
             for file in archive.files { try writeNew(file.bytes, to: stage.appendingPathComponent(file.path)) }
-            guard sameContents(archive, try snapshot(stage, version: version)) else { throw BackupError.invalid }
+            for file in expectedLists where changes.contains(file.path) {
+                let destination = transaction.appendingPathComponent(file.path)
+                try writeNew(file.bytes, to: destination)
+                guard try read(destination, limit: file.bytes.count) == file.bytes else { throw BackupError.invalid }
+            }
+            guard sameContents(expected, try snapshot(stage, version: version, lists: expectedLists)) else { throw BackupError.invalid }
             for path in archive.directories.sorted(by: { $0.count > $1.count }) { try syncDirectory(stage.appendingPathComponent(path)) }
             try syncDirectory(stage)
             try checkpoint("prepared")
             guard sameContents(old, try snapshot(profile, version: version)) else { throw BackupError.changed }
+            if !changes.isEmpty {
+                if try !exists(listFolder) {
+                    try FileManager.default.createDirectory(at: listFolder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                    createdListFolder = true
+                }
+                try directory(listFolder)
+                for name in changes {
+                    let live = listFolder.appendingPathComponent(name).path
+                    let staged = transaction.appendingPathComponent(name).path
+                    let wasPresent = oldLists.contains { $0.path == name }
+                    let willBePresent = expectedLists.contains { $0.path == name }
+                    if wasPresent && willBePresent {
+                        guard HaoGouBackupSwap(staged, live) == 0 else { throw BackupError.io }
+                        undo.append { HaoGouBackupSwap(staged, live) == 0 }
+                    } else {
+                        let (from, to) = wasPresent ? (live, staged) : (staged, live)
+                        guard renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 else { throw BackupError.io }
+                        undo.append { renamex_np(to, from, UInt32(RENAME_EXCL)) == 0 }
+                    }
+                    try checkpoint("list:" + name)
+                }
+                try syncDirectory(listFolder)
+            }
             guard HaoGouBackupSwap(profile.path, stage.path) == 0 else { throw BackupError.io }
             swapped = true
-            try syncDirectory(profile.deletingLastPathComponent())
+            try syncDirectory(parent)
             try checkpoint("swapped")
-            guard sameContents(archive, try snapshot(profile, version: version)) else { throw BackupError.invalid }
+            guard sameContents(expected, try snapshot(profile, version: version)) else { throw BackupError.invalid }
             try checkpoint("verified")
         } catch {
-            if swapped {
-                if HaoGouBackupSwap(profile.path, stage.path) != 0 { keepStage = true; throw BackupError.rollback(stage) }
-                swapped = false
-                try syncDirectory(profile.deletingLastPathComponent())
+            var rolledBack = !swapped || HaoGouBackupSwap(profile.path, stage.path) == 0
+            for revert in undo.reversed() {
+                if !revert() { rolledBack = false }
             }
+            if createdListFolder && rmdir(listFolder.path) != 0 { rolledBack = false }
+            guard rolledBack else { keepTransaction = true; throw BackupError.rollback(transaction) }
+            if !undo.isEmpty && !createdListFolder { try syncDirectory(listFolder) }
+            try syncDirectory(parent)
             throw error
         }
-        // The stage now contains the user's previous profile, so retain it in Trash, never unlink it.
-        try? FileManager.default.trashItem(at: stage, resultingItemURL: nil)
+        // 交换留下的原数据和名单一起进废纸篓；移动失败则保留事务目录。
+        keepTransaction = true
+        try? FileManager.default.trashItem(at: transaction, resultingItemURL: nil)
         return recovery
     }
 }

@@ -19,7 +19,8 @@ import Foundation
     }
     static func changed(_ original: BackupArchive, schema: Int? = nil, engine: String? = nil, directories: [String]? = nil, files: [BackupFile]? = nil) -> BackupArchive {
         BackupArchive(format: original.format, schema: schema ?? original.schema, engine: engine ?? original.engine,
-                      appVersion: original.appVersion, createdAt: original.createdAt, directories: directories ?? original.directories, files: files ?? original.files)
+                      appVersion: original.appVersion, createdAt: original.createdAt, directories: directories ?? original.directories, files: files ?? original.files,
+                      applicationLists: schema == 1 ? nil : original.applicationLists)
     }
     static func run(_ session: URL) throws {
         let root = session.appendingPathComponent("backup-fixture")
@@ -34,7 +35,17 @@ import Foundation
         try PropertyListSerialization.data(fromPropertyList: ["schema": 2, "daily": ["2026-11-01": 42], "installedAt": Date(timeIntervalSince1970: 1_700_000_000)], format: .binary, options: 0)
             .write(to: profile.appendingPathComponent("LocalInputStatistics.history.plist"))
         try make(profile.appendingPathComponent("empty"))
+        let listFolder = profile.deletingLastPathComponent().appendingPathComponent("SogouPY")
+        try make(listFolder)
+        let names = BackupStorage.applicationListNames
+        let firstList = listFolder.appendingPathComponent(names[0]), secondList = listFolder.appendingPathComponent(names[1])
+        let thirdList = listFolder.appendingPathComponent(names[2]), neighbor = listFolder.appendingPathComponent("unrelated")
+        try Data("first".utf8).write(to: firstList)
+        try Data().write(to: secondList)
+        try Data("neighbor".utf8).write(to: neighbor)
         let archive = try BackupStorage.snapshot(profile, version: "0.5.26")
+        try require(archive.schema == 2 && archive.applicationLists?.map(\.path) == Array(names.prefix(2)),
+                    "only the two present allowlisted files are archived, including the empty file")
         let encoded = try BackupStorage.encode(archive)
         try require(BackupStorage.sameContents(archive, try BackupStorage.decode(encoded)), "archive roundtrip includes history, phrases, guard settings and empty directories")
         let output = root.appendingPathComponent("test.haogoubackup")
@@ -59,7 +70,24 @@ import Foundation
         var envelope = try PropertyListSerialization.propertyList(from: encoded, format: nil) as! [String: Any]
         var payload = envelope["payload"] as! Data; payload[0] ^= 1; envelope["payload"] = payload
         try rejects("payload checksum mismatch rejected") { _ = try BackupStorage.decode(PropertyListSerialization.data(fromPropertyList: envelope, format: .binary, options: 0)) }
-        try rejects("future format rejected") { try BackupStorage.validate(changed(archive, schema: 2)) }
+        try rejects("future format rejected") { try BackupStorage.validate(changed(archive, schema: 3)) }
+        let listBytes = Data("synthetic list".utf8)
+        let list = BackupFile(path: names[0], bytes: listBytes, sha256: BackupStorage.digest(listBytes))
+        func withLists(_ lists: [BackupFile]?, schema: Int = 2) -> BackupArchive {
+            BackupArchive(format: archive.format, schema: schema, engine: archive.engine, appVersion: archive.appVersion,
+                          createdAt: archive.createdAt, directories: [], files: [], applicationLists: lists)
+        }
+        try rejects("schema 2 requires an explicit list inventory") { try BackupStorage.validate(withLists(nil)) }
+        try rejects("schema 1 cannot carry a list inventory") { try BackupStorage.validate(withLists([], schema: 1)) }
+        try rejects("duplicate application list rejected") { try BackupStorage.validate(withLists([list, list])) }
+        for name in ["../other", "unrelated.plist", names[0].uppercased()] {
+            try rejects("non-native list path rejected") {
+                try BackupStorage.validate(withLists([BackupFile(path: name, bytes: listBytes, sha256: list.sha256)]))
+            }
+        }
+        try rejects("application list checksum mismatch rejected") {
+            try BackupStorage.validate(withLists([BackupFile(path: names[0], bytes: Data(), sha256: list.sha256)]))
+        }
         try rejects("different engine rejected") { try BackupStorage.validate(changed(archive, engine: "different")) }
         for path in ["../outside", "/absolute", "a/../../escape", "a//b", "a\\b", "a:b", "a\u{0}b"] {
             try rejects("unsafe archive path rejected: " + path.debugDescription) {
@@ -100,8 +128,12 @@ import Foundation
         defer { withExtendedLifetime(lease) {} }
         try Data("new data\n".utf8).write(to: profile.appendingPathComponent("sgim_usr.bin"))
         try Data("extra\n".utf8).write(to: profile.appendingPathComponent("extra.bin"))
+        try Data("changed".utf8).write(to: firstList)
+        try FileManager.default.removeItem(at: secondList)
+        try Data("new".utf8).write(to: thirdList)
         let current = try BackupStorage.snapshot(profile, version: "test")
-        for failure in ["recoverySaved", "prepared", "swapped", "verified"] {
+        let checkpoints = ["recoverySaved", "prepared"] + names.map { "list:" + $0 } + ["swapped", "verified"]
+        for failure in checkpoints {
             try rejects("injected failure at " + failure) {
                 _ = try BackupStorage.restore(archive, profile: profile, backups: backups, version: "test") { stage in
                     if stage == failure { throw BackupError.io }
@@ -116,6 +148,32 @@ import Foundation
             _ = try BackupStorage.restore(current, profile: profile, backups: output, version: "test")
         }
         try require(BackupStorage.sameContents(archive, try BackupStorage.snapshot(profile, version: "test")), "failed recovery backup leaves profile unchanged")
+        let legacy = try BackupStorage.decode(BackupStorage.encode(changed(current, schema: 1)))
+        let legacyRecovery = try BackupStorage.restore(legacy, profile: profile, backups: backups, version: "test")
+        let afterLegacy = try BackupStorage.snapshot(profile, version: "test")
+        try require(afterLegacy.files == current.files && afterLegacy.applicationLists == archive.applicationLists,
+                    "schema 1 restores profile and preserves present, empty and absent lists")
+        try require(BackupStorage.sameContents(archive, try BackupStorage.decode(BackupStorage.read(legacyRecovery))),
+                    "recovery before a legacy import contains all current lists")
+        try require(try BackupStorage.read(neighbor) == Data("neighbor".utf8), "unlisted sibling remains intact")
+        try FileManager.default.createSymbolicLink(at: thirdList, withDestinationURL: neighbor)
+        try rejects("linked list cannot enter a backup") { _ = try BackupStorage.snapshot(profile, version: "test") }
+        try FileManager.default.removeItem(at: thirdList)
+        let parked = listFolder.deletingLastPathComponent().appendingPathComponent("parked")
+        try FileManager.default.moveItem(at: listFolder, to: parked)
+        try FileManager.default.createSymbolicLink(at: listFolder, withDestinationURL: parked)
+        try rejects("linked list folder cannot redirect a restore") {
+            _ = try BackupStorage.restore(archive, profile: profile, backups: backups, version: "test")
+        }
+        try FileManager.default.removeItem(at: listFolder)
+        try rejects("newly created list directory rolls back") {
+            _ = try BackupStorage.restore(archive, profile: profile, backups: backups, version: "test") { point in
+                if point == "swapped" { throw BackupError.io }
+            }
+        }
+        try require(!FileManager.default.fileExists(atPath: listFolder.path), "missing list directory retained after failure")
+        _ = try BackupStorage.restore(archive, profile: profile, backups: backups, version: "test")
+        try require(BackupStorage.sameContents(archive, try BackupStorage.snapshot(profile, version: "test")), "missing list folder recreated")
         var permissions = stat(); _ = stat(output.path, &permissions)
         try require(permissions.st_mode & 0o777 == 0o600, "backup is private to its owner")
         let report: [String: Any] = ["passed": true, "checks": checks, "personal_data_used": false]
@@ -245,7 +303,7 @@ private final class BackupWindowProbe {
          "setting": model.state("apps.browserEnglish")?.value ?? -1,
          "phrase": model.phrases.contains { $0.abbreviation == "htbackup" },
          "saved_phrase": model.phrases.contains { $0.abbreviation == "htsaved" && $0.phrase == "原备份短语" },
-         "native_check": model.applications.contains { $0.identifier == Bundle.main.bundleIdentifier && $0.checks[0].boolValue },
+         "app_checks": Dictionary(uniqueKeysWithValues: model.applications.map { ($0.identifier, $0.checks.map(\.boolValue)) }),
          "rule_scope": model.applicationRules.first?.scope ?? -1,
          "temporary_application": model.applications.contains { $0.identifier == "com.apple.TextEdit" },
          "today": model.statistics.today ?? -1, "total": model.statistics.total ?? -1]
@@ -254,16 +312,24 @@ private final class BackupWindowProbe {
     func edit(_ changed: Bool) throws {
         let backend = model.backend
         backend.setSettingValue(changed ? 1 : 0, forKey: "apps.browserEnglish")
-        if let error = backend.setApplicationScope(2, column: 0) { throw NSError(domain: error, code: 1) }
+        backend.addApplicationURLs([Bundle.main.bundleURL])
+        for column in 0..<3 {
+            if let error = backend.setApplicationScope(2, column: column) { throw NSError(domain: error, code: 1) }
+            if let error = backend.setApplicationChecked(!changed, identifier: Bundle.main.bundleIdentifier!, column: column) {
+                throw NSError(domain: error, code: 3)
+            }
+        }
         if changed {
-            backend.addApplicationURLs([URL(fileURLWithPath: "/System/Applications/TextEdit.app")])
+            backend.addApplicationURLs([URL(fileURLWithPath: "/System/Applications/TextEdit.app"),
+                                        URL(fileURLWithPath: "/System/Applications/Notes.app")])
+            for column in 0..<3 {
+                if let error = backend.setApplicationChecked(true, identifier: "com.apple.Notes", column: column) {
+                    throw NSError(domain: error, code: 3)
+                }
+            }
             let previous = backend.phraseRows().filter { $0.abbreviation == "htsaved" }
             if let error = backend.deletePhrases(previous.map(\.identifier)) { throw NSError(domain: error, code: 2) }
         } else {
-            backend.addApplicationURLs([Bundle.main.bundleURL])
-            if let error = backend.setApplicationChecked(true, identifier: Bundle.main.bundleIdentifier!, column: 0) {
-                throw NSError(domain: error, code: 3)
-            }
             if let error = backend.setApplicationScope(1, column: 0) { throw NSError(domain: error, code: 4) }
         }
         let row = HaoGouPhraseRow()
@@ -291,9 +357,6 @@ private final class BackupWindowProbe {
             switch action {
             case "seed": try edit(false)
             case "edit": try edit(true)
-            case "removeExternalRule":
-                // 三份原生名单在归档之外；先改变真实名单，保留页内旧行，用于确认恢复后确实重读。
-                if let error = model.backend.removeApplication(Bundle.main.bundleIdentifier!) { throw NSError(domain: error, code: 6) }
             case "export": model.backend.exportBackup()
             case "import": model.backend.importBackup()
             case "readExport":
@@ -319,7 +382,7 @@ extension SettingsWindowController {
         let root = URL(fileURLWithPath: env["HAOGOU_BACKUP_TEST_ROOT"]!)
         let profile = URL(fileURLWithPath: env["HAOGOU_BACKUP_TEST_PROFILE"]!)
         let probe = BackupWindowProbe(self, root: root, profile: profile, visible: env["HAOGOU_BACKUP_VISIBLE"] == "1")
-        model.show(.data)
+        model.show(.apps)
         let timer = Timer(timeInterval: 0.03, repeats: true) { _ in MainActor.assumeIsolated { probe.tick() } }
         RunLoop.main.add(timer, forMode: .common)
     }
