@@ -85,9 +85,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 work/run_input_source_guard_tests.py --new-ses
 
 报告在 `work/build/input-source-guard/verification.json`。真实输入源不可用时，不显示验收窗口、不发送按键；不得用正式输入源或个人词库代替。
 
-自动恢复的隔离取证入口为 `make accept-input-guard`，默认优先复用指纹和工具输入相同、控制进程已结束的前台会话，优先尝试上次预检已有权限的副本。可用 `SESSION=/绝对路径/HTxxx` 指定要续跑的会话。它为 HT 身份构建独立取证辅助程序和普通应用、排除应用两个测试客户端；辅助程序通过系统后台启动，先在自身进程检查辅助功能权限，不弹授权请求。缺权限时返回 `pending_accessibility`（L1），不登记或选择输入源、不显示窗口、不发按键。只想检查权限时使用 `make accept-input-guard PENDING_ONLY=1`，即使已有权限也不进入前台。
+自动恢复的隔离取证入口为 `make accept-input-guard`。工具优先复用最近一个控制进程已结束、运行时指纹、工具输入和取证身份均匹配的前台 HT 会话。也可用 `SESSION=/绝对路径/HTxxx` 指定会话。预检、客户端刷新和完整取证共用开发清理锁，从选择会话到进程回收只允许一次运行。普通应用和排除应用两个测试客户端各自保留会话专属身份。
 
-会话报告中的 `authorization.name`、`authorization.path` 给出须在“系统设置 → 隐私与安全性 → 辅助功能”手动添加的具体辅助程序，名称含 HT 编号，路径为该会话 `HaoGouInput.app/Contents/Helpers/HaoGouGuardFrontend.app`。授权后执行报告的 `resume_command`；此命令复用同一会话、程序和签名，不重建辅助程序。程序包或运行时指纹改变会拒绝用旧副本取证。仅客户端源码变动可用 `work/run_input_source_guard_frontend.py --session … --refresh-clients` 刷新客户端；其余编译输入变动须准备新会话。每个 HT 辅助程序使用本机会话身份签名，并由自身预检实际权限。待续会话须保留，开发清理只默认保留最近两份会话，继续大量测试前应先完成授权与取证。报告的续跑命令使用 `DEV_RUN=` 绕过自动开发清理，保留当前及历史取证会话；需要清理时按[安装与清理](../development/install-and-cleanup.md#开发产物保留与清理)另行核对。
+取证辅助程序的固定标识为 `dev.haogou.ht.guardfrontend`，显示名称为“好狗输入源保持取证（HT）”。新会话和重建副本使用同一张 `HaoGou Local Signing` 证书，沿用首次授权。会话归属由辅助包中的 HT 编号、取证数据目录和目标输入源共同确定。每次预检都按当前会话的完整路径后台启动辅助程序，由程序自身检查实际权限。缺权限时返回 `pending_accessibility`（L1），不弹授权请求、不登记或选择输入源、不显示窗口、不发按键。`make accept-input-guard PENDING_ONLY=1` 只做预检。
+
+首次授权时，按报告的 `authorization.path` 在“系统设置 → 隐私与安全性 → 辅助功能”添加该会话的 `HaoGouInput.app/Contents/Helpers/HaoGouGuardFrontend.app`，用 `authorization.name` 核对名称。授权后执行 `resume_command` 续跑。仅客户端源码变动可用 `work/run_input_source_guard_frontend.py --session … --refresh-clients` 刷新客户端，其余编译输入变动须准备新会话。开发清理核对固定身份副本的会话归属，按路径撤销应用登记，并保留供下次会话沿用的辅助功能授权。旧版辅助程序的会话专属权限随会话清理。开发清理默认保留最近两份会话，续跑命令使用 `DEV_RUN=` 保留待续会话。清理步骤见[安装与清理](../development/install-and-cleanup.md#开发产物保留与清理)。
 
 权限和测试源就绪后，工具在内屏打开普通应用测试输入框，先建立 HT 输入上下文，再启动实际 `GuardRuntime`。先在 HT 输入源下空闲至少 60 秒，核对辅助程序焦点查询和应用通知订阅次数均为 0；记录同进程 CPU 时间增量及起止 `phys_footprint` 字节数，资源读取失败或期间离开 HT 均不能通过。计数仅在进程内存中维护，CPU 与内存仅由取证入口采集，无常驻诊断落盘。CPU 秒数来自 `getrusage(RUSAGE_SELF)` 的用户态与内核态时间，内存来自 `proc_pid_rusage` 的 `ri_phys_footprint`；采样包含取证控制定时器的开销，正式程序没有此采样定时器。随后把输入源切成 ABC，观察辅助程序自动恢复为 HT，0.8 秒后确认仍为 HT；恢复之后不强设输入上下文。在初次恢复的空白测试框内，客户端确认内屏窗口有焦点、第一响应者为该文本框、当前活动输入上下文属于该框，且上下文及系统输入源均为本次 HT。随后将七对虚拟键码（`meiguo` 和空格）投入本进程事件队列，每次投递均复核焦点与来源。只有上屏文字严格等于“美国”且没有组字标记才继续。随后检查同一输入框再次切 ABC 会让步、切到排除应用保持 ABC、回到原输入框仍让步，以及持续为 ABC 时换到普通应用的新输入框后再次恢复。最后模拟时钟数字框这类只允许英文的输入框：系统强制切到 ABC 后辅助程序须继续运行，并记录期间的输入源变化。实测辅助程序会在框内换回测试源，系统不会再抢回，因此随后“换到普通新输入框仍为测试源”只证明没有崩溃和卡住，不单独证明离开时的恢复；离开时的恢复由前面的新输入框场景覆盖。新框再次恢复时也核对该框的活动输入上下文。
 

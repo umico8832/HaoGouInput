@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+import build_input_source_guard as guard_build
 import project
 import development_retention as retention
 
@@ -203,11 +204,37 @@ print(String(data:try! JSONSerialization.data(withJSONObject:["registered_here":
 
 
 def reset_test_permissions(app):
-    # 测试程序做过辅助功能检查后会留在系统设置的权限列表里；须在程序挪走前按标识清掉，挪走后系统查不到这个标识。
+    # 会话专属权限需在程序挪走前重置。固定身份的授权由后续 HT 会话沿用。
     for info in [app/"Contents/Info.plist",*app.glob("Contents/Helpers/*.app/Contents/Info.plist")]:
         identifier=plistlib.loads(info.read_bytes()).get("CFBundleIdentifier","")
+        if identifier == guard_build.FRONTEND_BUNDLE_ID:
+            continue
         if re.fullmatch(r"dev\.ht[0-9]{3}t?\.[a-z.]+",identifier):
             subprocess.run(["tccutil","reset","All",identifier],capture_output=True)
+
+
+def frontend_cleanup_apps(session):
+    namespace = session["namespace"]
+    prefix = "dev." + namespace.lower() + "t"
+    apps = []
+    for name, suffix in [("HaoGouGuardFrontend", "guardfrontend"), ("GuardFixture", "guardfixture"), ("GuardOutside", "guardoutside")]:
+        app = session["app"] / "Contents/Helpers" / (name + ".app")
+        if not app.exists() and not app.is_symlink():
+            continue
+        path = app / "Contents/Info.plist"
+        if path.resolve() != path:
+            raise RuntimeError("Frontend helper cleanup path redirects; payload retained")
+        info = plistlib.loads(path.read_bytes())
+        expected = {"CFBundleIdentifier": prefix + "." + suffix}
+        if suffix == "guardfrontend" and info.get("CFBundleIdentifier") == guard_build.FRONTEND_BUNDLE_ID:
+            directory = session["profile"].parent.parent / "guard-frontend"
+            expected = guard_build.frontend_helper_identity(namespace, directory, prefix + ".inputmethod.test.pinyin")
+            if session["source"] != expected["HaoGouGuardTargetSource"]:
+                raise RuntimeError("Frontend helper cleanup requires a foreground HT session; payload retained")
+        if any(info.get(key) != value for key, value in expected.items()):
+            raise RuntimeError("Frontend helper cleanup identity differs; payload retained")
+        apps.append(app)
+    return apps
 
 
 def release_namespaces():
@@ -258,14 +285,7 @@ def _clean(keep,older_than_hours,include_offline):
         if sources()["current_source"]==session["source"]:continue
         if not all(retention.unused(payload) for payload in session["payloads"]):
             skipped.append({"root":str(session["root"]),"reason":"open_files_or_check_incomplete"});continue
-        applications=[p for p in session["payloads"] if p.suffix==".app"]
-        for name,suffix in [("HaoGouGuardFrontend", "guardfrontend"), ("GuardFixture", "guardfixture"), ("GuardOutside", "guardoutside")]:
-            helper=session["app"]/"Contents/Helpers"/(name+".app")
-            if helper.exists():
-                expected="dev."+session["namespace"].lower()+"t."+suffix
-                if helper.resolve()!=helper or plistlib.loads((helper/"Contents/Info.plist").read_bytes()).get("CFBundleIdentifier")!=expected:
-                    raise RuntimeError("Frontend helper cleanup identity differs; payload retained")
-                applications.insert(0,helper)
+        applications = frontend_cleanup_apps(session) + [p for p in session["payloads"] if p.suffix == ".app"]
         for app in applications:
             reset_test_permissions(app)
             unregister_test_application(app)

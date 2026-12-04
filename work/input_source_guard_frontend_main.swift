@@ -32,7 +32,8 @@ private enum GuardFrontendMain {
             let directory = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/" + namespace + "/guard-frontend")
             guard path == directory.path, directory.resolvingSymlinksInPath() == directory,
-                  Bundle.main.bundleIdentifier == prefix + ".guardfrontend" else { throw GuardError.invalidSession }
+                  info["HaoGouFrontendRole"] as? String == "helper",
+                  Bundle.main.bundleIdentifier == "dev.haogou.ht.guardfrontend" else { throw GuardError.invalidSession }
             let request = try JSONSerialization.jsonObject(with: GuardFileStore.read(directory.appendingPathComponent("request.json"), limit: 32768)) as? [String: Any]
             guard let request, let runID = request["run_id"] as? String, UUID(uuidString: runID) != nil,
                   let owner = request["owner_pid"] as? Int32, owner > 1, kill(owner, 0) == 0,

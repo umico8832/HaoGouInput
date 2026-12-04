@@ -1,5 +1,8 @@
 import json
+import os
 from pathlib import Path
+import plistlib
+import sys
 import tempfile
 import subprocess
 import shutil
@@ -53,7 +56,13 @@ def run():
             checks["no_registration_or_source_operations"] = not any(mock.called for mock in [register, enable, restore, stop, session.check_isolation])
             checks["only_permission_helper_launched"] = launch.call_count == 1 and launch.call_args.args == (frontend.helper_app(session),)
             checks["no_helper_rebuild_on_resume"] = not prepare.called
-            checks["exact_authorization_identity"] = saved["authorization"]["path"] == str(frontend.helper_app(session)) and "HT999" in saved["authorization"]["name"]
+            authorization = saved["authorization"]
+            checks["exact_authorization_identity"] = (
+                authorization["path"] == str(frontend.helper_app(session))
+                and authorization["name"] == build_input_source_guard.FRONTEND_NAME
+                and session.namespace not in authorization["name"]
+                and authorization["bundle_id"] == build_input_source_guard.FRONTEND_BUNDLE_ID
+            )
             checks["resume_reuses_session"] = "SESSION=" + str(session.root) in saved["resume_command"] and "--new-session" not in saved["resume_command"]
             checks["pending_replaces_previous_proof"] = not saved["restore_chinese_committed"] and not saved["application_switch_verified"]
             preflight["accessibility_trusted"] = True
@@ -163,22 +172,60 @@ def run():
         sessions = {}
         for n, trusted, owner, tool_version in [
                 (1, True, -1, "current"), (2, False, -1, "current"),
-                (3, True, frontend.os.getpid(), "current"), (4, True, -1, "old")]:
-            root = Path(temporary).resolve() / str(n)
-            session = Mock(root=root, data_root=root, app=root / "fixture.app", foreground=True)
+                (3, True, os.getpid(), "current"), (4, True, -1, "old"),
+                (5, True, -1, "current"), (6, True, -1, "current")]:
+            namespace = f"HT{n:03}"
+            root = Path(temporary).resolve() / namespace
+            session = Mock(root=root, data_root=root, app=root / "fixture.app", foreground=True,
+                           namespace=namespace, source_id=f"dev.{namespace.lower()}t.inputmethod.test.pinyin")
             sessions[root] = session
-            frontend.helper_app(session).mkdir(parents=True)
+            contents = frontend.helper_app(session) / "Contents"
+            contents.mkdir(parents=True)
             directory = frontend.data_directory(session)
             directory.mkdir()
+            info = build_input_source_guard.frontend_helper_identity(namespace, directory, session.source_id)
+            if n == 5:
+                info["CFBundleIdentifier"] = "dev.ht005t.guardfrontend"
+            if n == 6:
+                info["HaoGouFrontendNamespace"] = "HT002"
+            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
             frontend.write_json(root / "session.json", {"owner_pid": owner})
+            os.utime(root / "session.json", (n, n))
             frontend.write_json(directory / "tools.json", {"source_hashes": runtime_sources, "tool_hashes": tool_version})
             frontend.write_json(directory / "preflight.json", {"accessibility_trusted": trusted})
-        with patch("development_hygiene.session_roots", return_value=sessions.keys()), \
+        with patch.object(frontend, "session_roots", return_value=sessions.keys()), \
              patch.object(frontend.TestSession, "load", side_effect=sessions.__getitem__), \
              patch.object(frontend, "tool_hashes", return_value="current"):
             selected = frontend.reusable_session(runtime_sources)
-            checks["prefer_trusted_current_inactive_session"] = selected is sessions[Path(temporary).resolve() / "1"]
+            checks["reuse_latest_matching_idle_session"] = selected is sessions[Path(temporary).resolve() / "HT002"]
             checks["never_reuse_stale_runtime"] = frontend.reusable_session({"changed": "source"}) is None
+        helper_info = frontend.helper_app(selected) / "Contents/Info.plist"
+        info = plistlib.loads(helper_info.read_bytes())
+        for key in ["CFBundleIdentifier", "HaoGouFrontendNamespace", "HaoGouFrontendDirectory", "HaoGouGuardTargetSource"]:
+            helper_info.write_bytes(plistlib.dumps(dict(info, **{key: "other"})))
+            try:
+                frontend.validate_tools(selected)
+            except ValueError:
+                checks["resume_rejects_mismatched_" + key] = True
+            else:
+                raise AssertionError("Accepted wrong frontend metadata: " + key)
+        with patch.object(frontend.guard_build, "signing_identity", return_value="-"):
+            try:
+                frontend.prepare_tools(selected)
+            except ValueError:
+                checks["no_adhoc_frontend_helper"] = True
+            else:
+                raise AssertionError("Accepted ad-hoc signing for HT evidence")
+        with patch.object(project, "ROOT", Path(temporary)), patch.object(sys, "argv", ["frontend"]), \
+             patch.object(frontend, "execute", return_value=0) as execute:
+            with frontend.cleanup_lock():
+                try:
+                    frontend.main()
+                except SystemExit as error:
+                    checks["busy_before_session_or_evidence_changes"] = error.code != 0 and not execute.called
+                else:
+                    raise AssertionError("Concurrent frontend run acquired the lock")
+            checks["next_run_acquires_released_lock"] = frontend.main() == 0 and execute.call_count == 1
     if not all(checks.values()):
         raise RuntimeError("Frontend safety checks failed: " + json.dumps(checks))
     return {"passed": True, "checks": checks, "level": "L1", "scope": "synthetic safety paths; no windows, registration, input selection or keyboard events"}

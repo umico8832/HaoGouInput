@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
+import build_input_source_guard
 import development_hygiene as hygiene
 import development_retention as retention
 
@@ -256,6 +257,46 @@ class DevelopmentRetentionTests(unittest.TestCase):
              patch.object(hygiene.subprocess, "check_output", return_value='{"registered_here":false,"query_status":-10814}'):
             hygiene.unregister_test_application(app)
         self.assertTrue(app.exists())
+
+    def test_permission_reset_preserves_shared_frontend_identity(self):
+        app = self.program(self.root / "HT999.app", "dev.ht999t.inputmethod.test")
+        helpers = app / "Contents/Helpers"
+        shared = self.program(helpers / "HaoGouGuardFrontend.app", "dev.haogou.ht.guardfrontend")
+        legacy_id = "dev.ht999t.guardfrontend"
+        legacy = self.program(self.root / "LegacyFrontend.app", legacy_id)
+        with patch.object(hygiene.subprocess, "run") as command:
+            hygiene.reset_test_permissions(shared)
+            hygiene.reset_test_permissions(app)
+            hygiene.reset_test_permissions(legacy)
+        self.assertEqual(command.call_args_list, [
+            call(["tccutil", "reset", "All", "dev.ht999t.inputmethod.test"], capture_output=True),
+            call(["tccutil", "reset", "All", legacy_id], capture_output=True),
+        ])
+
+    def test_frontend_cleanup_checks_shared_helper_session_and_accepts_legacy_identity(self):
+        app = self.root / "HT999/HaoGouInput.app"
+        directory = self.root / "synthetic-home/Library/Application Support/HT999"
+        source = "dev.ht999t.inputmethod.test.pinyin"
+        session = {"namespace": "HT999", "source": source, "app": app,
+                   "profile": directory / "InputMethod/HT999PY"}
+        helper = self.program(app / "Contents/Helpers/HaoGouGuardFrontend.app", "dev.ht999t.guardfrontend")
+        self.assertEqual(hygiene.frontend_cleanup_apps(session), [helper])
+
+        path = helper / "Contents/Info.plist"
+        info = build_input_source_guard.frontend_helper_identity("HT999", directory / "guard-frontend", source)
+        path.write_bytes(plistlib.dumps(info))
+        self.assertEqual(hygiene.frontend_cleanup_apps(session), [helper])
+        with patch.object(hygiene.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as command:
+            for candidate in hygiene.frontend_cleanup_apps(session):
+                hygiene.reset_test_permissions(candidate)
+                hygiene.unregister_test_application(candidate)
+        command.assert_called_once_with([str(hygiene.LSREGISTER), "-u", str(helper)], capture_output=True)
+
+        for field in ("HaoGouFrontendNamespace", "HaoGouFrontendDirectory", "HaoGouGuardTargetSource"):
+            with self.subTest(field=field):
+                path.write_bytes(plistlib.dumps(dict(info, **{field: "wrong session"})))
+                with self.assertRaisesRegex(RuntimeError, "cleanup identity differs"):
+                    hygiene.frontend_cleanup_apps(session)
 
     def test_failed_unregister_retains_registered_application(self):
         app = self.program(self.root / "Preflight.app", "dev.ht999t.guardfrontend")

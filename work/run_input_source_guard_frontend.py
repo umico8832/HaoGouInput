@@ -14,6 +14,7 @@ import uuid
 import build_input_source_guard as guard_build
 import project
 from app_update import inventory
+from development_hygiene import cleanup_lock, owner_alive, session_roots
 from test_session import TestSession, sign
 
 
@@ -34,7 +35,7 @@ HELPER_SWIFT = ["input_source_guard_policy.swift", "input_source_guard_coordinat
 def tool_hashes():
     names = CLIENT_SOURCES | set(HELPER_SWIFT) | {
         "input_source_guard_platform.h", "input_source_guard_platform.m", "data_access_lock.h",
-        "input_source_guard_frontend_resources.h", "run_input_source_guard_frontend.py",
+        "input_source_guard_frontend_resources.h", "run_input_source_guard_frontend.py", "build_input_source_guard.py",
     }
     return {name: hashlib.sha256((project.ROOT / name).read_bytes()).hexdigest() for name in names}
 
@@ -54,6 +55,8 @@ def write_json(path, value):
 
 
 def prepare_tools(session, expected_hashes=None):
+    if guard_build.signing_identity() != guard_build.SIGNING_IDENTITY:
+        raise ValueError("HT 取证需要本机签名证书 " + guard_build.SIGNING_IDENTITY)
     expected_hashes = expected_hashes or source_hashes()
     tool_inputs = tool_hashes()
     directory = data_directory(session)
@@ -70,7 +73,7 @@ def prepare_tools(session, expected_hashes=None):
                     *[str(project.ROOT / name) for name in HELPER_SWIFT], str(native), "-o", str(executable)],
                    check=True, capture_output=True, text=True)
     for app, role, identifier, name in [
-        (helper, "helper", session.prefix + ".guardfrontend", "好狗输入源保持取证 " + session.namespace),
+        (helper, "helper", guard_build.FRONTEND_BUNDLE_ID, guard_build.FRONTEND_NAME),
         (helper.parent / "GuardFixture.app", "fixture", session.prefix + ".guardfixture", "HT 输入测试 " + session.namespace),
         (helper.parent / "GuardOutside.app", "outside", session.prefix + ".guardoutside", "HT 排除应用测试 " + session.namespace),
     ]:
@@ -87,7 +90,7 @@ def prepare_tools(session, expected_hashes=None):
                     HaoGouGuardTargetSource=session.source_id)
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         if role == "helper":
-            subprocess.run(["codesign", "--force", "--sign", guard_build.signing_identity(),
+            subprocess.run(["codesign", "--force", "--sign", guard_build.SIGNING_IDENTITY,
                             "--timestamp=none", str(app)], check=True, capture_output=True)
         else:
             sign(app)
@@ -108,18 +111,31 @@ def read_manifest(session):
     return value
 
 
+def validate_helper_identity(session):
+    path = helper_app(session) / "Contents/Info.plist"
+    if path.resolve() != path:
+        raise ValueError("HT frontend helper path must not redirect")
+    info = plistlib.loads(path.read_bytes())
+    expected = guard_build.frontend_helper_identity(session.namespace, data_directory(session), session.source_id)
+    if any(info.get(key) != value for key, value in expected.items()):
+        raise ValueError("取证辅助程序身份或 HT 会话不匹配，请准备新会话")
+
+
 def validate_tools(session):
+    validate_helper_identity(session)
     manifest = read_manifest(session)
     if manifest["app_hashes"] != inventory(session.app):
         raise ValueError("HT tools changed; do not rebuild an authorized helper in place")
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(session.app)],
                    check=True, capture_output=True)
+    requirement = (f'=identifier "{guard_build.FRONTEND_BUNDLE_ID}" and '
+                   f'certificate leaf[subject.CN] = "{guard_build.SIGNING_IDENTITY}"')
+    subprocess.run(["codesign", "--verify", "--strict", "-R", requirement, str(helper_app(session))],
+                   check=True, capture_output=True)
     return manifest
 
 
 def reusable_session(expected_hashes):
-    from development_hygiene import session_roots, owner_alive
-
     tools = tool_hashes()
     candidates = []
     for root in session_roots():
@@ -129,19 +145,15 @@ def reusable_session(expected_hashes):
                 continue
             if owner_alive(json.loads((root / "session.json").read_text())):
                 continue
-            directory = data_directory(session)
             manifest = read_manifest(session)
             if manifest.get("source_hashes") != expected_hashes or manifest.get("tool_hashes") != tools:
                 continue
-            report = directory / "preflight.json"
-            trusted = (report.resolve() == report and report.is_file() and
-                       json.loads(report.read_text()).get("accessibility_trusted") is True)
-            candidates.append((trusted, (root / "session.json").stat().st_mtime_ns, session))
-        except (OSError, ValueError, KeyError):
+            validate_helper_identity(session)
+            candidates.append(((root / "session.json").stat().st_mtime_ns, session))
+        except (OSError, ValueError, KeyError, plistlib.InvalidFileException):
             continue
     if candidates:
-        # 历史权限只决定尝试顺序；实际运行仍校验程序包并由该副本自己查询 AX 权限。
-        return max(candidates, key=lambda item: item[:2])[2]
+        return max(candidates, key=lambda item: item[0])[1]
     return None
 
 
@@ -252,7 +264,8 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
               "input_source_selection_attempted": False, "restore_chinese_committed": False,
               "application_switch_verified": False, "source_hashes": manifest["source_hashes"],
               "macos_version": guard_build.validation_os(),
-              "authorization": {"name": "好狗输入源保持取证 " + session.namespace, "path": str(helper),
+              "authorization": {"name": guard_build.FRONTEND_NAME, "path": str(helper),
+                                "bundle_id": guard_build.FRONTEND_BUNDLE_ID,
                                 "settings": "系统设置 → 隐私与安全性 → 辅助功能"},
               "resume_command": "make accept-input-guard DEV_RUN= SESSION=" + shlex.quote(str(session.root))}
     if "client_refresh" in manifest:
@@ -403,12 +416,23 @@ def main():
         parser.error("--manual requires --session and a full run")
     if args.refresh_clients and (not args.session or args.pending_only):
         parser.error("--refresh-clients requires --session and cannot run preflight")
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(cleanup_lock())
+        except BlockingIOError:
+            parser.exit(1, "另一取证会话或开发清理正在运行，请稍后重试。\n")
+        return execute(args)
+
+
+def execute(args):
     DIRECTORY.mkdir(parents=True, exist_ok=True)
-    if not (args.manual or args.trace_input_method or args.pending_only or args.refresh_clients):
-        write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
     if args.session:
         session = TestSession.load(args.session)
-    else:
+        if owner_alive(json.loads((session.root / "session.json").read_text())):
+            raise ValueError("该 HT 会话正在由其他进程使用")
+    if not (args.manual or args.trace_input_method or args.pending_only or args.refresh_clients):
+        write_json(DIRECTORY / "frontend-verification.json", {"status": "pending_starting", "passed": None})
+    if not args.session:
         expected_hashes = source_hashes()
         session = reusable_session(expected_hashes)
         if session is None:

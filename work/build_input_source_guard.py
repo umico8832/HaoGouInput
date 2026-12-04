@@ -18,6 +18,15 @@ PRODUCTION_RESTORE_RELEASED = True
 # 辅助功能授权按签名认定。临时签名按内容指纹认，每次构建都要重新授权；本机自用证书按标识加证书认，更新后授权保留。
 # 本机没有该证书时（例如在别的电脑从源码构建）退回临时签名。
 SIGNING_IDENTITY = "HaoGou Local Signing"
+FRONTEND_BUNDLE_ID = "dev.haogou.ht.guardfrontend"
+FRONTEND_NAME = "好狗输入源保持取证（HT）"
+
+
+def frontend_helper_identity(namespace, directory, source):
+    return {"CFBundleIdentifier": FRONTEND_BUNDLE_ID, "CFBundleName": FRONTEND_NAME,
+            "CFBundleDisplayName": FRONTEND_NAME, "HaoGouFrontendRole": "helper",
+            "HaoGouFrontendNamespace": namespace, "HaoGouFrontendDirectory": str(directory),
+            "HaoGouGuardTargetSource": source}
 
 
 GUARD_RUNTIME = [
