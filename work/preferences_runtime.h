@@ -17,6 +17,8 @@ typedef NS_ENUM(NSInteger, HaoGouBackupAction) {
     HaoGouBackupActionExport,
     HaoGouBackupActionImport,
 };
+BOOL HaoGouPrefsPauseForBackup(void);
+void HaoGouPrefsResumeAfterBackup(void);
 void HaoGouPrefsOpenBackup(HaoGouBackupAction action, void (^completion)(NSString *_Nullable error));
 NSDate *_Nullable HaoGouPrefsLastBackupDate(void);
 NSString *HaoGouPrefsProfileRoot(void);

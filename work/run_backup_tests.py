@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import plistlib
@@ -48,64 +49,223 @@ def configure_helper(session, **values):
 EXPORT_PANEL = {"files": False, "directories": True, "multiple": False, "prompt": "备份到这里"}
 
 
-def confirmed_export(session, core, ui, destination):
-    configure_helper(session, HaoGouBackupTestExportDirectory=str(destination))
-    session.lease()
-    ready = session.root / "backup-lifecycle-ready.json"
-    ui_report = session.root / "backup-ui.json"
-    launch_report = session.data_root / "backup-launch.json"
-    ui_report.unlink(missing_ok=True)
-    launch_report.unlink(missing_ok=True)
-    input_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(core), HAOGOU_CORE_REPORT=str(ready), HAOGOU_CORE_RESTART="1")
-    settings_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(ui), HAOGOU_NEW_SETTINGS="1", SGOFF_SETTINGS_TAB="1",
-                        HAOGOU_BACKUP_TEST_ROOT=str(session.root), HAOGOU_BACKUP_TEST_ACTION="export")
-    with (session.root / "backup-lifecycle.log").open("wb") as log:
-        input_process = subprocess.Popen([str(project.executable(session.app))], env=input_env,
-                                        stdout=log, stderr=log, start_new_session=True)
-        settings = None
+def wait_for(predicate, description, seconds=30):
+    deadline = time.monotonic() + seconds
+    while not predicate():
+        if time.monotonic() > deadline:
+            raise RuntimeError("Timed out waiting for " + description)
+        time.sleep(.05)
+
+
+def window_command(session, settings, command):
+    path = session.root / "backup-window-command"
+    reply = session.root / "backup-window-reply.json"
+    reply.unlink(missing_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(command)
+    temp.replace(path)
+
+    def answered():
+        if settings.poll() is not None:
+            raise RuntimeError(f"Settings exited during {command} ({settings.returncode})")
+        return reply.exists()
+
+    wait_for(answered, "settings " + command, 12)
+    result = json.loads(reply.read_text())
+    if result.get("error") or result["pid"] != settings.pid:
+        raise RuntimeError(f"Settings command {command} failed: {result}")
+    return result
+
+
+def completed_operation(session, action, input_process=None, failure=None):
+    report = session.data_root / "backup-launch.json"
+
+    def completed():
+        if input_process:
+            input_process.poll()
+        return report.exists()
+
+    wait_for(completed, "backup helper " + action)
+    result = json.loads(report.read_text())
+    report.unlink()
+    wait_for_backup_exit(session)
+    steps = {"export": ["导出好狗备份", "正在导出备份", "备份已导出"],
+             "import": ["导入好狗备份", "正在检查备份", "准备操作", "正在恢复备份", "备份已恢复"]}
+    if action == "cancel":
+        if not result["passed"] or result["steps"] != ["导入好狗备份", "正在检查备份", "准备操作"]:
+            raise RuntimeError(f"Restore cancellation failed: {result}")
+    elif failure:
+        if result["passed"] or failure not in result["failure_detail"]:
+            raise RuntimeError(f"Missing expected backup failure: {result}")
+    elif not result["passed"] or result["steps"] != steps[action]:
+        raise RuntimeError(f"Unexpected {action} result: {result}")
+    if not result["source_before"] or result["source_before"] != result["source_after"]:
+        raise RuntimeError("Backup changed the system input source")
+    return result
+
+
+def check_transitions(session, settings, operations):
+    expected = [value for _ in range(operations) for value in (True, False)]
+    wait_for(lambda: len(window_command(session, settings, "inspect")["transitions"]) >= len(expected),
+             "settings lock handoff")
+    report = window_command(session, settings, "inspect")
+    checks = report["transitions"]
+    if (not report["stayed_open"] or [row["paused"] for row in checks] != expected or not all(
+            row["same_window"] and row["presentation"] and row.get("mouse", not session.foreground) and
+            row["blocked"] == row["paused"] and
+            row["dimmed"] == row["paused"] and row["close_enabled"] != row["paused"] for row in checks)):
+        raise RuntimeError(f"Settings window state during backup: {checks}")
+    with (session.data_root / ".haogou-data.lock").open("rb") as shared:
         try:
-            deadline = time.monotonic() + 15
-            while not ready.exists():
-                if input_process.poll() is not None or time.monotonic() > deadline:
-                    raise RuntimeError("Input process was not ready for the confirmed export")
-                time.sleep(.1)
-            if not json.loads(ready.read_text()).get("passed"):
-                raise RuntimeError("Synthetic input data was not ready for the confirmed export")
-            settings = subprocess.Popen([str(project.executable(session.settings)), "-SGPreferences", "-1"],
-                                        env=settings_env, stdout=log, stderr=log, start_new_session=True)
-            deadline = time.monotonic() + 30
-            while not launch_report.exists():
-                # 及时回收子进程，让辅助程序的进程存活检查能观察到正常退出。
-                input_process.poll()
-                settings.poll()
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Confirmed export timed out before the helper reported completion")
-                time.sleep(.1)
-            launch = json.loads(launch_report.read_text())
-            steps = ["导出好狗备份", "正在导出备份", "备份已导出"]
-            if (not launch["passed"] or launch["steps"] != steps or launch["input_pids"] != [input_process.pid]
-                    or launch["export_panel"] != EXPORT_PANEL or launch["completion_buttons"] != ["好", "在访达中显示"]
-                    or not launch["source_before"] or launch["source_before"] != launch["source_after"]):
-                raise RuntimeError("Confirmed export failed: " + json.dumps(launch, ensure_ascii=False))
-            interface = json.loads(ui_report.read_text())
-            if not interface["passed"] or interface["interface"] != "new" or interface["action"] != "export":
-                raise RuntimeError("Confirmed export did not start from the settings export action")
-            if input_process.wait(5) != 0 or settings.wait(5) != 0:
-                raise RuntimeError("Input process or settings did not exit normally for the confirmed export")
+            fcntl.flock(shared, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            pass
+        else:
+            raise RuntimeError("Settings became editable without reacquiring the data lock")
+    return report["values"]
+
+
+def confirmed_roundtrip(session, ui, destination, core=None):
+    from unittest.mock import patch
+    import build_settings_ui
+    from run_settings_window_tests import settings_library
+
+    configure_helper(session, HaoGouBackupTestExportDirectory=str(destination), HaoGouBackupTestConfirmRestore=True)
+    session.lease()
+    launch_report = session.data_root / "backup-launch.json"
+    launch_report.unlink(missing_ok=True)
+    settings_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(ui), HAOGOU_NEW_SETTINGS="1", SGOFF_SETTINGS_TAB="1",
+                        HAOGOU_BACKUP_TEST_ROOT=str(session.root), HAOGOU_BACKUP_TEST_PROFILE=str(session.profile))
+    if session.foreground:
+        settings_env["HAOGOU_BACKUP_VISIBLE"] = "1"
+
+    with settings_library(session), (session.root / "backup-lifecycle.log").open("wb") as log:
+        sources = build_settings_ui.sources() + [project.ROOT / "backup_tests.swift"]
+        with patch.object(build_settings_ui, "sources", return_value=sources):
+            build_settings_ui.build(session.settings / "Contents/Frameworks")
+        sign(session.settings)
+        sign(session.app)
+        input_process = settings = None
+        def start_input():
+            ready = session.root / "backup-lifecycle-ready.json"
+            ready.unlink(missing_ok=True)
+            input_env = dict(os.environ, DYLD_INSERT_LIBRARIES=str(core), HAOGOU_CORE_REPORT=str(ready), HAOGOU_CORE_RESTART="1")
+            process = subprocess.Popen([str(project.executable(session.app))], env=input_env,
+                                       stdout=log, stderr=log, start_new_session=True)
+            try:
+                wait_for(ready.exists, "isolated input process")
+                if not json.loads(ready.read_text())["passed"]:
+                    raise RuntimeError("Input fixture failed")
+            except BaseException:
+                stop_process(process)
+                raise
+            return process
+
+        try:
+            settings = subprocess.Popen([str(project.executable(session.settings)), "-SGPreferences", "-1"], env=settings_env,
+                                        stdout=log, stderr=log, start_new_session=True)
+            window_command(session, settings, "seed")
+            operations = 0
+            if core:
+                input_process = start_input()
+            window_command(session, settings, "export")
+            launch = completed_operation(session, "export", input_process)
+            expected_pids = [input_process.pid] if input_process else []
+            if (launch["input_pids"] != expected_pids or launch["export_panel"] != EXPORT_PANEL
+                    or launch["completion_buttons"] != ["好", "在访达中显示"]):
+                raise RuntimeError(f"Confirmed export did not use expected input or folder panel: {launch}")
+            if input_process and input_process.wait(5) != 0:
+                raise RuntimeError("Input process did not exit normally")
+            operations += 1
+            check_transitions(session, settings, operations)
+            saved = window_command(session, settings, "readExport")["values"]
+            changed = window_command(session, settings, "edit")["values"]
+            if not saved["native_check"] or any(saved[key] == changed[key] for key in saved if key != "native_check"):
+                raise RuntimeError(f"Restore fixture lacks distinct values: {saved}, {changed}")
+            if not window_command(session, settings, "removeExternalRule")["values"]["native_check"]:
+                raise RuntimeError("Rule fixture did not retain a stale row for the reload check")
+            expected = {**saved, "native_check": False}
             archives = list(destination.glob("*.haogoubackup"))
-            if (len(archives) != 1 or not re.fullmatch(r"好狗备份-\d{4}-\d{2}-\d{2}-\d{6}\.haogoubackup", archives[0].name)
-                    or archives[0].stat().st_size == 0):
+            if len(archives) != 1 or not re.fullmatch(r"好狗备份-\d{4}-\d{2}-\d{2}-\d{6}\.haogoubackup", archives[0].name):
                 raise RuntimeError("Confirmed export did not produce a timestamped archive")
-            wait_for_backup_exit(session)
-            return {"passed": True, "launch": launch, "native_save_acknowledged": True, "input_normal_exit": True,
-                    "settings_normal_exit": True, "system_source_unchanged": True}
-        except BaseException:
-            stop_backup_helpers(session)
-            raise
+            shutil.copyfile(archives[0], session.data_root / "backup-import-fixture.haogoubackup")
+            window_command(session, settings, "import")
+            completed_operation(session, "import")
+            operations += 1
+            restored = check_transitions(session, settings, operations)
+            if restored != expected:
+                raise RuntimeError(f"Settings displayed stale data after import: {restored}, expected {expected}")
+            if not session.foreground:
+                scenario = session.data_root / "backup-test-scenario"
+                try:
+                    scenario.write_text("cancel")
+                    window_command(session, settings, "import")
+                    completed_operation(session, "cancel")
+                    operations += 1
+                    if check_transitions(session, settings, operations) != expected:
+                        raise RuntimeError("Cancellation changed settings")
+                    scenario.write_text("crashAfterSwap")
+                    window_command(session, settings, "edit")
+                    marker = session.profile / "backup-before-interrupted-restore"
+                    marker.write_text("synthetic")
+                    window_command(session, settings, "import")
+                    wait_for(lambda: not marker.exists(), "interrupted directory swap")
+                    wait_for_backup_exit(session)
+                    operations += 1
+                    if check_transitions(session, settings, operations) != expected or launch_report.exists():
+                        raise RuntimeError("Settings failed to recover after the helper exited during restore")
+                finally:
+                    scenario.unlink(missing_ok=True)
+            if core:
+                # 独立 HT 进程专门验证超时，避免积压的保存请求影响成功用例。
+                input_process = start_input()
+                os.kill(input_process.pid, signal.SIGSTOP)
+                try:
+                    started = time.monotonic()
+                    window_command(session, settings, "export")
+                    completed_operation(session, "export", failure="等待输入法保存数据")
+                    if time.monotonic() - started < 8:
+                        raise RuntimeError("Helper returned before the input save deadline")
+                    operations += 1
+                    check_transitions(session, settings, operations)
+                finally:
+                    os.kill(input_process.pid, signal.SIGCONT)
+                    stop_process(input_process)
+            window_command(session, settings, "finish")
+            settings.wait(5)
         finally:
             if settings is not None:
+                if session.foreground and settings.poll() is None:
+                    try:
+                        window_command(session, settings, "finish")
+                        settings.wait(4)
+                    except (RuntimeError, subprocess.TimeoutExpired):
+                        pass
                 stop_process(settings)
-            stop_process(input_process)
+            if input_process is not None:
+                stop_process(input_process)
+            stop_backup_helpers(session)
+
+    helper = session.app / "Contents/Helpers/HaoGouBackup.app"
+    marker = session.profile / "backup-window-closed-marker"
+    marker.write_bytes(b"archived fixture")
+    previous = set(destination.glob("*.haogoubackup"))
+    for action in ("export", "import"):
+        subprocess.run(["open", "-g", "-a", str(helper), session.prefix + ".backup://" + action], check=True)
+        completed_operation(session, action)
+        if action == "export":
+            created = set(destination.glob("*.haogoubackup")) - previous
+            if len(created) != 1:
+                raise RuntimeError("Closed-window export did not create one new archive")
+            shutil.copyfile(created.pop(), session.data_root / "backup-import-fixture.haogoubackup")
+            marker.write_bytes(b"modified fixture")
+    if marker.read_bytes() != b"archived fixture":
+        raise RuntimeError("Closed-window restore did not recover its own export")
+    return {"passed": True, "level": "L2" if session.foreground else "L1", "session": session.namespace,
+            "settings_stayed_open": True, "settings_closed_roundtrip": True, "reacquired_shared_lock": True,
+            "selected_folder_read_denied": True, "mouse_input_checked": session.foreground,
+            "cancel_and_crash_recovery_checked": not session.foreground, "save_timeout_checked": core is not None,
+            "restored_model": sorted(saved), "native_save_acknowledged": core is not None, "launch": launch}
 
 
 def run(session=None):
@@ -114,7 +274,7 @@ def run(session=None):
         raise ValueError("Backup regression requires a background test session")
     session.check_isolation()
     binary = session.root / "backup-tests"
-    subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
+    subprocess.run(["xcrun", "swiftc", "-DHAOGOU_BACKUP_STORAGE_TESTS", "-swift-version", "5", "-target", "arm64-apple-macos13.0",
                     "-import-objc-header", str(project.ROOT / "backup_platform.h"),
                     str(project.ROOT / "backup_storage.swift"), str(project.ROOT / "backup_tests.swift"),
                     str(session.root / "backup-platform.o"), "-o", str(binary)], check=True, capture_output=True, text=True)
@@ -212,7 +372,7 @@ def run(session=None):
         raise RuntimeError("Restored native dictionary or phrases did not survive restart")
     export_started = time.time()
     with tempfile.TemporaryDirectory(prefix=session.prefix + "-backup-", dir=Path.home() / "Library/Caches") as directory:
-        lifecycle = confirmed_export(session, core, ui, Path(directory))
+        lifecycle = confirmed_roundtrip(session, ui, Path(directory), core)
     export_finished = time.time()
     confirmed_date = last_backup_date()
     if confirmed_date is None or not export_started <= confirmed_date <= export_finished:
@@ -235,7 +395,20 @@ def run(session=None):
 
 if __name__ == "__main__":
     try:
-        run()
+        import argparse
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--window", action="store_true")
+        if parser.parse_args().window:
+            session = TestSession(foreground=True).prepare()
+            ui = session.compile_probe("backup-ui.dylib", ["backup_ui_probe.mm"], preferences=True)
+            with tempfile.TemporaryDirectory(prefix=session.prefix + "-backup-", dir=Path.home() / "Library/Caches") as folder:
+                result = confirmed_roundtrip(session, ui, Path(folder))
+            output = project.ROOT.parent / "outputs/backup/window-verification.json"
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            run()
     except subprocess.CalledProcessError as error:
         print(error.stderr or "Backup verification command failed")
         raise

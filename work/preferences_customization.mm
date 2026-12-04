@@ -5,6 +5,9 @@
 #import <objc/runtime.h>
 #include <initializer_list>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#import "preferences_runtime.h"
 #include <dlfcn.h>
 #import "ui_helpers.h"
 #import "statistics_storage.h"
@@ -27,8 +30,50 @@ static __weak id ActiveSettingsController;
 static NSInteger RequestedTab=1;
 static BOOL HasExplicitOpenRequest;
 static BOOL NewSettingsFailed;
+static NSWindow *BackupWindow;
 static IMP OriginalPhraseLoad,OriginalPhraseSave,OriginalSynUserPath,OriginalSettingsEngineInit,OriginalPhraseWrite,OriginalChangePreferenceSet;
 static thread_local NSUInteger PhrasePathScope;
+static BOOL RestoredPhraseFile;
+static thread_local BOOL ReadingRestoredPhrases;
+static NSString *ProfileRoot(void);
+static IMP OriginalMemoryPhrases;
+static thread_local BOOL RestoredPhrasesReadFailed;
+static NSInteger ReadMemoryPhrases(id object,SEL selector,NSMutableArray *rows) {
+    if (!ReadingRestoredPhrases) return ((NSInteger(*)(id,SEL,id))OriginalMemoryPhrases)(object,selector,rows);
+    NSString *binary=[ProfileRoot() stringByAppendingPathComponent:@"sgim_phrases.bin"];
+    struct stat info;
+    if (lstat(binary.fileSystemRepresentation,&info)) {
+        RestoredPhrasesReadFailed=errno!=ENOENT;
+        return 0;
+    }
+    if (!S_ISREG(info.st_mode) || info.st_uid!=getuid() || info.st_nlink!=1) {
+        RestoredPhrasesReadFailed=YES;
+        return 0;
+    }
+    // 原生文件读取接口接受导出文本。匿名文件没有可遗留的短语副本；/dev/fd 的每次打开共用偏移。
+    FILE *scratch=tmpfile();
+    NSInteger read=-1;
+    if (scratch) {
+        int fd=fileno(scratch);
+        NSString *path=[NSString stringWithFormat:@"/dev/fd/%d",fd];
+        using NativeReader=int(*)(int,NSString *,NSMutableArray *);
+        static NativeReader reader=(NativeReader)dlsym(RTLD_MAIN_ONLY,"core_read_abbr_bridge");
+        @try {
+            BOOL exported=fcntl(fd,F_SETFD,FD_CLOEXEC)==0 && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(NSClassFromString(@"SGAbbrPersistence"),
+                sel_registerName("exportAbbrFromSource:toDestination:"),binary,path);
+            if (reader && exported && lseek(fd,0,SEEK_SET)==0) {
+                // 与 +[SGAbbrSync readAbbrFromFile:toArray:] 相同的两次原生调用，每次从文件头开始。
+                int count=reader(0,path,nil);
+                if (count>=0 && lseek(fd,0,SEEK_SET)==0) {
+                    read=count ? reader(count,path,rows) : 0;
+                    if (read!=count) read=-1;
+                }
+            }
+        } @finally { fclose(scratch); }
+    }
+    RestoredPhrasesReadFailed=read<0;
+    return MAX(read,0);
+}
 static thread_local NSUInteger PhraseSaveScope;
 static thread_local BOOL PhraseWriteSucceeded;
 static const char PhraseSaveResultKey=20;
@@ -194,17 +239,29 @@ static BOOL WriteLocalPhrases(id object,SEL selector,NSMutableArray *rows,NSStri
 }
 static BOOL PhraseSaveSucceeded(id object,SEL selector) {return [objc_getAssociatedObject(object,&PhraseSaveResultKey) boolValue];}
 static BOOL PhraseLoadSucceeded(id object,SEL selector) {return [objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue];}
+static void ReadNativePhraseRows(id object,SEL selector,BOOL reload) {
+    BOOL previous=ReadingRestoredPhrases;
+    ReadingRestoredPhrases=RestoredPhraseFile;
+    RestoredPhrasesReadFailed=NO;
+    @try { ((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,selector,reload); }
+    @finally { ReadingRestoredPhrases=previous; }
+}
 static void LoadLocalPhrases(id object,SEL selector,BOOL reload) {
     if (!EnsureSettingsEngine()) {PreparePhraseDraft(object);ShowPhraseFailure(object,8,YES);return;}
     BOOL loaded=[objc_getAssociatedObject(object,&PhraseLoadedKey) boolValue];
-    NSArray *pending=loaded?@[]:[PhraseField(object,"m_abbrSetArrayAll") copy];
+    NSArray *pending=(loaded || RestoredPhraseFile)?@[]:[PhraseField(object,"m_abbrSetArrayAll") copy];
     for (NSDictionary *row in pending) if (![row[@"type"] isEqual:@"add"]) {
         ShowPhraseFailure(object,8,YES);
         return;
     }
     PhrasePathScope++;
     @try {
-        ((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,selector,reload);
+        ReadNativePhraseRows(object,selector,reload);
+        if (RestoredPhrasesReadFailed) {
+            objc_setAssociatedObject(object,&PhraseLoadedKey,@NO,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            ShowPhraseFailure(object,8,YES);
+            return;
+        }
         NSMutableArray *rows=PhraseField(object,"m_abbrSetArrayAll");
         if (![rows isKindOfClass:NSMutableArray.class]) {ShowPhraseFailure(object,8,YES);return;}
         for (NSDictionary *row in pending) {
@@ -234,7 +291,7 @@ static void ReloadSavedPhraseOrder(id object) {
         [originals[key] addObject:row];
     }
     // 原生写入会重排文件，而下一次编辑/删除按文件下标处理；重读顺序并保留界面行的对象身份。
-    ((void(*)(id,SEL,BOOL))OriginalPhraseLoad)(object,sel_registerName("loadData:"),YES);
+    ReadNativePhraseRows(object,sel_registerName("loadData:"),YES);
     NSMutableArray *loaded=PhraseField(object,"m_abbrSetArrayAll"),*ordered=[NSMutableArray array];
     NSMapTable *replacements=[NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality valueOptions:NSPointerFunctionsStrongMemory];
     for (NSDictionary *row in loaded) {
@@ -272,6 +329,9 @@ static void SaveLocalPhrases(id object,SEL selector) {
     if (!PhraseWriteSucceeded) ShowPhraseFailure(object,PhraseSaveStage,NO);
 }
 static void InstallLocalPhrases(void) {
+    Method memory=class_getClassMethod(objc_getClass("SGAbbrSync"),sel_registerName("readAbbrFromMemoryToArray:"));
+    if (!memory || strcmp(method_getTypeEncoding(memory),"q24@0:8@16")) _exit(79);
+    OriginalMemoryPhrases=method_setImplementation(memory,(IMP)ReadMemoryPhrases);
     Class manager=objc_getClass("SGAbbrManager");
     Method load=class_getInstanceMethod(manager,sel_registerName("loadData:"));
     Method localLoad=class_getInstanceMethod(manager,sel_registerName("loadAbbrLocalData"));
@@ -301,6 +361,7 @@ static id PreferenceGetter(id self, SEL selector, NSString *key) {
     return value;
 }
 static void ChangeLocalPreferenceSet(id self,SEL selector,NSDictionary *changes) {
+    if (BackupWindow) return;
     ((void(*)(id,SEL,id))OriginalChangePreferenceSet)(self,selector,changes);
     NSString *keyboard=changes[@"keyboardSelected"];
     if (keyboard.length) {
@@ -577,25 +638,15 @@ static void ApplyWindowMode(NSWindow *panel,BOOL pinned) {
     });
 }
 - (void)openBackup:(id)sender {
-    NSWindow *panel=Object(ActiveSettingsController,"m_panel");
-    for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && window.canBecomeKeyWindow) {
-        self.status.stringValue=@"请先保存并关闭其他编辑窗口";self.status.hidden=NO;
-        ArrangePage(ActiveSettingsController,1,NO);return;
-    }
-    NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
-    NSURL *url=[NSURL fileURLWithPath:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
-    NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
-#ifdef HAOGOU_TEST_SANDBOX
-    configuration.activates=NO;
-#endif
     self.backupButton.enabled=NO;
-    __weak HaoGouInterfaceSettings *weakSelf=self;
-    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:^(NSRunningApplication *app,NSError *error){
-        dispatch_async(dispatch_get_main_queue(),^{
-            HaoGouInterfaceSettings *settings=weakSelf;settings.backupButton.enabled=YES;
-            if (error) {settings.status.stringValue=@"无法打开备份与恢复";settings.status.hidden=NO;ArrangePage(ActiveSettingsController,1,NO);}
-        });
-    }];
+    HaoGouPrefsOpenBackup(HaoGouBackupActionChoose, ^(NSString *error){
+        self.backupButton.enabled=YES;
+        if (error) {
+            self.status.stringValue=error;
+            self.status.hidden=NO;
+            ArrangePage(ActiveSettingsController,1,NO);
+        }
+    });
 }
 - (void)changeWindowMode:(id)sender {
     BOOL pinned=self.windowChoices.indexOfSelectedItem==1;
@@ -704,6 +755,7 @@ static NSDictionary *StatisticsSnapshot(void) {
     if (observer) [[NSDistributedNotificationCenter defaultCenter] removeObserver:observer];
 }
 - (void)refresh {
+    if (BackupWindow) return;
     RequestStatistics();
     NSDictionary *snapshot=StatisticsSnapshot();
     if (!snapshot.count) return;
@@ -950,6 +1002,7 @@ static void SwitchToolbarItem(id self,SEL selector,id sender) {
     SwitchTab(self,sel_registerName("toolbarWillSwitchToIndex:"),index);
 }
 static void RefreshTab(id self, SEL selector, int index) {
+    if (BackupWindow) return;
     if (index==4 || index==5) return;
     NSToolbar *toolbar=Object(self,"m_toolbar");
     NSToolbarItem *item=Object(self,"itemUser");
@@ -1027,7 +1080,7 @@ static void InitPage(id self, SEL selector) {
 }
 static BOOL OpenRequestedTab(NSInteger index) {
     RequestedTab=index==0?0:1;
-    if (LoadingNativePreferences) return NO;
+    if (LoadingNativePreferences || BackupWindow) return NO;
     EnsureSettingsEngine();
     id controller=ActiveSettingsController;
     if (!controller) {
@@ -1106,7 +1159,6 @@ __attribute__((constructor)) static void CustomizePreferences(void) {
 }
 
 // ---- 新设置界面使用的运行时入口（见 preferences_runtime.h） ----
-#import "preferences_runtime.h"
 extern "C" {
 id HaoGouPrefsController(void) { return ActiveSettingsController; }
 NSDictionary *HaoGouPrefsStatisticsSnapshot(void) { return StatisticsSnapshot(); }
@@ -1118,12 +1170,75 @@ static NSURL *BackupHelperURL(void) {
     NSString *host=NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent;
     return [NSURL fileURLWithPath:[host stringByAppendingPathComponent:@"Contents/Helpers/HaoGouBackup.app"]];
 }
-void HaoGouPrefsOpenBackup(HaoGouBackupAction action, void (^completion)(NSString *)) {
-    NSWindow *panel=Object(ActiveSettingsController,"m_panel");
-    // 新界面的主窗口本身不算其他编辑窗口。
-    for (NSWindow *window in NSApp.windows) if (window.isVisible && window!=panel && ![window.identifier isEqual:@"HaoGouSettingsUI"] && window.canBecomeKeyWindow) {
-        completion(@"请先保存并关闭其他编辑窗口");return;
+static BOOL HasOpenEditor(void) {
+    NSWindow *native=Object(ActiveSettingsController,"m_panel");
+    for (NSWindow *window in NSApp.windows) {
+        if (window==native || [window.identifier isEqual:@"HaoGouSettingsUI"]) {
+            if (window.attachedSheet) return YES;
+        } else if (window.isVisible && window.canBecomeKeyWindow) return YES;
     }
+    return NO;
+}
+
+static struct stat ProfileBeforeBackup;
+static id BackupEventMonitor;
+static NSView *BackupShield;
+BOOL HaoGouPrefsPauseForBackup(void) {
+    NSWindow *window=Object(ActiveSettingsController,"m_panel");
+    for (NSWindow *candidate in NSApp.windows)
+        if ([candidate.identifier isEqual:@"HaoGouSettingsUI"]) window=candidate;
+    NSString *profile=ProfileRoot();
+    if (BackupWindow || !window.contentView.superview || HasOpenEditor() || !profile || stat(profile.fileSystemRepresentation,&ProfileBeforeBackup)) return NO;
+    NSTextView *editor=(NSTextView *)window.firstResponder;
+    if ([editor isKindOfClass:NSTextView.class] && editor.isFieldEditor && ![window makeFirstResponder:nil]) return NO;
+    id<HaoGouSettingsBackupWindow> controller=(id)window.windowController;
+    if ([controller respondsToSelector:@selector(pauseForBackup)] && ![controller pauseForBackup]) return NO;
+    BackupWindow=window;
+    window.contentView.alphaValue=0.5;
+    NSView *content=window.contentView;
+    BackupShield=[[NSView alloc] initWithFrame:content.frame];
+    BackupShield.identifier=@"HaoGouBackupShield";
+    BackupShield.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
+    [content.superview addSubview:BackupShield positioned:NSWindowAbove relativeTo:content];
+    [window standardWindowButton:NSWindowCloseButton].enabled=NO;
+    NSEventMask input=NSEventMaskKeyDown|NSEventMaskScrollWheel|NSEventMaskLeftMouseDown|NSEventMaskRightMouseDown|NSEventMaskOtherMouseDown;
+    BackupEventMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:input handler:^NSEvent *(NSEvent *event){
+        return event.window==BackupWindow ? nil : event;
+    }];
+    return YES;
+}
+
+void HaoGouPrefsResumeAfterBackup(void) {
+    NSWindow *window=BackupWindow;
+    // 恢复以交换目录提交。比较目录身份也能识别交换成功后、发出结果前的崩溃。
+    struct stat current;
+    NSString *profile=ProfileRoot();
+    BOOL restored=!profile || stat(profile.fileSystemRepresentation,&current) ||
+        current.st_dev!=ProfileBeforeBackup.st_dev || current.st_ino!=ProfileBeforeBackup.st_ino;
+    if (restored) {
+        RestoredPhraseFile=YES;
+        HaoGouSettingsBackendReloadRestoredProfile();
+    }
+    id<HaoGouSettingsBackupWindow> controller=(id)window.windowController;
+    if ([controller respondsToSelector:@selector(resumeAfterBackup:)]) [controller resumeAfterBackup:restored];
+    BackupWindow=nil;
+    if (restored && ![window.identifier isEqual:@"HaoGouSettingsUI"]) {
+        HaoGouInterfaceSettings *settings=objc_getAssociatedObject(ActiveSettingsController,&InterfaceSettingsKey);
+        settings.pinned=[WindowPreferences()[@"pinned"] boolValue];
+        [settings.windowChoices selectItemAtIndex:settings.pinned ? 1 : 0];
+        ApplyWindowMode(window,settings.pinned);
+        [(SGOfflineStatisticsView *)objc_getAssociatedObject(ActiveSettingsController,&StatisticsViewKey) refresh];
+    }
+    [NSEvent removeMonitor:BackupEventMonitor];
+    BackupEventMonitor=nil;
+    [BackupShield removeFromSuperview];
+    BackupShield=nil;
+    window.contentView.alphaValue=1;
+    [window standardWindowButton:NSWindowCloseButton].enabled=YES;
+}
+
+void HaoGouPrefsOpenBackup(HaoGouBackupAction action, void (^completion)(NSString *)) {
+    if (BackupWindow || HasOpenEditor()) { completion(@"请先保存并关闭其他编辑窗口");return; }
     NSURL *helper=BackupHelperURL();
     NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
     configuration.allowsRunningApplicationSubstitution=NO;

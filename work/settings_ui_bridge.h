@@ -43,6 +43,12 @@ typedef NS_ENUM(NSInteger, HaoGouSettingKind) {
 @property(copy) NSString *position;
 @end
 
+NS_SWIFT_UI_ACTOR
+@protocol HaoGouSettingsBackupWindow <NSObject>
+- (BOOL)pauseForBackup;
+- (void)resumeAfterBackup:(BOOL)restored NS_SWIFT_NAME(resumeAfterBackup(_:));
+@end
+
 @protocol HaoGouSettingsBackend <NSObject>
 - (NSArray<HaoGouApplicationRule *> *)applicationRules;
 - (NSArray<HaoGouApplicationRow *> *)applicationRows;
@@ -88,6 +94,7 @@ extern "C" {
 #endif
 id<HaoGouSettingsBackend> HaoGouSettingsBackendShared(void);
 void HaoGouSettingsBackendNotifyChanged(void);
+void HaoGouSettingsBackendReloadRestoredProfile(void);
 #ifdef __cplusplus
 }
 #endif

@@ -256,6 +256,7 @@ struct SearchHit: Identifiable {
 @MainActor
 final class SettingsModel: ObservableObject {
     let backend: HaoGouSettingsBackend
+    @Published var backupPaused = false
     @Published private(set) var states: [String: HaoGouSettingState] = [:]
     @Published private(set) var message: String?
     @Published var page: SettingsPage {
@@ -321,11 +322,13 @@ final class SettingsModel: ObservableObject {
 
     // 请求输入进程写出最新字数；写完后桥接层发通知，届时重新读取。
     func refreshStatistics() {
+        guard !backupPaused else { return }
         backend.refreshStatistics()
         reloadStatistics()
     }
 
     func reloadStatistics() {
+        guard !backupPaused else { return }
         statistics = StatisticsSnapshot(backend.statisticsSnapshot())
     }
 
@@ -347,7 +350,27 @@ final class SettingsModel: ObservableObject {
         navigatingHistory = false
     }
 
+    func resumeAfterBackup(_ restored: Bool) {
+        if restored {
+            states = backend.settingStates()
+            message = backend.statusMessage()
+            selectedApplication = nil
+            applicationError = nil
+            // 原生名单对象在读取行时更新“所有应用”开关，再取范围才是恢复后的值。
+            applications = backend.applicationRows()
+            applicationRules = backend.applicationRules()
+            selectedPhrases.removeAll()
+            phrases.removeAll()
+            phraseError = nil
+            loadPhrases()
+            statistics = StatisticsSnapshot(backend.statisticsSnapshot())
+        }
+        if page == .data { lastBackup = backend.lastBackupDate }
+        backupPaused = false
+    }
+
     func reload() {
+        guard !backupPaused else { return }
         states = backend.settingStates()
         message = backend.statusMessage()
         refreshLastBackup()
@@ -356,7 +379,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func refreshLastBackup() {
-        guard page == .data else { return }
+        guard !backupPaused, page == .data else { return }
         let date = backend.lastBackupDate
         if lastBackup != date { lastBackup = date }
     }

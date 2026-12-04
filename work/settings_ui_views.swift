@@ -46,6 +46,7 @@ struct SettingsSidebar: View {
             .scrollContentBackground(.hidden)
             .safeAreaInset(edge: .bottom, spacing: 0) { AboutButton(model: model) }
         }
+        .disabled(model.backupPaused)
     }
 }
 
@@ -185,6 +186,7 @@ struct SettingsContent: View {
                 StatusBanner(text: message)
             }
         }
+        .disabled(model.backupPaused)
     }
 }
 

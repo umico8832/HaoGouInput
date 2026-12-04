@@ -69,6 +69,9 @@ struct BackupContext {
             policy += "(deny file-read* file-write* (subpath \(quote(path))))"
         }
 #if HAOGOU_BACKUP_TESTING
+        if let destination = Bundle.main.infoDictionary?["HaoGouBackupTestExportDirectory"] as? String {
+            policy += "(deny file-read-data (literal \(quote(destination))))"
+        }
         for path in ["/Library/Input Methods/SGOffInput.app", home + "/Library/Input Methods/HaoGouInput.app", home + "/Library/Application Support/HaoGouInput", home + "/Library/Application Support/SGOff"] {
             policy += "(deny file-read* file-write* (subpath \(quote(path))))"
         }
@@ -81,7 +84,43 @@ final class BackupCoordinator {
     let context: BackupContext
     private var originalSource: String?
     private var neutralSource: String?
+    private var operationLock: Int32 = -1
     private var lease: BackupLease?
+    private var pausedSettings = Set<pid_t>()
+
+    func begin() throws {
+        operationLock = HaoGouOpenBackupOperationLock(context.root.path, 1)
+        guard operationLock >= 0 else { throw BackupError.busy }
+    }
+
+    private func isSettings(_ app: NSRunningApplication) -> Bool {
+        let name = context.testRoot == nil ? "SGOffPreference.app" : "HaoGouSettings.app"
+        return app.bundleURL?.path == context.host.appendingPathComponent("Contents/" + name).path
+    }
+
+    func pauseSettings() throws {
+        stage = "pauseSettings"
+        for app in running().filter(isSettings) where !pausedSettings.contains(app.processIdentifier) {
+            let request = UUID().uuidString
+            let center = DistributedNotificationCenter.default()
+            var paused: Bool?
+            let observer = center.addObserver(forName: Notification.Name(context.source + ".settingsBackupPaused"), object: request, queue: .main) { note in
+                if note.userInfo?["pid"] as? Int32 == app.processIdentifier { paused = note.userInfo?["paused"] as? Bool }
+            }
+            defer { center.removeObserver(observer) }
+            center.postNotificationName(Notification.Name(context.source + ".pauseForDataBackup"), object: nil,
+                userInfo: ["request": request, "source": context.source, "pid": getpid(), "target": app.processIdentifier], deliverImmediately: true)
+            try wait { paused != nil || Self.gone(app) }
+            if Self.gone(app) { continue }
+            guard paused == true else { throw BackupError.busy }
+            pausedSettings.insert(app.processIdentifier)
+        }
+    }
+
+    private func remainingWriters() -> [NSRunningApplication] {
+        running().filter { !(isSettings($0) && pausedSettings.contains($0.processIdentifier)) }
+    }
+
     private(set) var stage = "idle"
     init(_ context: BackupContext) { self.context = context }
 
@@ -123,8 +162,9 @@ final class BackupCoordinator {
                   Self.sourceID(neutral) != context.source, TISSelectInputSource(neutral) == noErr else { throw BackupError.busy }
             neutralSource = Self.sourceID(neutral)
         }
-        let otherApps = applications().filter { $0.bundleURL?.path != context.host.path }
-        stage = "closeSettings"
+        try pauseSettings()
+        let otherApps = remainingWriters().filter { $0.bundleURL?.path != context.host.path }
+        stage = "quitHelpers"
         for app in otherApps { requestQuit(app) }
         try wait { otherApps.allSatisfy(Self.gone) }
         let inputs = applications().filter { $0.bundleURL?.path == context.host.path }
@@ -146,23 +186,26 @@ final class BackupCoordinator {
             requestQuit(app)
         }
         stage = "waitForExit"
-        try wait { self.running().isEmpty }
+        try wait { self.remainingWriters().isEmpty }
         stage = "exclusiveLock"
         lease = try BackupLease(root: context.root, exclusive: true)
-        guard running().isEmpty else { lease = nil; throw BackupError.busy }
+        guard remainingWriters().isEmpty else { lease = nil; throw BackupError.busy }
         stage = "ready"
     }
     // 失败时给用户看的位置说明：卡在哪一步、哪些好狗程序还没退出、当前输入源。不含数据内容。
     var failureDetail: String {
-        let steps = ["switchSource": "切换到英文键盘布局", "closeSettings": "关闭好狗设置等程序", "flushInput": "等待输入法保存数据",
+        let steps = ["switchSource": "切换到英文键盘布局", "pauseSettings": "等待设置暂停编辑并释放数据锁", "quitHelpers": "等待辅助程序退出", "flushInput": "等待输入法保存数据",
                      "terminateInput": "请求输入法退出", "waitForExit": "等待好狗输入法退出", "exclusiveLock": "独占数据目录"]
-        let names = running().map { $0.bundleURL?.lastPathComponent ?? String($0.processIdentifier) }
+        let names = remainingWriters().map { $0.bundleURL?.lastPathComponent ?? String($0.processIdentifier) }
         return "卡在：" + (steps[stage] ?? stage) + (names.isEmpty ? "" : "\n仍在运行：" + names.joined(separator: "、"))
             + "\n当前输入源：" + (Self.currentSource() ?? "未知")
     }
     @discardableResult func finish() -> Bool {
         lease = nil
-        defer { originalSource = nil; neutralSource = nil }
+        defer {
+            originalSource = nil; neutralSource = nil
+            if operationLock >= 0 { close(operationLock); operationLock = -1 }
+        }
         guard let originalSource, Self.currentSource() == neutralSource else { return true }
         let filter = [kTISPropertyInputSourceID as String: originalSource] as CFDictionary
         guard let sources = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource], let source = sources.first else { return false }
@@ -173,19 +216,25 @@ final class BackupCoordinator {
 final class BackupApplication: NSObject, NSApplicationDelegate {
     private enum Action { case choose, export, `import` }
     let context: BackupContext
-    private var operationLock: Int32 = -1
+    let coordinator: BackupCoordinator
     private var started = false
     private var failureDetail: String?
 #if HAOGOU_BACKUP_TESTING
     private var testSteps: [String] = []
     private var testFailure: String?
+    private let testScenario: String?
     private let testExportDirectory = Bundle.main.infoDictionary?["HaoGouBackupTestExportDirectory"] as? String
     private let testChooseExport = Bundle.main.infoDictionary?["HaoGouBackupTestChooseExport"] as? Bool == true
     private var testPanel: [String: Any] = [:]
     private var testCompletionButtons: [String] = []
 #endif
-    init(_ context: BackupContext) { self.context = context }
-    deinit { if operationLock >= 0 { close(operationLock) } }
+    init(_ context: BackupContext) {
+        self.context = context
+        coordinator = BackupCoordinator(context)
+#if HAOGOU_BACKUP_TESTING
+        testScenario = context.testRoot.flatMap { try? String(contentsOf: $0.appendingPathComponent("backup-test-scenario"), encoding: .utf8) }
+#endif
+    }
 
     @discardableResult func alert(_ title: String, _ text: String, buttons: [String] = ["好"]) -> NSApplication.ModalResponse {
 #if HAOGOU_BACKUP_TESTING
@@ -193,6 +242,9 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         if title == "操作未完成" { testFailure = text }
         if title == "备份与恢复", testChooseExport { return .alertFirstButtonReturn }
         if title == "备份已导出" { testCompletionButtons = buttons }
+        if title == "准备操作", testScenario != "cancel", Bundle.main.infoDictionary?["HaoGouBackupTestConfirmRestore"] as? Bool == true {
+            return .alertFirstButtonReturn
+        }
         return title == "备份与恢复" ? .alertThirdButtonReturn : .alertSecondButtonReturn
 #else
         let alert = NSAlert(); alert.messageText = title; alert.informativeText = text
@@ -260,8 +312,7 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
     }
 
     private func run(_ action: Action) {
-        operationLock = HaoGouOpenNamedDataLock(context.root.path, "/.haogou-backup.lock", 1)
-        guard operationLock >= 0 else { alert("无法开始", BackupError.busy.localizedDescription); NSApp.terminate(nil); return }
+        do { try coordinator.begin() } catch { alert("无法开始", BackupError.busy.localizedDescription); NSApp.terminate(nil); return }
 #if !HAOGOU_BACKUP_TESTING
         NSApp.activate(ignoringOtherApps: true)
 #else
@@ -269,6 +320,7 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         let inputPIDs = BackupCoordinator(context).running().filter { $0.bundleURL?.path == context.host.path }.map(\.processIdentifier)
 #endif
         do {
+            try coordinator.pauseSettings()
             switch action {
             case .choose:
                 let choice = alert("备份与恢复", "备份个人词库、学习记录、自定义短语、设置和输入统计。", buttons: ["导出备份…", "导入备份…", "取消"])
@@ -278,9 +330,12 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
             case .import: try importBackup()
             }
         } catch {
+            if failureDetail == nil && coordinator.stage == "pauseSettings" { failureDetail = coordinator.failureDetail }
+            coordinator.finish()
             let message = (error as? BackupError)?.localizedDescription ?? BackupError.io.localizedDescription
             alert("操作未完成", message + (failureDetail.map { "\n\n" + $0 } ?? ""))
         }
+        coordinator.finish()
 #if HAOGOU_BACKUP_TESTING
         if let root = context.testRoot {
             let report: [String: Any] = ["passed": testFailure == nil, "source": context.source,
@@ -295,7 +350,7 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
     }
 
     func confirm(_ details: String) -> Bool {
-        alert("准备操作", details + "\n\n请先保存编辑中的内容。操作会关闭好狗设置，并暂时停用好狗输入法；完成后尝试恢复原输入源。", buttons: ["继续", "取消"]) == .alertFirstButtonReturn
+        alert("准备操作", details + "\n\n操作期间设置暂停编辑，好狗输入法暂时停用；完成后尝试恢复原输入源。", buttons: ["继续", "取消"]) == .alertFirstButtonReturn
     }
     func exportBackup() throws {
         let panel = NSOpenPanel()
@@ -313,8 +368,6 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         let accessing = folder.startAccessingSecurityScopedResource()
         defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
         try BackupStorage.directory(folder)
-        let coordinator = BackupCoordinator(context)
-        defer { coordinator.finish() }
         do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
         let result = try work("正在导出备份") { [context] in
             try BackupStorage.exportUserBackup(BackupStorage.snapshot(context.profile, version: context.version),
@@ -337,14 +390,19 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         let archive = try work("正在检查备份") { try BackupStorage.decode(BackupStorage.read(source)) }
         let date = DateFormatter.localizedString(from: archive.createdAt, dateStyle: .medium, timeStyle: .short)
         guard confirm("备份时间：\(date)\n好狗版本：\(archive.appVersion)\n\n导入会整体替换当前用户数据。恢复前将自动保存现有数据的备份。") else { return }
-        let coordinator = BackupCoordinator(context)
-        defer { coordinator.finish() }
         do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
         let recovery = try work("正在恢复备份") { [context] in
             let backups = context.root.appendingPathComponent("Backups")
             if !FileManager.default.fileExists(atPath: backups.path) {
                 try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             }
+#if HAOGOU_BACKUP_TESTING
+            if self.testScenario == "crashAfterSwap" {
+                return try BackupStorage.restore(archive, profile: context.profile, backups: backups, version: context.version) { stage in
+                    if stage == "swapped" { _exit(73) }
+                }
+            }
+#endif
             return try BackupStorage.restore(archive, profile: context.profile, backups: backups, version: context.version)
         }
         let restored = coordinator.finish()

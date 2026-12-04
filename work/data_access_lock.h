@@ -24,6 +24,10 @@ static inline int HaoGouOpenNamedDataLock(const char *root, const char *name, in
     return fd;
 }
 
+static inline int HaoGouOpenBackupOperationLock(const char *root, int exclusive) {
+    return HaoGouOpenNamedDataLock(root, "/.haogou-backup.lock", exclusive);
+}
+
 static inline int HaoGouOpenDataLock(const char *root, int exclusive) {
     return HaoGouOpenNamedDataLock(root, "/.haogou-data.lock", exclusive);
 }

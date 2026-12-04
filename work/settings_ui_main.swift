@@ -9,7 +9,7 @@ private extension NSToolbarItem.Identifier {
 
 // AppKit 外壳：左侧边栏、右侧正文，标题跟随当前页面（D7）。
 @MainActor
-final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
+final class SettingsWindowController: NSWindowController, NSToolbarDelegate, HaoGouSettingsBackupWindow {
     private static let contentSize = NSSize(width: 820, height: 600)
     private static let positionKey = "HaoGouSettingsUIPosition"
     let model: SettingsModel
@@ -82,10 +82,10 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
                 window?.title = query.isEmpty ? page.title : "搜索"
             }
             .store(in: &subscriptions)
-        model.$backStack.combineLatest(model.$forwardStack)
-            .sink { [weak self] back, forward in
-                self?.navigationItems[.back]?.isEnabled = !back.isEmpty
-                self?.navigationItems[.forward]?.isEnabled = !forward.isEmpty
+        model.$backStack.combineLatest(model.$forwardStack, model.$backupPaused)
+            .sink { [weak self] back, forward, paused in
+                self?.navigationItems[.back]?.isEnabled = !paused && !back.isEmpty
+                self?.navigationItems[.forward]?.isEnabled = !paused && !forward.isEmpty
             }
             .store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
@@ -105,6 +105,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self.window,
                   event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return event }
+            if self.model.backupPaused { return nil }
             switch event.charactersIgnoringModifiers {
             case "f": self.model.focusSearch()
             case "[": self.model.goBack()
@@ -113,6 +114,17 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate {
             }
             return nil
         }
+    }
+
+    func pauseForBackup() -> Bool {
+        guard model.phraseTable?.finishEditing() != false,
+              model.unsavedPhrases.isEmpty, model.newPhraseIDs.isEmpty else { return false }
+        model.backupPaused = true
+        return true
+    }
+
+    func resumeAfterBackup(_ restored: Bool) {
+        model.resumeAfterBackup(restored)
     }
 
     @available(*, unavailable)

@@ -12,7 +12,9 @@
 #import "statistics_storage.h"
 #import "offline_network.h"
 #import "data_access_lock.h"
-#ifndef SG_OFF_PREFERENCES
+#ifdef SG_OFF_PREFERENCES
+#import "preferences_runtime.h"
+#else
 #import "input_core_adapter.h"
 #import "input_source_guard_input.h"
 #endif
@@ -411,7 +413,14 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         NSString *dataRoot=[home stringByAppendingPathComponent:@"Library/Application Support/HaoGouInput"];
 #endif
         if (![NSFileManager.defaultManager createDirectoryAtPath:dataRoot withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions:@0700} error:nil]) _exit(79);
+#ifdef SG_OFF_PREFERENCES
+        int operationGate=HaoGouOpenBackupOperationLock(dataRoot.fileSystemRepresentation,0);
+        if (operationGate<0) _exit(79);
+#endif
         DataAccessDescriptor=HaoGouOpenDataLock(dataRoot.fileSystemRepresentation,0);
+#ifdef SG_OFF_PREFERENCES
+        close(operationGate);
+#endif
         if (DataAccessDescriptor<0) _exit(79);
         NSString *support = [home stringByAppendingPathComponent:@"Library/Application Support/Sogou"];
         NSString *appData = [home stringByAppendingPathComponent:@"Library/Application Support/com.sogou.inputmethod.sogou"];
@@ -451,19 +460,41 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
         HaoGouTestSandboxReady();
 #endif
         DisableSystemAddressBook();
+#ifdef SG_OFF_PREFERENCES
+        [NSDistributedNotificationCenter.defaultCenter addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".pauseForDataBackup"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            if (!ValidBackupRequest(note) || ![note.userInfo[@"target"] isEqual:@(getpid())]) return;
+            BOOL paused=DataAccessDescriptor<0 || HaoGouPrefsPauseForBackup();
+            if (paused && DataAccessDescriptor>=0) {
+                close(DataAccessDescriptor);
+                DataAccessDescriptor=-1;
+                // 操作锁跨过选文件和确认面板。即使辅助进程崩溃，内核也会释放它。
+                NSTimer *timer=[NSTimer timerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer){
+                    int gate=HaoGouOpenBackupOperationLock(dataRoot.fileSystemRepresentation,0);
+                    if (gate<0) return;
+                    DataAccessDescriptor=HaoGouOpenDataLock(dataRoot.fileSystemRepresentation,0);
+                    close(gate);
+                    if (DataAccessDescriptor<0) return;
+                    [timer invalidate];
+                    HaoGouPrefsResumeAfterBackup();
+                }];
+                [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+            }
+            [NSDistributedNotificationCenter.defaultCenter postNotificationName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".settingsBackupPaused"]
+                object:note.userInfo[@"request"] userInfo:@{@"pid":@(getpid()),@"paused":@(paused)} deliverImmediately:YES];
+        }];
+#else
         [NSDistributedNotificationCenter.defaultCenter addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".quitForDataBackup"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             NSNumber *target=note.userInfo[@"target"];
             if (!ValidBackupRequest(note) || ![target isKindOfClass:NSNumber.class] || target.intValue!=getpid()) return;
-#ifndef SG_OFF_PREFERENCES
             if (BackupPreparedHelperPID!=[note.userInfo[@"pid"] intValue] || CFAbsoluteTimeGetCurrent()-BackupPreparedAt>10) return;
             TISInputSourceRef source=TISCopyCurrentKeyboardInputSource();
             NSString *identifier=source?(__bridge NSString *)TISGetInputSourceProperty(source,kTISPropertyInputSourceID):nil;
             BOOL inactive=identifier && ![identifier isEqual:HAOGOU_INPUT_SOURCE];
             if (source) CFRelease(source);
             if (!inactive) return;
-#endif
             [NSApp terminate:nil];
         }];
+#endif
         Class settings = objc_getClass("SGInputConfig");
         Method getter = class_getInstanceMethod(settings, sel_registerName("objectForKey:"));
         if (!getter) _exit(71);

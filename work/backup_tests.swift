@@ -1,3 +1,4 @@
+#if HAOGOU_BACKUP_STORAGE_TESTS
 import AppKit
 import Darwin
 import Foundation
@@ -179,3 +180,148 @@ import Foundation
         } catch { fputs("\(error); completed checks: \(checks)\n", stderr); exit(1) }
     }
 }
+
+#else
+import AppKit
+import Combine
+import CryptoKit
+
+// 仅编入 HT 设置副本，可在页面未切换、没有额外 reload 的情况下检查实际呈现模型。
+@MainActor
+private final class BackupWindowProbe {
+    let controller: SettingsWindowController
+    let root: URL
+    let profile: URL
+    let visible: Bool
+    var subscription: AnyCancellable?
+    var closeObserver: AnyCancellable?
+    var stayedOpen = true
+    var transitions: [[String: Bool]] = []
+    var model: SettingsModel { controller.model }
+
+    init(_ controller: SettingsWindowController, root: URL, profile: URL, visible: Bool) {
+        self.controller = controller
+        self.root = root
+        self.profile = profile
+        self.visible = visible
+        let window = controller.window!
+        closeObserver = NotificationCenter.default.publisher(for: NSWindow.willCloseNotification, object: window)
+            .sink { [weak self] _ in self?.stayedOpen = false }
+        subscription = model.$backupPaused.dropFirst().sink { [weak self] paused in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let onScreen = window.isVisible && window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+                    .map { CGDisplayIsBuiltin(($0 as! NSNumber).uint32Value) != 0 } == true
+                let content = window.contentView!
+                let center = NSPoint(x: content.bounds.midX, y: content.bounds.midY)
+                let blocked = content.superview?.hitTest(content.convert(center, to: content.superview?.superview))?.identifier?.rawValue == "HaoGouBackupShield"
+                var observation = ["paused": paused, "same_window": self.controller.window === window && NSApp.windows.contains(window),
+                    "presentation": self.visible ? onScreen : !window.isVisible, "blocked": blocked,
+                    "dimmed": window.contentView!.alphaValue < 1, "close_enabled": window.standardWindowButton(.closeButton)!.isEnabled]
+                guard self.visible else { self.transitions.append(observation); return }
+                // 鼠标事件只进 HT 窗口自己的队列，验证侧栏上的实际输入控件。
+                guard let field = self.model.searchField, field.window === window else { return }
+                let point = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { return }
+                    NSApp.postEvent(event, atStart: false)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    let editing = field.currentEditor().map { window.firstResponder === $0 } ?? false
+                    observation["mouse"] = editing != paused
+                    window.makeFirstResponder(nil)
+                    self.transitions.append(observation)
+                }
+            }
+        }
+    }
+
+    func snapshot() -> [String: Any] {
+        let rows = model.phrases.map { [$0.abbreviation, $0.phrase, $0.position] }.sorted { $0.lexicographicallyPrecedes($1) }
+        let encoded = try! JSONSerialization.data(withJSONObject: rows)
+        return ["phrase_list": Data(SHA256.hash(data: encoded)).base64EncodedString(),
+         "setting": model.state("apps.browserEnglish")?.value ?? -1,
+         "phrase": model.phrases.contains { $0.abbreviation == "htbackup" },
+         "saved_phrase": model.phrases.contains { $0.abbreviation == "htsaved" && $0.phrase == "原备份短语" },
+         "native_check": model.applications.contains { $0.identifier == Bundle.main.bundleIdentifier && $0.checks[0].boolValue },
+         "rule_scope": model.applicationRules.first?.scope ?? -1,
+         "temporary_application": model.applications.contains { $0.identifier == "com.apple.TextEdit" },
+         "total": model.statistics.total ?? -1]
+    }
+
+    func edit(_ changed: Bool) throws {
+        let backend = model.backend
+        backend.setSettingValue(changed ? 1 : 0, forKey: "apps.browserEnglish")
+        if let error = backend.setApplicationScope(2, column: 0) { throw NSError(domain: error, code: 1) }
+        if changed {
+            backend.addApplicationURLs([URL(fileURLWithPath: "/System/Applications/TextEdit.app")])
+            let previous = backend.phraseRows().filter { $0.abbreviation == "htsaved" }
+            if let error = backend.deletePhrases(previous.map(\.identifier)) { throw NSError(domain: error, code: 2) }
+        } else {
+            backend.addApplicationURLs([Bundle.main.bundleURL])
+            if let error = backend.setApplicationChecked(true, identifier: Bundle.main.bundleIdentifier!, column: 0) {
+                throw NSError(domain: error, code: 3)
+            }
+            if let error = backend.setApplicationScope(1, column: 0) { throw NSError(domain: error, code: 4) }
+        }
+        let row = HaoGouPhraseRow()
+        row.identifier = UUID().uuidString
+        row.abbreviation = changed ? "htbackup" : "htsaved"
+        row.phrase = changed ? "隔离备份短语" : "原备份短语"
+        row.position = "1"
+        if let error = backend.savePhrase(row) { throw NSError(domain: error, code: 5) }
+        let stats: NSDictionary = ["day": StatisticsCalendar.dayFormat.string(from: Date()), "updated": Date(),
+                                   "today": 1, "total": changed ? 9876543 : 321]
+        try stats.write(to: profile.appendingPathComponent("LocalInputStatistics.plist"))
+        model.reload()
+        model.reloadApplications()
+        model.loadPhrases()
+        model.reloadStatistics()
+    }
+
+    func tick() {
+        if visible && controller.window?.isVisible != true { stayedOpen = false }
+        let command = root.appendingPathComponent("backup-window-command")
+        guard let action = try? String(contentsOf: command, encoding: .utf8),
+              (try? FileManager.default.removeItem(at: command)) != nil else { return }
+        var result: [String: Any] = [:]
+        do {
+            switch action {
+            case "seed": try edit(false)
+            case "edit": try edit(true)
+            case "removeExternalRule":
+                // 三份原生名单在归档之外；先改变真实名单，保留页内旧行，用于确认恢复后确实重读。
+                if let error = model.backend.removeApplication(Bundle.main.bundleIdentifier!) { throw NSError(domain: error, code: 6) }
+            case "export": model.backend.exportBackup()
+            case "import": model.backend.importBackup()
+            case "readExport":
+                // 输入进程在导出前刚写出了统计，记录这份归档实际包含的值。
+                model.reloadStatistics()
+            case "finish": DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { NSApp.terminate(nil) }
+            case "inspect": break
+            default: throw NSError(domain: "unknown backup probe command", code: 1)
+            }
+        } catch { result["error"] = String(describing: error) }
+        result["stayed_open"] = stayedOpen
+        result["values"] = snapshot()
+        result["transitions"] = transitions
+        result["pid"] = ProcessInfo.processInfo.processIdentifier
+        let data = try! JSONSerialization.data(withJSONObject: result)
+        try! data.write(to: root.appendingPathComponent("backup-window-reply.json"), options: .atomic)
+    }
+}
+
+extension SettingsWindowController {
+    @objc func startBackupWindowProbe() {
+        let env = ProcessInfo.processInfo.environment
+        let root = URL(fileURLWithPath: env["HAOGOU_BACKUP_TEST_ROOT"]!)
+        let profile = URL(fileURLWithPath: env["HAOGOU_BACKUP_TEST_PROFILE"]!)
+        let probe = BackupWindowProbe(self, root: root, profile: profile, visible: env["HAOGOU_BACKUP_VISIBLE"] == "1")
+        model.show(.data)
+        let timer = Timer(timeInterval: 0.03, repeats: true) { _ in MainActor.assumeIsolated { probe.tick() } }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+}
+#endif

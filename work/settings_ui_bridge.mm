@@ -88,12 +88,12 @@ id OwnerObject(Owner owner) {
     id controller=HaoGouPrefsController();
     return IvarValue(controller,owner==Common?"_commonViewViewController":owner==KeyPress?"m_controllerKeyPress":"m_controllerAdvance");
 }
-void PrepareNativePages(void) {
+void PrepareNativePages(BOOL force=NO) {
     static const char PreparedKey=0;
     for (Owner owner:{Common,KeyPress,Advance}) {
         id object=OwnerObject(owner);
         SEL reload=sel_registerName("reloadPreSet");
-        if (!object || objc_getAssociatedObject(object,&PreparedKey) || ![object respondsToSelector:reload]) continue;
+        if (!object || (!force && objc_getAssociatedObject(object,&PreparedKey)) || ![object respondsToSelector:reload]) continue;
         // 原生切页才会读取配置并填充键盘菜单；SwiftUI 外壳不经过原工具栏。
         ((void(*)(id,SEL))objc_msgSend)(object,reload);
         objc_setAssociatedObject(object,&PreparedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -605,3 +605,14 @@ void RebuildPhraseDisplay(id manager) {
 
 extern "C" id<HaoGouSettingsBackend> HaoGouSettingsBackendShared(void) { return [HaoGouSettingsBridgeBackend shared]; }
 extern "C" void HaoGouSettingsBackendNotifyChanged(void) { [[HaoGouSettingsBridgeBackend shared] notifyChanged]; }
+
+extern "C" void HaoGouSettingsBackendReloadRestoredProfile(void) {
+    SendVoid(SendObject(NSClassFromString(@"SGInputConfig"),"sharedInstance"),"loadConfig");
+    PrepareNativePages(YES);
+    id manager=IvarValue(OwnerObject(Advance),"m_abbrManager");
+    ((void(*)(id,SEL,BOOL))objc_msgSend)(manager,sel_registerName("loadData:"),YES);
+    HaoGouSettingsBridgeBackend *backend=[HaoGouSettingsBridgeBackend shared];
+    [backend.transientApplications removeAllObjects];
+    backend.statisticsSaveFailed=NO;
+    backend.message=nil;
+}
