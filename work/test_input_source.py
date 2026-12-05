@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import tempfile
 import time
 
 from app_update import inventory
@@ -107,7 +108,18 @@ def remove_registration_copy(session):
     if opened.returncode not in (0, 1) or (opened.returncode == 0 and not holders) or holders - SYSTEM_RESOURCE_READERS:
         return {"removed": False, "reason": "in_use_or_check_failed"}
     subprocess.run([LSREGISTER, "-u", str(target)], capture_output=True, check=True)
-    subprocess.run(["/usr/bin/trash", str(target)], check=True)
+    # 废纸篓会重新登记 .app，连子目录里的也会。回收时只去掉包名后缀，保留签名内容。
+    folder = Path(tempfile.mkdtemp(prefix=target.stem + "-retired-", dir=target.parent))
+    retired = folder / target.stem
+    try:
+        target.rename(retired)
+        subprocess.run(["/usr/bin/trash", str(folder)], check=True)
+    except (OSError, subprocess.CalledProcessError):
+        if retired.exists() and not os.path.lexists(target):
+            retired.rename(target)
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+        raise
     return {"removed": True, "reason": "verified_isolated_copy"}
 
 
@@ -124,17 +136,13 @@ def register(session):
     installed = install_registration_copy(session)
     third_party = third_party_registration(session, "prepare")
     subprocess.run([LSREGISTER, "-f", str(installed)], check=True, capture_output=True)
-    code = '''import Carbon; import Foundation
-let path=CommandLine.arguments[1], id=CommandLine.arguments[2]
-let status=TISRegisterInputSource(URL(fileURLWithPath:path) as CFURL)
-RunLoop.current.run(until:Date().addingTimeInterval(1))
-let current=TISCopyCurrentKeyboardInputSource()?.takeRetainedValue()
-let raw=current.flatMap{TISGetInputSourceProperty($0,kTISPropertyInputSourceID)}
-let original=raw.map{Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String} ?? ""
-let filter=[kTISPropertyInputSourceID as String:id] as CFDictionary
-let sources=TISCreateInputSourceList(filter,true)?.takeRetainedValue() as? [TISInputSource] ?? []
-print(String(data:try! JSONSerialization.data(withJSONObject:["registration_status":status,"available":!sources.isEmpty,"current_source":original]),encoding:.utf8)!)'''
-    result=json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, str(installed), session.source_id], text=True))
+    probe = ["xcrun", "swift", str(Path(__file__).with_name("test_input_source_registration.swift")),
+             str(installed), session.source_id]
+    first = json.loads(subprocess.check_output([*probe, "register"], text=True))
+    attempts = [first]
+    if first["registration_status"] == 0 and not first["available"]:
+        attempts.append(json.loads(subprocess.check_output([*probe, "rediscover"], text=True)))
+    result = dict(first, available=attempts[-1]["available"], discovery_attempts=attempts)
     result["standard_directory_used"] = True
     result["third_party_registration"] = third_party
     if not result["available"]: result["registration_cleanup"] = remove_registration_copy(session)
@@ -216,7 +224,10 @@ if active != id {
  if let sources=TISCreateInputSourceList(filter,true)?.takeRetainedValue() as? [TISInputSource] {for source in sources {TISDisableInputSource(source)}}
 }'''
     subprocess.run(["xcrun", "swift", "-e", code, session.source_id, session.bundle_id, session.settings_id], check=True)
-    result = remove_registration_copy(session)
-    if current_source() != session.source_id and (session.root / "third-party-registration.json").is_file():
-        result["third_party_registration"] = third_party_registration(session, "restore")
+    result = {}
+    try:
+        result.update(remove_registration_copy(session))
+    finally:
+        if current_source() != session.source_id and (session.root / "third-party-registration.json").is_file():
+            result["third_party_registration"] = third_party_registration(session, "restore")
     return result

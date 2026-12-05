@@ -89,6 +89,23 @@ def run():
          patch.object(test_input_source.time, "sleep") as sleep:
         result = test_input_source.enable(session)
         checks["discovery_deadline_stops_without_keys_or_selection"] = not result["ready"] and query.call_count == 1 and not sleep.called
+    session.lease = Mock()
+    missing_mode = {"registration_status": 0, "current_source": session.source_id, "available": False}
+    with patch.object(test_input_source, "install_registration_copy", return_value=Path("/synthetic/HT.app")), \
+         patch.object(test_input_source, "third_party_registration", return_value={}), \
+         patch.object(test_input_source, "remove_registration_copy") as cleanup, \
+         patch.object(test_input_source.subprocess, "run"), \
+         patch.object(test_input_source.subprocess, "check_output") as probe:
+        found = dict(missing_mode, available=True)
+        probe.side_effect = [json.dumps(missing_mode), json.dumps(found)]
+        result = test_input_source.register(session)
+        checks["fresh_process_can_discover_mode_before_cleanup"] = (
+            result["available"] and result["discovery_attempts"] == [missing_mode, found]
+            and [call.args[0][-1] for call in probe.call_args_list] == ["register", "rediscover"]
+            and not cleanup.called)
+        probe.side_effect = [json.dumps(missing_mode)] * 2
+        result = test_input_source.register(session)
+        checks["undiscovered_mode_is_cleaned_after_bounded_retry"] = not result["available"] and cleanup.call_count == 1
     with tempfile.TemporaryDirectory(prefix="input-guard-tooling-", dir=project.ROOT / "private") as temporary:
         root = Path(temporary)
         startup_session = SimpleNamespace(foreground=True, bundle_id="dev.ht999t.inputmethod.test", root=root)
@@ -145,14 +162,36 @@ def run():
             command.side_effect = subprocess.TimeoutExpired("lsof", 5)
             result = test_input_source.remove_registration_copy(session)
             checks["timed_out_check_retains_bundle"] = not result["removed"] and app.is_dir()
-            command.side_effect = None
-            command.return_value = SimpleNamespace(returncode=1, stdout="")
+            trash = root / "synthetic-trash"
+            trash.mkdir()
+            opened = SimpleNamespace(returncode=1, stdout="")
+            def retire(arguments, **kwargs):
+                if arguments[0] == "/usr/bin/trash":
+                    folder = Path(arguments[1])
+                    if folder.suffix == ".app" or not (folder / app.stem / "Contents/program").is_file():
+                        raise AssertionError("Expected an intact bundle inside a plain folder")
+                    folder.rename(trash / folder.name)
+                return opened
+            command.side_effect = retire
             result = test_input_source.remove_registration_copy(session)
-            checks["verified_closed_fixture_trashed"] = result["removed"] and command.call_args.args[0] == ["/usr/bin/trash", str(app)] and marker.exists()
-            command.return_value = SimpleNamespace(returncode=0, stdout="p1\ncCursorUIViewService\nn" + str(app / "Contents/program") + "\n")
+            checks["verified_copy_trashed_inside_directory"] = (
+                result["removed"] and not app.exists() and len(list(trash.glob("*/" + app.stem))) == 1 and marker.exists())
+            fixture()
+            opened = SimpleNamespace(returncode=0, stdout="p1\ncCursorUIViewService\nn" + str(app / "Contents/program") + "\n")
             result = test_input_source.remove_registration_copy(session)
-            checks["system_icon_reader_does_not_block_trash"] = result["removed"] and command.call_args.args[0] == ["/usr/bin/trash", str(app)]
-            app.rename(root / "trashed-fixture")
+            checks["system_icon_reader_does_not_block_trash"] = result["removed"] and not app.exists()
+            fixture()
+            def fail_trash(arguments, **kwargs):
+                if arguments[0] == "/usr/bin/trash":
+                    raise subprocess.CalledProcessError(1, arguments)
+                return opened
+            command.side_effect = fail_trash
+            try:
+                test_input_source.remove_registration_copy(session)
+            except subprocess.CalledProcessError:
+                checks["trash_failure_restores_owned_copy_for_retry"] = (
+                    app.is_dir() and not list(root.glob(app.stem + "-retired-*")))
+            app.rename(root / "restored-fixture")
             other = root / "unrelated"
             other.mkdir()
             app.symlink_to(other, target_is_directory=True)
