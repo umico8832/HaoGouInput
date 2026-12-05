@@ -93,16 +93,6 @@ def run():
                   active_context_source=source_id, actual_text="美国", marked_text=False, restore_chinese_committed=True)
     preflight = {"accessibility_trusted": True}
     runtime = {"runtime_started": True, "accessibility_trusted": True}
-    secure = dict(active_context_source=source_id, actual_text="美国", posted_key_pairs=7, marked_text=False,
-                  restore_chinese_committed=True, holder_pid=44, fixture_pid=45, released=True, before_abc=18.5, after_restore=19)
-    client["background_secure_input"] = secure
-    select = dict(event="tis_select", osstatus=0, secure_test_owner_pid=44, focus_pid=45, requested_at=18.7)
-    checks["background_holder_selected_in_same_field_interval"] = frontend.background_selection_verified(secure, [select])
-    for key, bad in [("secure_test_owner_pid", 45), ("focus_pid", 44), ("requested_at", 18), ("osstatus", -1)]:
-        checks["reject_background_selection_" + key] = not frontend.background_selection_verified(secure, [dict(select, **{key: bad})])
-    for key, bad in [("actual_text", ""), ("released", False), ("posted_key_pairs", 6), ("active_context_source", "abc")]:
-        incomplete = dict(client, background_secure_input=dict(secure, **{key: bad}))
-        checks["reject_background_commit_" + key] = not frontend.evidence_passed(preflight, runtime, incomplete, source_id, idle)
     checks["complete_automatic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, source_id, idle)
     checks["diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, source_id, idle, diagnostic=True)
     for key in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored",

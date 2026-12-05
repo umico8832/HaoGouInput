@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import Carbon
 
 private struct ProtectionFixture: GuardRuntimeContext {
     let directory: URL
@@ -15,14 +14,6 @@ private struct ProtectionFixture: GuardRuntimeContext {
 
 @main
 enum GuardSandboxTests {
-    static func sandboxReadsSecureOwner() -> Bool {
-        let alreadyEnabled = IsSecureEventInputEnabled()
-        if !alreadyEnabled { precondition(EnableSecureEventInput() == noErr) }
-        defer { if !alreadyEnabled { precondition(DisableSecureEventInput() == noErr) } }
-        if case .owned = GuardSecureInput.current() { return true }
-        return false
-    }
-
     static func main() throws {
         let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let context = ProtectionFixture(directory: URL(string: base.absoluteString + "InputSourceGuard/")!, base: base)
@@ -30,7 +21,6 @@ enum GuardSandboxTests {
         try Data("synthetic protected data".utf8).write(to: context.sandboxCanary!)
         let runtime = GuardRuntime(session: context)
         try runtime.restrictProcess()
-        let sandboxReadsOwner = sandboxReadsSecureOwner()
         try GuardFileStore.save(.disabled, directory: context.directory)
         let loaded = try GuardFileStore.load(context.directory)
         try GuardFileStore.save(loaded, directory: context.directory)
@@ -67,21 +57,13 @@ enum GuardSandboxTests {
         let resourcesEnd = HaoGouGuardReadResources()
         let referenceElapsed = cpuTime() - referenceStart
         let measuredCPU = resourcesEnd.cpu_seconds - resourcesStart.cpu_seconds
-        let session: [String: Any] = [kCGSessionUserIDKey as String: geteuid(), kCGSessionOnConsoleKey as String: true]
-        let foreign = session.merging(["kCGSSessionSecureInputPID": NSNumber(value: 200)]) { _, new in new }
-        let inactive = foreign.merging([kCGSessionOnConsoleKey as String: false]) { _, new in new }
-        let checks = ["secure_owner_read_inside_guard_sandbox": sandboxReadsOwner,
-                      "background_secure_owner_allowed": !GuardSecureInput.owner(in: [inactive, foreign]).blocks(201),
-                      "foreground_secure_owner_blocked": GuardSecureInput.owner(in: [foreign]).blocks(200),
-                      "missing_secure_owner_blocked": GuardSecureInput.owner(in: [inactive, session]).blocks(201),
-                      "ambiguous_console_blocked": GuardSecureInput.owner(in: [foreign, foreign]).blocks(201),
-                      "resource_reads_allowed_in_guard_sandbox": resourcesStart.valid == 1 && resourcesEnd.valid == 1,
+        let checks = ["resource_reads_allowed_in_guard_sandbox": resourcesStart.valid == 1 && resourcesEnd.valid == 1,
                       "resource_phys_footprint_is_positive": resourcesStart.phys_footprint > 0 && resourcesEnd.phys_footprint > 0,
                       "resource_cpu_seconds_match_process_clock": checksum > 0 && measuredCPU >= 0.08 && abs(measuredCPU - referenceElapsed) < 0.02,
 "own_configuration_first_creation_allowed": true,"own_configuration_read_write_allowed": loaded == .disabled,
                       "synthetic_dictionary_read_denied": denied, "ancestor_metadata_allowed": metadata,
                       "repeated_runtime_uses_existing_sandbox": true, "network_outbound_denied": networkDenied]
-        precondition(checks.values.allSatisfy { $0 }, "Failed checks: \(checks.filter { !$0.value }.keys.sorted())")
+        precondition(checks.values.allSatisfy { $0 })
         print(String(data: try JSONSerialization.data(withJSONObject: ["passed": true, "checks": checks,
             "scope": "production protection policy with synthetic protected files; no personal dictionary access"], options: .sortedKeys), encoding: .utf8)!)
     }

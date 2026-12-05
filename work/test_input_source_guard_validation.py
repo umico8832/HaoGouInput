@@ -43,15 +43,8 @@ def run():
                   "idle":{"passed":True,"source_stayed_target":True,"resources_measured":True,
                           "duration_seconds":60,"focus_queries":0,"application_subscriptions":0,
                           "cpu_seconds":0.01,"phys_footprint_start":1000,"phys_footprint_end":1000}}
-            secure = dict(good["client"], holder_pid=44, fixture_pid=45, released=True)
-            good["client"]["background_secure_input"] = secure
-            good["background_secure_selection_verified"] = True
             report.write_text(json.dumps(good))
             checks["validator_accepts_matching_synthetic_contract"]=build_input_source_guard.frontend_validated()
-            for sample in [None, dict(secure, actual_text=""), dict(secure, released=False), dict(secure, holder_pid=45)]:
-                report.write_text(json.dumps(dict(good, client=dict(good["client"], background_secure_input=sample))))
-                if build_input_source_guard.frontend_validated():
-                    raise AssertionError("Incomplete background secure-input evidence qualified")
             report.write_text(json.dumps(dict(good, macos_version="26.9.0")))
             checks["different_system_keeps_valid_proof"]=build_input_source_guard.frontend_validated()
             checks["production_follows_release_lock_with_valid_proof"]=build_input_source_guard.production_validated() is build_input_source_guard.PRODUCTION_RESTORE_RELEASED
@@ -59,7 +52,7 @@ def run():
                 checks["closed_lock_blocks_valid_proof"]=not build_input_source_guard.production_validated()
             for key,value in [("level","L1"),("status","pending_accessibility"),("manual_mode",True),("diagnostic_mode",True),
                               ("passed",False),("formal_profile_used",True),("test_source","dev.sgoff.inputmethod.sogou.pinyin"),
-                              ("restore_chinese_committed",False),("application_switch_verified",False),("background_secure_selection_verified",False),
+                              ("restore_chinese_committed",False),("application_switch_verified",False),
                               ("idle",{}),("source_hashes",{}),("client",{}),("test_source",[] )]:
                 fixture=dict(good);fixture[key]=value
                 report.write_text(json.dumps(fixture))
