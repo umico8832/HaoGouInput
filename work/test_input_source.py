@@ -196,13 +196,20 @@ print(String(data:try JSONSerialization.data(withJSONObject:["ready":modeEnabled
     def query(action):
         path = str(install_registration_copy(session)) if action == "register" else ""
         return json.loads(subprocess.check_output(["xcrun", "swift", "-e", code, session.bundle_id, session.source_id, action, path], text=True))
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 10
     attempts = []
     re_registered = False
     result = query("observe")
     while True:
         attempts.append(dict(result))
-        if result["ready"] or time.monotonic() >= deadline:
+        if result["ready"]:
+            # 刚登记的模式可能从后启动进程的 TIS 列表消失；在启动输入法前复查。
+            time.sleep(2)
+            result = query("observe")
+            attempts.append(dict(result))
+            if result["ready"]:
+                break
+        if time.monotonic() >= deadline:
             break
         time.sleep(0.2)
         action = "register" if not re_registered and not result["properties_after"] else "enable"

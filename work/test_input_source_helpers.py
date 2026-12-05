@@ -77,15 +77,17 @@ def run():
                               source_id="dev.ht999t.inputmethod.test.pinyin", validate=lambda: None)
     missing = {"ready": False, "properties_before": [], "properties_after": []}
     ready = {"ready": True, "mode_enabled": True, "select_capable": True, "parent_enabled": False}
-    with patch.object(test_input_source.subprocess, "check_output", side_effect=[json.dumps(missing), json.dumps(ready)]) as query, \
+    with patch.object(test_input_source.subprocess, "check_output", side_effect=list(map(json.dumps, [ready, missing, ready, ready]))) as query, \
          patch.object(test_input_source, "install_registration_copy", return_value=Path("/synthetic/owned-registration.app")) as install, \
          patch.object(test_input_source.time, "monotonic", side_effect=[0, 1]), \
          patch.object(test_input_source.time, "sleep"):
         result = test_input_source.enable(session)
-        checks["registration_visibility_retry_preserves_initial_evidence"] = result["ready"] and result["discovery_attempts"] == [missing, ready]
-        checks["missing_sources_register_in_the_consuming_process"] = query.call_args.args[0][-2:] == ["register", "/synthetic/owned-registration.app"] and install.call_args.args == (session,)
+        checks["transient_ready_mode_reconfirmed_after_registration"] = result["ready"] and result["discovery_attempts"] == [ready, missing, ready, ready]
+        checks["missing_sources_register_in_the_consuming_process"] = (
+            [call.args[0][-2] for call in query.call_args_list] == ["observe", "observe", "register", "observe"]
+            and query.call_args_list[2].args[0][-1] == "/synthetic/owned-registration.app" and install.call_args.args == (session,))
     with patch.object(test_input_source.subprocess, "check_output", return_value=json.dumps(missing)) as query, \
-         patch.object(test_input_source.time, "monotonic", side_effect=[0, 6]), \
+         patch.object(test_input_source.time, "monotonic", side_effect=[0, 11]), \
          patch.object(test_input_source.time, "sleep") as sleep:
         result = test_input_source.enable(session)
         checks["discovery_deadline_stops_without_keys_or_selection"] = not result["ready"] and query.call_count == 1 and not sleep.called
