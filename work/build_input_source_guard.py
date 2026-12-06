@@ -80,6 +80,27 @@ def automatic_commit_valid(client, source):
             client.get("marked_text") is False and client.get("restore_chinese_committed") is True)
 
 
+def restored_field_valid(sample, source, start_key):
+    if not isinstance(sample, dict):
+        return False
+    start, end = sample.get(start_key), sample.get("after_restore")
+    return (type(sample.get("fixture_pid")) is int and sample["fixture_pid"] > 1 and
+            all(type(t) in (int, float) and math.isfinite(t) for t in (start, end)) and 0 < start <= end and
+            sample.get("client_source") == source and sample.get("active_context_source") == source)
+
+
+def background_secure_restore_valid(client, source):
+    sample = client.get("background_secure_input")
+    return (restored_field_valid(sample, source, "before_abc") and sample.get("released") is True and
+            type(sample.get("holder_pid")) is int and sample["holder_pid"] > 1 and sample["fixture_pid"] != sample["holder_pid"])
+
+
+def roman_exit_valid(client, source):
+    sample = client.get("roman_field_exit")
+    return (client.get("roman_field_forced_abc") is True and client.get("roman_field_exit_restored") is True and
+            restored_field_valid(sample, source, "before_exit") and sample.get("source_before_exit") == "com.apple.keylayout.ABC")
+
+
 def validated_frontend_report():
     path = project.ROOT / "build/input-source-guard/frontend-verification.json"
     try:
@@ -98,6 +119,8 @@ def validated_frontend_report():
              value.get("passed") is True and value.get("formal_profile_used") is False and
              idle_evidence_valid(value.get("idle")) and value.get("application_switch_verified") is True and
              value.get("restore_chinese_committed") is True and automatic_commit_valid(value.get("client"), source) and
+             value.get("background_secure_selection_verified") is True and background_secure_restore_valid(value["client"], source) and
+             value.get("roman_exit_selection_verified") is True and roman_exit_valid(value["client"], source) and
              value.get("source_hashes") == source_hashes())
     return value if valid else None
 

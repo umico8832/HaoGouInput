@@ -93,6 +93,25 @@ def run():
                   active_context_source=source_id, actual_text="美国", marked_text=False, restore_chinese_committed=True)
     preflight = {"accessibility_trusted": True}
     runtime = {"runtime_started": True, "accessibility_trusted": True}
+    roman = dict(active_context_source=source_id, client_source=source_id, source_before_exit="com.apple.keylayout.ABC",
+                 fixture_pid=45, before_exit=20, after_restore=21)
+    client["roman_field_exit"] = roman
+    secure = dict(active_context_source=source_id, client_source=source_id, holder_pid=44, fixture_pid=45, released=True, before_abc=18.5, after_restore=19)
+    client["background_secure_input"] = secure
+    select = dict(event="tis_select", osstatus=0, secure_test_owner_pid=44, focus_pid=45, requested_at=18.7)
+    checks["background_holder_selected_in_same_field_interval"] = frontend.selection_verified(secure, [select], "before_abc")
+    for key, bad in [("secure_test_owner_pid", 45), ("focus_pid", 44), ("requested_at", 18), ("osstatus", -1)]:
+        checks["reject_background_selection_" + key] = not frontend.selection_verified(secure, [dict(select, **{key: bad})], "before_abc")
+    for key, bad in [("client_source", "abc"), ("released", False), ("holder_pid", 45), ("active_context_source", "abc")]:
+        incomplete = dict(client, background_secure_input=dict(secure, **{key: bad}))
+        checks["reject_background_restore_" + key] = not frontend.evidence_passed(preflight, runtime, incomplete, source_id, idle)
+    roman_select = dict(event="tis_select", osstatus=0, focus_pid=45, requested_at=20.2)
+    checks["roman_exit_selection_required_in_its_own_interval"] = (
+        frontend.selection_verified(roman, [roman_select], "before_exit") and
+        not frontend.selection_verified(roman, [dict(roman_select, requested_at=19.9)], "before_exit"))
+    for key, bad in [("source_before_exit", source_id), ("client_source", "abc"), ("active_context_source", "abc")]:
+        incomplete = dict(client, roman_field_exit=dict(roman, **{key: bad}))
+        checks["reject_roman_exit_" + key] = not frontend.evidence_passed(preflight, runtime, incomplete, source_id, idle)
     checks["complete_automatic_contract_accepted"] = frontend.evidence_passed(preflight, runtime, client, source_id, idle)
     checks["diagnostic_cannot_qualify"] = not frontend.evidence_passed(preflight, runtime, client, source_id, idle, diagnostic=True)
     for key in ["same_field_yielded", "excluded_abc_preserved", "return_same_field_yielded", "source_restored",

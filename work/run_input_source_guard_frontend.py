@@ -233,13 +233,23 @@ def stop_app(app):
 
 def evidence_passed(preflight, runtime, client, source, idle=None, diagnostic=False):
     return (not diagnostic and guard_build.automatic_commit_valid(client, source) and guard_build.idle_evidence_valid(idle) and
+            guard_build.background_secure_restore_valid(client, source) and
             preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
             client.get("status") == "completed" and client.get("application_switch_verified") is True and
             client.get("same_field_yielded") is True and client.get("excluded_abc_preserved") is True and
             client.get("return_same_field_yielded") is True and client.get("source_restored") is True and
-            client.get("return_source_restored") is True and client.get("roman_field_forced_abc") is True and
-            client.get("roman_field_exit_restored") is True)
+            client.get("return_source_restored") is True and guard_build.roman_exit_valid(client, source))
+
+
+def selection_verified(sample, events, start_key):
+    start, end = sample[start_key], sample["after_restore"]
+    return isinstance(events, list) and any(
+        isinstance(event, dict) and event.get("event") == "tis_select" and type(event.get("osstatus")) is int and
+        event["osstatus"] == 0 and event.get("focus_pid") == sample["fixture_pid"] and
+        event.get("secure_test_owner_pid") == sample.get("holder_pid") and
+        type(event.get("requested_at")) in (int, float) and start <= event["requested_at"] <= end
+        for event in events)
 
 
 def run(session, pending_only=False, trace_input_method=False, manual=False):
@@ -394,6 +404,15 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
                 raise ValueError("Trace belongs to another helper, run or phase")
             result["guard_trace"] = {key: value for key, value in trace.items() if key != "events"}
             result["guard_trace"]["path"] = str(trace_path)
+            if result.get("passed") is True:
+                client = result["client"]
+                events = trace.get("events")
+                background = selection_verified(client["background_secure_input"], events, "before_abc")
+                roman = selection_verified(client["roman_field_exit"], events, "before_exit")
+                result.update(background_secure_selection_verified=background, roman_exit_selection_verified=roman,
+                              background_secure_chinese_evidence="独立实体键盘记录 secure-realkey-result.log（2026-12-06，正式环境，Chrome 后台占用时上屏“美国”）。本轮 HT 仅核对换回。")
+                if not background or not roman:
+                    result.update(status="failed_secure_owner_selection" if not background else "failed_roman_exit_selection", passed=False)
         except (OSError, ValueError) as error:
             result["guard_trace_error"] = str(error)
             if result.get("passed") is True:

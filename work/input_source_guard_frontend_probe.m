@@ -35,6 +35,7 @@ static void Write(NSString *name, NSDictionary *value) {
 @property NSTextView *text;
 @property NSMutableDictionary *report;
 @property NSRunningApplication *outside;
+@property BOOL holdsSecureInput;
 @property BOOL finished;
 @property NSUInteger generation;
 @property NSTimeInterval started;
@@ -47,6 +48,15 @@ static void Write(NSString *name, NSDictionary *value) {
 - (BOOL)focused {
     return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==getpid() && self.window.isKeyWindow;
 }
+- (BOOL)releaseSecureInput {
+    if (!self.holdsSecureInput) return YES;
+    if (DisableSecureEventInput() != noErr) return NO;
+    self.holdsSecureInput = NO;
+    return YES;
+}
+- (void)applicationWillTerminate:(NSNotification *)note {
+    [self releaseSecureInput];
+}
 - (void)finish:(NSString *)status {
     if (self.finished) return;
     self.finished=YES;
@@ -58,6 +68,7 @@ static void Write(NSString *name, NSDictionary *value) {
     self.report[@"status"]=status;
     self.report[@"passed"]=([status isEqual:@"completed"] && [self.report[@"application_switch_verified"] boolValue])?@YES:@NO;
     if ([Role isEqual:@"outside"]) {
+        [self releaseSecureInput];
         Write(@"outside.json",self.report);
         return;
     }
@@ -160,7 +171,7 @@ static void Write(NSString *name, NSDictionary *value) {
             if (![self fieldUsesTarget]) { [self finish:@"interrupted_after_restore"]; return; }
             if (returning) {
                 self.report[@"application_switch_verified"]=@([self.report[@"excluded_abc_preserved"] boolValue]);
-                [self romanField];
+                [self recoverWithBackgroundHolder];
                 return;
             }
             self.report[@"active_context_source"] = self.text.inputContext.selectedKeyboardInputSource;
@@ -176,10 +187,10 @@ static void Write(NSString *name, NSDictionary *value) {
     [self.window makeFirstResponder:next];
     return next;
 }
-- (void)handBackFocus {
-    self.report[@"status"] = @"ready_for_focus_handoff";
-    self.report[@"outside_pid"] = @(getpid());
-    Write(@"outside.json", self.report);
+- (void)holdSecureInput {
+    if (![self focused] || EnableSecureEventInput() != noErr) { [self finish:@"secure_input_enable_failed"]; return; }
+    self.holdsSecureInput = YES;
+    Write(@"outside.json", @{@"status": @"holding_secure_input", @"holder_pid": @(getpid()), @"excluded_abc_preserved": @YES});
     [self waitFor:^BOOL { return ![self focused] || Read(@"return-focus.json") != nil; }
           deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
         NSRunningApplication *fixture = [NSRunningApplication runningApplicationWithProcessIdentifier:
@@ -194,8 +205,65 @@ static void Write(NSString *name, NSDictionary *value) {
         configuration.allowsRunningApplicationSubstitution = NO;
         [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:^(NSRunningApplication *app, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self finish:(error || app.processIdentifier != fixture.processIdentifier) ? @"fixture_reopen_failed" : @"outside_completed"];
+                if (error || app.processIdentifier != fixture.processIdentifier) [self finish:@"fixture_reopen_failed"];
             });
+        }];
+    }];
+    [self waitFor:^BOOL { return Read(@"secure-release.json") != nil; }
+          deadline:NSProcessInfo.processInfo.systemUptime+40 next:^{
+        BOOL released = [self releaseSecureInput];
+        Write(@"secure-released.json", @{@"released": @(released), @"holder_pid": @(getpid())});
+        [self finish:released ? @"outside_completed" : @"secure_input_release_failed"];
+    }];
+}
+- (void)recoverWithBackgroundHolder {
+    if (![self fieldUsesTarget] || self.outside.terminated) { [self finish:@"secure_fixture_interrupted"]; return; }
+    [self replaceField];
+    [self waitFor:^BOOL { return ![self focused] || [self fieldUsesTarget]; }
+          deadline:NSProcessInfo.processInfo.systemUptime+2 next:^{
+        if (![self fieldUsesTarget] || !IsSecureEventInputEnabled()) { [self finish:@"secure_fixture_not_ready"]; return; }
+        // 新框取得焦点时 AppKit 可能先切到 ABC。该框自动换回后，须等过 15 秒同框让步期再主动切源。
+        NSTimeInterval observedAt = NSProcessInfo.processInfo.systemUptime;
+        [self waitFor:^BOOL {
+            return ![self fieldUsesTarget] || self.outside.terminated || !IsSecureEventInputEnabled() ||
+                   NSProcessInfo.processInfo.systemUptime >= observedAt + 15.5;
+        } deadline:observedAt+17 next:^{
+            if (![self fieldUsesTarget] || self.outside.terminated || !IsSecureEventInputEnabled() ||
+                self.text.string.length || self.text.hasMarkedText) {
+                [self finish:@"secure_fixture_interrupted"]; return;
+            }
+            [self verifyBackgroundRestoreAfter:observedAt];
+        }];
+    }];
+}
+- (void)verifyBackgroundRestoreAfter:(NSTimeInterval)observedAt {
+    NSMutableDictionary *sample = [@{@"holder_pid": @(self.outside.processIdentifier), @"fixture_pid": @(getpid()),
+                                     @"target_observed_at": @(observedAt), @"before_abc": @(NSProcessInfo.processInfo.systemUptime)} mutableCopy];
+    self.report[@"background_secure_input"] = sample;
+    if (![self select:@"com.apple.keylayout.ABC"]) return;
+    [self waitFor:^BOOL { return ![self focused] || [self fieldUsesTarget]; }
+          deadline:NSProcessInfo.processInfo.systemUptime+4 next:^{
+        if (![self fieldUsesTarget] || self.text.string.length || self.text.hasMarkedText) {
+            [self finish:@"secure_restore_interrupted"]; return;
+        }
+        sample[@"after_restore"] = @(NSProcessInfo.processInfo.systemUptime);
+        [self later:0.8 action:^{
+            if (![self fieldUsesTarget] || self.text.string.length || self.text.hasMarkedText) {
+                [self finish:@"secure_restore_not_stable"]; return;
+            }
+            sample[@"active_context_source"] = self.text.inputContext.selectedKeyboardInputSource;
+            sample[@"client_source"] = CurrentSource();
+            if (!IsSecureEventInputEnabled() || self.outside.terminated) { [self finish:@"secure_input_lost"]; return; }
+            Write(@"secure-release.json", @{});
+            [self waitFor:^BOOL { return Read(@"secure-released.json") != nil; }
+                  deadline:NSProcessInfo.processInfo.systemUptime+2 next:^{
+                NSDictionary *ack = Read(@"secure-released.json");
+                if (![ack[@"released"] boolValue] || ![ack[@"holder_pid"] isEqual:sample[@"holder_pid"]]) {
+                    [self finish:@"secure_release_unconfirmed"]; return;
+                }
+                sample[@"released"] = @YES;
+                [self romanField];
+            }];
         }];
     }];
 }
@@ -211,23 +279,39 @@ static void Write(NSString *name, NSDictionary *value) {
         [self watchRoman:NSProcessInfo.processInfo.systemUptime+1.5 seen:[NSMutableArray arrayWithObject:CurrentSource()]];
     }];
 }
-// 在只允许英文的输入框里停 1.5 秒，记录输入源变化，看辅助程序是否与系统来回抢。
 - (void)watchRoman:(NSTimeInterval)deadline seen:(NSMutableArray *)seen {
-    NSString *now=CurrentSource();
+    if (![self focused] || self.window.firstResponder != self.text ||
+        NSTextInputContext.currentInputContext != self.text.inputContext) {
+        [self finish:@"interrupted_in_roman_field"]; return;
+    }
+    NSString *now = CurrentSource();
     if (![now isEqual:seen.lastObject]) [seen addObject:now];
-    if (NSProcessInfo.processInfo.systemUptime<deadline) {
-        [self later:0.05 action:^{[self watchRoman:deadline seen:seen];}];
+    if (NSProcessInfo.processInfo.systemUptime < deadline) {
+        [self later:0.05 action:^{ [self watchRoman:deadline seen:seen]; }];
         return;
     }
-    self.report[@"roman_field_source_changes"]=seen;
-    if (![self focused]) { [self finish:@"interrupted_in_roman_field"]; return; }
-    [self replaceField];
-    [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
-          deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
-        self.report[@"roman_field_exit_restored"]=@YES;
-        [self later:0.8 action:^{
-            if (![self focused] || ![CurrentSource() isEqual:Target]) { [self finish:@"restore_not_stable"]; return; }
-            [self finish:@"completed"];
+    self.report[@"roman_field_source_changes"] = seen;
+    // AppKit 允许框内先换回 HT。模拟受限控件再次要求 ABC，再观察同框让步与离框恢复。
+    if ([now isEqual:Target] && ![self select:@"com.apple.keylayout.ABC"]) return;
+    [self observeABC:NSProcessInfo.processInfo.systemUptime+0.8 next:^{
+        if (self.window.firstResponder != self.text || NSTextInputContext.currentInputContext != self.text.inputContext) {
+            [self finish:@"interrupted_in_roman_field"]; return;
+        }
+        NSMutableDictionary *sample = [@{@"source_before_exit": CurrentSource(), @"fixture_pid": @(getpid()),
+                                          @"before_exit": @(NSProcessInfo.processInfo.systemUptime)} mutableCopy];
+        self.report[@"roman_field_exit"] = sample;
+        [self replaceField];
+        [self waitFor:^BOOL { return ![self focused] || [self fieldUsesTarget]; }
+              deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
+            if (![self fieldUsesTarget]) { [self finish:@"interrupted_after_roman_exit"]; return; }
+            sample[@"after_restore"] = @(NSProcessInfo.processInfo.systemUptime);
+            [self later:0.8 action:^{
+                if (![self fieldUsesTarget]) { [self finish:@"roman_exit_restore_not_stable"]; return; }
+                sample[@"client_source"] = CurrentSource();
+                sample[@"active_context_source"] = self.text.inputContext.selectedKeyboardInputSource;
+                self.report[@"roman_field_exit_restored"] = @YES;
+                [self finish:@"completed"];
+            }];
         }];
     }];
 }
@@ -254,7 +338,7 @@ static void Write(NSString *name, NSDictionary *value) {
             [self waitFor:^BOOL {return Read(@"outside.json")!=nil;}
                   deadline:NSProcessInfo.processInfo.systemUptime+5 next:^{
                 NSDictionary *outside=Read(@"outside.json");
-                if (![outside[@"status"] isEqual:@"ready_for_focus_handoff"] || ![outside[@"outside_pid"] isEqual:@(app.processIdentifier)] ||
+                if (![outside[@"status"] isEqual:@"holding_secure_input"] || ![outside[@"holder_pid"] isEqual:@(app.processIdentifier)] ||
                     ![outside[@"excluded_abc_preserved"] boolValue] || NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=app.processIdentifier) {
                     [self finish:@"outside_check_failed_or_interrupted"]; return;
                 }
@@ -350,7 +434,7 @@ static void Write(NSString *name, NSDictionary *value) {
             if (![self select:@"com.apple.keylayout.ABC"]) return;
             [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
                 self.report[@"excluded_abc_preserved"]=@YES;
-                [self handBackFocus];
+                [self holdSecureInput];
             }];
         } else if (Manual && ![self focused]) {
             // 手动模式下窗口可能抢不到前台，等人点进窗口再开始。
