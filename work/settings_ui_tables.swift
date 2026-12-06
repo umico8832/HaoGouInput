@@ -3,6 +3,31 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
+func presentApplicationPicker(onSelection: @escaping ([URL]) -> Void) {
+    guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
+          window.attachedSheet == nil else { return }
+    let screen = window.screen
+    let origin = window.frame.origin
+    var dragged = false
+    let observer = NotificationCenter.default.addObserver(forName: NSWindow.willMoveNotification, object: window, queue: .main) { _ in
+        if NSEvent.pressedMouseButtons & 1 != 0 { dragged = true }
+    }
+    let panel = NSOpenPanel()
+    panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    panel.allowedContentTypes = [.applicationBundle]
+    panel.allowsMultipleSelection = true
+    panel.canChooseDirectories = false
+    panel.beginSheetModal(for: window) { response in
+        NotificationCenter.default.removeObserver(observer)
+        // 靠近屏幕边缘时，AppKit 会平移母窗口给较宽的选择器让位。
+        if !dragged, window.screen == screen, window.frame.origin != origin {
+            window.setFrameOrigin(origin)
+        }
+        if response == .OK { onSelection(panel.urls) }
+    }
+}
+
+@MainActor
 extension SettingsModel {
     func reloadApplications() {
         applicationRules = backend.applicationRules()
@@ -21,17 +46,9 @@ extension SettingsModel {
     }
 
     func chooseApplications() {
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
-              window.attachedSheet == nil else { return }
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let self else { return }
-            self.backend.addApplicationURLs(panel.urls)
-            self.reloadApplications()
+        presentApplicationPicker { [weak self] urls in
+            self?.backend.addApplicationURLs(urls)
+            self?.reloadApplications()
         }
     }
 

@@ -296,7 +296,12 @@ static void Alert(id self,SEL selector,NSWindow *parent,void (^completion)(NSMod
 static void PickerSheet(id self,SEL selector,NSWindow *parent,void (^completion)(NSModalResponse)) {
     RequireLifecycle([parent.identifier isEqual:@"HaoGouSettingsUI"],@"application picker targets the settings host");
     if (getenv("HAOGOU_LIFECYCLE_PRESENT")) ((void(*)(id,SEL,id,id))OriginalPicker)(self,selector,parent,completion);
-    else if (completion) completion(NSModalResponseCancel);
+    else if (completion) {
+        NSRect original=parent.frame;
+        [parent setFrameOrigin:NSMakePoint(NSMinX(original)-30,NSMinY(original))];
+        completion(NSModalResponseCancel);
+        RequireLifecycle(NSEqualRects(parent.frame,original),@"application picker restores the host position after automatic displacement");
+    }
     [Sheets addObject:@{@"kind":@"applicationPicker",@"parent":parent.identifier,@"request":@YES,@"attached":@(parent.attachedSheet!=nil)}];
 }
 extern "C" void HaoGouLifecycleRestoreFocus(void) {

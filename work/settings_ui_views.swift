@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 // 浅色深色跟随系统。设置都用系统分组表单；只有表格和统计这类表单画不了的才自绘卡片（D7）。
 // 自绘卡片照系统分组表单取色：卡片底色、行间细线、圆角都与表单一致，不加描边。
@@ -560,16 +559,8 @@ private struct GuardPage: View {
     }
 
     private func chooseApplications() {
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
-              window.attachedSheet == nil else { return }
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.beginSheetModal(for: window) { response in
-            guard response == .OK else { return }
-            for url in panel.urls { client.add(appURL: url) }
+        presentApplicationPicker { urls in
+            for url in urls { client.add(appURL: url) }
         }
     }
 }
