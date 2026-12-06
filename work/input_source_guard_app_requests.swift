@@ -63,8 +63,10 @@ final class GuardAppRequests {
             "enabled": model.configuration.enabled, "paused": model.runtimePaused(), "running": model.runtimeRunning(),
             "accessibilityGranted": granted, "excluded": model.configuration.excluded]
         if let miss = model.lastMiss() {
-            state["lastMiss"] = ["appName": GuardSettingsModel.appName(miss.applicationID),
-                                 "reason": GuardSettingsModel.reason(miss), "date": miss.date] as [String: Any]
+            var payload: [String: Any] = ["appName": GuardSettingsModel.appName(miss.applicationID),
+                                          "reason": GuardSettingsModel.reason(miss), "date": miss.date]
+            payload["detail"] = GuardSettingsModel.detail(miss)
+            state["lastMiss"] = payload
         }
         state["readError"] = model.readError
         return state

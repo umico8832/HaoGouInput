@@ -41,16 +41,22 @@ final class GuardSettingsModel {
         switch miss.reason {
         case .excluded: reason = "在不自动换回的应用里"
         case .secure: reason = "密码框或安全输入"
-        case .unrecognized(let role): reason = "认不出是输入框" + (role.map { "（\($0)）" } ?? "")
+        case .unrecognized: reason = "不是普通输入框"
         case .recentlyRestored: reason = "同一输入框刚换回过，15 秒内让步"
         case .rateLimited: reason = "短时间内切换太频繁"
         case .targetUnavailable: reason = "好狗输入法未启用"
-        case .verificationFailed: reason = "执行前焦点或输入源已变化"
+        case .verificationFailed: reason = "换回前焦点或输入法又变了"
         case .selectionFailed: reason = "系统拒绝切换"
         case .untrusted: reason = "没有辅助功能权限"
         case .unreadable: reason = "读不到当前输入框"
         }
         return reason
+    }
+
+    // 辅助功能角色是排查用的技术信息，不放进原因正文，设置页作为悬停提示显示。
+    static func detail(_ miss: GuardMiss) -> String? {
+        if case .unrecognized(let role?) = miss.reason { return "辅助功能角色：\(role)" }
+        return nil
     }
 
     static func appName(_ id: String?) -> String {

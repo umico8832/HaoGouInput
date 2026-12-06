@@ -6,6 +6,7 @@ final class SettingsGuardClient: ObservableObject {
     struct Miss: Equatable {
         let appName: String
         let reason: String
+        let detail: String?
         let date: Date
     }
 
@@ -165,7 +166,7 @@ final class SettingsGuardClient: ObservableObject {
             if excluded.map(\.bundleID) != ids { excluded = ids.map(ExcludedApp.init) }
             if let miss = info["lastMiss"] as? [String: Any], let name = miss["appName"] as? String,
                let reason = miss["reason"] as? String, let date = miss["date"] as? Date {
-                lastMiss = Miss(appName: name, reason: reason, date: date)
+                lastMiss = Miss(appName: name, reason: reason, detail: miss["detail"] as? String, date: date)
             } else { lastMiss = nil }
             readError = info["readError"] as? String
             loaded = true

@@ -16,7 +16,7 @@ func attachGuardControlFixture(model: GuardSettingsModel, context: GuardRuntimeC
     model.runtimeRunning = { runtime != nil }
     model.runtimePaused = { runtime?.paused ?? false }
     model.onPause = { runtime?.togglePause() ?? false }
-    let miss = GuardMiss(reason: .secure, applicationID: nil, date: Date())
+    let miss = GuardMiss(reason: .unrecognized("AXOutline"), applicationID: nil, date: Date())
     model.lastMiss = { runtime?.paused == true ? miss : nil }
 }
 #else
@@ -82,7 +82,8 @@ public func runGuardControlTest(_ sandboxed: Bool) {
                 client.pause()
                 try await until("pause_and_push", { client.paused && observer.paused && client.enabled && observer.running })
                 try require("miss_payload", observer.lastMiss?.appName == "未知应用" &&
-                    observer.lastMiss?.reason == "密码框或安全输入" && observer.lastMiss?.date == client.lastMiss?.date)
+                    observer.lastMiss?.reason == "不是普通输入框" && observer.lastMiss?.detail == "辅助功能角色：AXOutline" &&
+                    observer.lastMiss?.date == client.lastMiss?.date)
                 try require("helper_reports_permission", observer.accessibilityGranted)
                 client.pause()
             } else {

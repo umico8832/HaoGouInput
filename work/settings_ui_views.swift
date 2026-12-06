@@ -503,6 +503,7 @@ private struct GuardPage: View {
                         Text("\(miss.appName) · \(miss.reason) · \(Self.timeFormat.string(from: miss.date))")
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .help(miss.detail ?? "")
                     }
                 }
             } footer: {
