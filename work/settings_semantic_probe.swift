@@ -120,7 +120,14 @@ private final class SettingsSemanticProbe {
         try await wait("search target is visible in the page viewport") {
             content.layoutSubtreeIfNeeded()
             guard let anchor = controller.model.rowAnchors.object(forKey: target as NSString),
-                  anchor.window === controller.window else { return false }
+                  anchor.window === controller.window else {
+                let anchor = controller.model.rowAnchors.object(forKey: target as NSString)
+                self.report[geometryKey + "_anchor"] = anchor == nil ? "missing" : anchor?.window == nil ? "detached" : "other window"
+                if page == .apps {
+                    self.report[geometryKey + "_rules"] = controller.model.applicationRules.map { ["scope": $0.scope, "editable": $0.editable] }
+                }
+                return false
+            }
             let rect = anchor.convert(anchor.bounds, to: content)
             let visible = rect.intersection(content.bounds)
             self.report[geometryKey + "_geometry"] = ["target": NSStringFromRect(rect), "viewport": NSStringFromRect(content.bounds)]
@@ -202,7 +209,7 @@ private final class SettingsSemanticProbe {
             try await searchAndOpen("记录新词", page: .pinyin, rowID: "smart.newWord", controller: controller)
         }
         await check("search_general") {
-            try await searchAndOpen("状态栏不透明度", page: .general, rowID: "desktop.opacity", controller: controller)
+            try await searchAndOpen("字数前显示图标", page: .general, rowID: "menubar.countIcon", controller: controller)
         }
         await check("search_application_table") {
             try await searchAndOpen("按应用调整", page: .apps, rowID: "按应用调整", controller: controller)
@@ -237,9 +244,9 @@ private final class SettingsSemanticProbe {
 
     func collapsedRows(_ controller: SettingsWindowController) async throws {
         let model = controller.model
-        guard let row = SettingsCatalog.sections(.general).flatMap(\.rows).first(where: { $0.key == "desktop.opacity" }),
+        guard let row = SettingsCatalog.sections(.general).flatMap(\.rows).first(where: { $0.key == "menubar.countIcon" }),
               let parent = row.parent, let original = model.state(parent.key)?.value else {
-            throw SettingsProbeFailure(description: "status bar opacity depends on the status bar switch")
+            throw SettingsProbeFailure(description: "count icon row depends on the menu bar count switch")
         }
         defer { model.backend.setSettingValue(original, forKey: parent.key); model.reload() }
         for value in [0, 1] {
@@ -287,10 +294,40 @@ private final class SettingsSemanticProbe {
                     "SwiftUI model receives history and installation date")
         try require(!model.statistics.saveFailed, "initial snapshot has no save failure")
         let stats = model.statistics
+        let calendar = StatisticsCalendar.calendar
         let month = String(stats.todayKey.prefix(8))
         let expectedMonth = stats.daily.filter { $0.key.hasPrefix(month) && $0.key <= stats.todayKey }.values.reduce(0, +)
-        try require(stats.monthTotal == expectedMonth && stats.monthAverage == expectedMonth / StatisticsCalendar.calendar.component(.day, from: Date()),
+        guard let firstKey = stats.daily.filter({ $0.value > 0 && $0.key <= stats.todayKey }).keys.min(),
+              let installed = stats.installed, let total = stats.total else {
+            throw SettingsProbeFailure(description: "synthetic statistics have recorded days, installation date and total")
+        }
+        // 独立按自然日重算：首尾都算，第一个有记录的月从第一天有字数的日子算起，当月算到今天。
+        func monthDays(_ key: String) -> Int {
+            let first = key == String(firstKey.prefix(7)) ? Int(firstKey.suffix(2))! : 1
+            let last = key == String(stats.todayKey.prefix(7)) ? calendar.component(.day, from: Date())
+                : calendar.range(of: .day, in: .month, for: StatisticsCalendar.dayFormat.date(from: key + "-01")!)!.count
+            return last - first + 1
+        }
+        try require(stats.monthTotal == expectedMonth && stats.monthAverage == expectedMonth / monthDays(String(month.prefix(7))),
                     "month total and daily average use current month")
+        let since = calendar.startOfDay(for: min(StatisticsCalendar.dayFormat.date(from: firstKey)!, installed))
+        let countedDays = calendar.dateComponents([.day], from: since, to: calendar.startOfDay(for: Date())).day! + 1
+        try require(stats.totalAverage == total / countedDays, "cumulative daily average counts calendar days since installation or first record")
+        var monthKey = String(firstKey.prefix(7))
+        var checkedMonths: [String] = []
+        while monthKey <= String(stats.todayKey.prefix(7)) {
+            let monthTotal = stats.daily.filter { $0.key.hasPrefix(monthKey + "-") && $0.key <= stats.todayKey }.values.reduce(0, +)
+            guard let summary = stats.monthSummary(monthKey), summary.total == monthTotal, summary.average == monthTotal / monthDays(monthKey) else {
+                throw SettingsProbeFailure(description: "month summary for \(monthKey) uses the recorded days of that month")
+            }
+            checkedMonths.append(monthKey)
+            let next = calendar.date(byAdding: .month, value: 1, to: StatisticsCalendar.dayFormat.date(from: monthKey + "-01")!)!
+            monthKey = String(StatisticsCalendar.key(next).prefix(7))
+        }
+        let beforeFirst = calendar.date(byAdding: .month, value: -1, to: StatisticsCalendar.dayFormat.date(from: String(firstKey.prefix(7)) + "-01")!)!
+        try require(stats.monthSummary(String(StatisticsCalendar.key(beforeFirst).prefix(7))) == nil && stats.monthSummary(monthKey) == nil,
+                    "months before the first record and after this month have no summary")
+        report["month_summaries_and_cumulative_average"] = ["months": checkedMonths.count, "first": firstKey]
         try require(stats.streak == 8, "streak stops at the first missing synthetic day")
         try require(stats.busiestDay?.count == stats.daily.values.max(), "busiest day uses daily history")
         report["snapshot_totals_history_and_derived_statistics"] = true
@@ -327,55 +364,90 @@ private final class SettingsSemanticProbe {
             }
         }
         let viewportWidth = content.bounds.width - 40
+        try require(stats.pastYears.allSatisfy { $0 < calendar.component(.year, from: Date()) }, "past years exclude the current year")
+        let scale = HeatmapScale(Array(1...100))
+        try require(scale.level(nil) == 0 && scale.level(0) == 0 && scale.level(Int(scale.full)) == 4
+                    && scale.level(Int(scale.full * 0.6)) == 3 && scale.level(Int(scale.full * 0.3)) == 2 && scale.level(1) == 1,
+                    "heatmap levels follow the 95th percentile of recorded days")
+        try require(HeatmapReveal.progress(0, column: 0, row: 0) == 0 && HeatmapReveal.progress(HeatmapReveal.total, column: 52, row: 6) == 1,
+                    "reveal animation starts empty and ends fully drawn")
+        report["heatmap_levels_and_reveal"] = true
+        let ranges = [HeatmapRange.recent] + stats.pastYears.map(HeatmapRange.year)
         for width in [viewportWidth, viewportWidth + 140] {
-            for year in stats.years {
-                model.statisticsYear = year
-                model.hoveredDay = stats.todayKey
-                let grid = HeatmapGrid(year: year, width: width - 32)
-                let expectedDays = StatisticsCalendar.calendar.range(of: .day, in: .year,
-                    for: StatisticsCalendar.calendar.date(from: DateComponents(year: year, month: 1, day: 1))!)!.count
+            let gridWidth = width - 32
+            for range in ranges {
+                let grid = HeatmapGrid(range: range, width: gridWidth)
+                let name: String, expectedDays: Int
+                switch range {
+                case .recent:
+                    name = "recent"
+                    expectedDays = 52 * 7 + HeatmapGrid.weekday(Date()) + 1
+                    try require(grid.days.last?.key == stats.todayKey && grid.days.first?.row == 0 && grid.columns == 53,
+                                "recent range ends today and starts on the Monday 52 weeks before this week")
+                case .year(let year):
+                    name = String(year)
+                    expectedDays = calendar.range(of: .day, in: .year, for: calendar.date(from: DateComponents(year: year, month: 1, day: 1))!)!.count
+                }
                 try require(grid.days.count == expectedDays && Set(grid.days.map(\.key)).count == expectedDays,
-                            "SwiftUI grid contains every calendar day exactly once")
+                            "SwiftUI grid contains every day of the range exactly once")
+                try require(grid.gap >= 2 && grid.gap <= 3, "cell gap stays between 2 and 3 points")
                 for day in grid.days {
                     let rect = grid.rect(day)
                     try require(grid.day(at: CGPoint(x: rect.midX, y: rect.midY))?.key == day.key,
                                 "SwiftUI heatmap cell center resolves to its date")
-                    try require(rect.maxX <= width - 32 + 1 && rect.maxY <= grid.height,
+                    try require(rect.minX >= 0 && rect.maxX <= gridWidth + 1 && rect.maxY <= grid.gridHeight,
                                 "SwiftUI heatmap cells fit the rendered bounds")
                 }
-                try require(grid.day(at: .zero) == nil, "heatmap labels do not resolve to dates")
-                model.heatmapWidth = width - 32
-                for scheme in [ColorScheme.light, .dark] {
-                    let renderer = ImageRenderer(content: ActivityHeatmap(model: model, year: year).frame(width: width - 32)
-                        .environment(\.colorScheme, scheme))
-                    renderer.scale = 1
-                    guard let image = renderer.cgImage else { throw SettingsProbeFailure(description: "SwiftUI statistics renders offscreen") }
-                    let bitmap = NSBitmapImageRep(cgImage: image)
-                    var bluePixels = 0
-                    for y in 0..<bitmap.pixelsHigh {
-                        for x in 0..<bitmap.pixelsWide {
-                            if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                               color.alphaComponent > 0.1, color.blueComponent > color.redComponent + 0.12,
-                               color.blueComponent > color.greenComponent + 0.05 { bluePixels += 1 }
+                try require(!grid.labels.isEmpty, "month labels are drawn")
+                for (index, label) in grid.labels.enumerated() {
+                    try require(label.rect.minX >= 0 && label.rect.maxX <= gridWidth + 1 && label.rect.minY >= grid.gridHeight
+                                && label.rect.maxY <= grid.height + 0.5, "month labels sit below the cells inside the card")
+                    try require(index == 0 || grid.labels[index - 1].rect.maxX + 4 <= label.rect.minX, "month labels do not overlap")
+                    try require(grid.month(at: CGPoint(x: label.rect.midX, y: label.rect.midY))?.key == label.month.key,
+                                "month label resolves to its month")
+                }
+                try require(grid.day(at: CGPoint(x: 1, y: grid.gridHeight + 3)) == nil, "month label row does not resolve to dates")
+                model.heatmapWidth = gridWidth
+                let hovers: [(String, String?, String?)] = range == .recent
+                    ? [("day", stats.todayKey, nil), ("month", nil, grid.labels.last?.month.key)] : [("day", stats.todayKey, nil)]
+                for (hover, day, month) in hovers {
+                    model.hoveredDay = day
+                    model.hoveredMonth = month
+                    for scheme in [ColorScheme.light, .dark] {
+                        try await wait("heatmap reveal animation finishes before capture") { model.heatmapRevealStart == nil }
+                        let renderer = ImageRenderer(content: ActivityHeatmap(model: model, range: range).frame(width: gridWidth)
+                            .environment(\.colorScheme, scheme))
+                        renderer.scale = 2
+                        guard let image = renderer.cgImage else { throw SettingsProbeFailure(description: "SwiftUI statistics renders offscreen") }
+                        let bitmap = NSBitmapImageRep(cgImage: image)
+                        var bluePixels = 0
+                        for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
+                            for x in stride(from: 0, to: bitmap.pixelsWide, by: 2) {
+                                if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                                   color.alphaComponent > 0.1, color.blueComponent > color.redComponent + 0.12,
+                                   color.blueComponent > color.greenComponent + 0.05 { bluePixels += 1 }
+                            }
                         }
+                        try require(bluePixels > 20, "SwiftUI renderer paints populated heatmap cells")
+                        guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                            throw SettingsProbeFailure(description: "SwiftUI statistics PNG encodes")
+                        }
+                        let schemeName = scheme == .dark ? "dark" : "light"
+                        let path = URL(fileURLWithPath: directory)
+                            .appendingPathComponent("statistics-new-heatmap-\(Int(width))-\(name)-\(hover)-\(schemeName).png")
+                        try png.write(to: path)
+                        captures.append(["path": path.path, "width": image.width, "height": image.height, "range": name,
+                                         "hover": hover, "scheme": schemeName, "blue_pixels": bluePixels])
                     }
-                    try require(bluePixels > 20, "SwiftUI renderer paints populated heatmap cells")
-                    guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                        throw SettingsProbeFailure(description: "SwiftUI statistics PNG encodes")
-                    }
-                    let name = scheme == .dark ? "dark" : "light"
-                    let path = URL(fileURLWithPath: directory).appendingPathComponent("statistics-new-heatmap-\(Int(width))-\(year)-\(name).png")
-                    try png.write(to: path)
-                    captures.append(["path": path.path, "width": image.width, "height": image.height, "year": year,
-                                     "scheme": name, "blue_pixels": bluePixels])
                 }
             }
         }
+        model.hoveredMonth = nil
         model.hoveredDay = nil
         report["fixed_viewport_layout"] = true
         report["swiftui_heatmap_captures"] = captures
         report["calendar_cells_and_hover_hit_testing"] = true
-        report["limitations"] = ["Offscreen heatmap rendering, grid hit testing and model hover state; physical hover and keyboard shortcuts require L2"]
+        report["limitations"] = ["Offscreen heatmap rendering, grid hit testing, model hover state and reveal timing math; physical hover, the running animation and keyboard shortcuts require L2"]
         report["interface"] = "new"
     }
 
@@ -438,30 +510,53 @@ private final class SettingsSemanticProbe {
         try await wait("application rules load") { model.applicationRules.count == 3 }
         try require(model.applicationRules.map(\.supportsAll) == [true, false, false], "scope choices match native capabilities")
         guard let root = controller.window?.contentView else { throw SettingsProbeFailure(description: "window content") }
-        try await wait("application table mounts") {
-            root.layoutSubtreeIfNeeded()
-            return self.views(root).contains { $0.identifier?.rawValue == "HaoGouApplicationsTable" }
-        }
-        let appTable = views(root).compactMap { $0 as? NSTableView }.first { $0.identifier?.rawValue == "HaoGouApplicationsTable" }!
-        try require(appTable.numberOfColumns == 4, "merged table has application and three rules")
+        let originalScopes = model.applicationRules.map(\.scope)
         model.backend.addApplicationURLs([URL(fileURLWithPath: "/System/Applications/Notes.app")])
         model.reloadApplications()
-        func checkRuleColumn(scope: Int, enabled: Bool) async throws {
-            model.setScope(scope, column: 0)
-            try await wait("rule column updates for scope \(scope)") {
-                root.layoutSubtreeIfNeeded()
-                guard model.applicationRules[0].scope == scope,
-                      let row = model.applications.firstIndex(where: { $0.identifier == "com.apple.Notes" }),
-                      let view = appTable.view(atColumn: 1, row: row, makeIfNecessary: true),
-                      let button = self.views(view).compactMap({ $0 as? NSButton }).first else { return false }
-                return button.isEnabled == enabled
-                    && (appTable.headerView as? PlainTableHeaderView)?.dimmedColumns.contains(1) == !enabled
+        func applicationTable() -> NSTableView? {
+            root.layoutSubtreeIfNeeded()
+            return self.views(root).compactMap { $0 as? NSTableView }
+                .first { $0.identifier?.rawValue == "HaoGouApplicationsTable" && $0.window != nil }
+        }
+        // 表里只给设为“仅表中勾选的应用”的规则列，都没有时不显示表格。
+        func checkColumns(_ scopes: [Int]) async throws {
+            for (column, scope) in scopes.enumerated() where model.applicationRules[column].scope != scope { model.setScope(scope, column: column) }
+            let expected = ["0"] + scopes.indices.filter { scopes[$0] == 2 }.map { String($0 + 1) }
+            try await wait("application table columns follow scopes \(scopes)") {
+                guard model.applicationRules.map(\.scope) == scopes else { return false }
+                guard let table = applicationTable() else { return expected.count == 1 }
+                guard expected.count > 1, table.tableColumns.map(\.identifier.rawValue) == expected,
+                      let row = model.visibleApplications.firstIndex(where: { $0.identifier == "com.apple.Notes" }) else { return false }
+                return (1..<expected.count).allSatisfy { column in
+                    guard let view = table.view(atColumn: column, row: row, makeIfNecessary: true),
+                          let button = self.views(view).compactMap({ $0 as? NSButton }).first else { return false }
+                    return button.isEnabled
+                }
             }
         }
-        try await checkRuleColumn(scope: 0, enabled: false)
-        try await checkRuleColumn(scope: 1, enabled: false)
-        try await checkRuleColumn(scope: 2, enabled: true)
+        try await checkColumns([2, 2, 2])
+        try await checkColumns([0, 0, 0])
+        try require(model.limitedRuleColumns.isEmpty && applicationTable() == nil, "no limited rule hides the application table")
+        try await checkColumns([1, 0, 2])
+        try await checkColumns([2, 0, 0])
+        // 预设名单里没装的应用默认收起，可以展开，名单本身不变。
+        try await checkColumns([2, 2, 2])
+        let uninstalled = model.uninstalledApplicationCount
+        try require(!model.showUninstalledApps, "uninstalled applications start collapsed")
+        try await wait("uninstalled applications are hidden by default") {
+            applicationTable()?.numberOfRows == model.applications.count - uninstalled
+        }
+        if uninstalled > 0 {
+            model.showUninstalledApps = true
+            try await wait("uninstalled applications can be shown") { applicationTable()?.numberOfRows == model.applications.count }
+            model.showUninstalledApps = false
+            try await wait("uninstalled applications collapse again") {
+                applicationTable()?.numberOfRows == model.applications.count - uninstalled
+            }
+        }
+        for (column, scope) in originalScopes.enumerated() where model.applicationRules[column].scope != scope { model.setScope(scope, column: column) }
         report["application_rule_column_follows_scope"] = true
+        report["uninstalled_applications_collapsed"] = ["uninstalled": uninstalled, "listed": model.applications.count]
         report["application_columns_and_scope_capabilities"] = true
         try await select(.phrases, in: controller)
         model.phraseQuery = "filtered-out"

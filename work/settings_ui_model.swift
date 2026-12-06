@@ -146,8 +146,6 @@ enum SettingsCatalog {
                 ]),
                 SettingSection("输入提示", [
                     SettingRow("切换中英文时提示", .menu("notice.style")),
-                    SettingRow("桌面状态栏", .toggle("desktop.bar"), detail: "可拖动的输入状态小窗"),
-                    SettingRow("状态栏不透明度", .menu("desktop.opacity"), parent: ("desktop.bar", 1)),
                 ]),
                 SettingSection("键盘", [
                     SettingRow("键盘布局", .menu("keyboard.layout")),
@@ -262,6 +260,8 @@ final class SettingsModel: ObservableObject {
     @Published var page: SettingsPage {
         didSet {
             UserDefaults.standard.set(page.rawValue, forKey: Self.pageDefaultsKey)
+            // 应用规则页按规则范围决定有没有表格，进页前先读好，第一帧不会按空规则画成没有表格的样子。
+            if page == .apps, page != oldValue { reloadApplications() }
             guard page != oldValue, !navigatingHistory else { return }
             backStack.append(oldValue)
             forwardStack.removeAll()
@@ -275,7 +275,10 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var lastBackup: Date?
     @Published var statisticsYear: Int?
     @Published var hoveredDay: String?
+    @Published var hoveredMonth: String?
     @Published var heatmapWidth: CGFloat = 560
+    // 热力图出场动画的开始时间，放完清空，平时画面不逐帧刷新。
+    @Published private(set) var heatmapRevealStart: Date?
     @Published var query = ""
     // 从搜索结果跳转时要滚动并短暂高亮的条目。
     @Published var revealedRow: String?
@@ -285,6 +288,7 @@ final class SettingsModel: ObservableObject {
     @Published var applications: [HaoGouApplicationRow] = []
     @Published var applicationError: String?
     @Published var selectedApplication: String?
+    @Published var showUninstalledApps = false
     @Published var phrases: [HaoGouPhraseRow] = []
     @Published var phraseQuery = ""
     @Published var phraseError: String?
@@ -332,6 +336,14 @@ final class SettingsModel: ObservableObject {
         statistics = StatisticsSnapshot(backend.statisticsSnapshot())
     }
 
+    func revealHeatmap() {
+        let start = Date()
+        heatmapRevealStart = start
+        DispatchQueue.main.asyncAfter(deadline: .now() + HeatmapReveal.total + 0.1) { [weak self] in
+            if self?.heatmapRevealStart == start { self?.heatmapRevealStart = nil }
+        }
+    }
+
     var canGoBack: Bool { !backStack.isEmpty }
     var canGoForward: Bool { !forwardStack.isEmpty }
 
@@ -352,7 +364,7 @@ final class SettingsModel: ObservableObject {
 
     func resumeAfterBackup(_ restored: Bool) {
         if restored {
-            states = backend.settingStates()
+            loadStates()
             message = backend.statusMessage()
             selectedApplication = nil
             applicationError = nil
@@ -371,11 +383,21 @@ final class SettingsModel: ObservableObject {
 
     func reload() {
         guard !backupPaused else { return }
-        states = backend.settingStates()
+        loadStates()
         message = backend.statusMessage()
         refreshLastBackup()
         if page == .apps { reloadApplications() }
         if page == .phrases { loadPhrases() }
+    }
+
+    // 桌面状态栏和菜单栏的功能重复，设置里不再提供；以前开着的（含重置和恢复备份后），读到时关掉。
+    // 原生开关停用时设不进去，但仍会发状态通知，再来这里就会反复重读，所以只在开关可用时关。
+    private func loadStates() {
+        states = backend.settingStates()
+        if let bar = states["desktop.bar"], bar.available, bar.enabled, bar.value == 1 {
+            backend.setSettingValue(0, forKey: "desktop.bar")
+            states = backend.settingStates()
+        }
     }
 
     func refreshLastBackup() {

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-// 浅色深色跟随系统。设置页用系统分组表单；表格页和统计页的自绘卡片取同样的颜色（D7）。
+// 浅色深色跟随系统。设置都用系统分组表单；只有表格和统计这类表单画不了的才自绘卡片（D7）。
 // 自绘卡片照系统分组表单取色：卡片底色、行间细线、圆角都与表单一致，不加描边。
 enum Palette {
     static let card = Color(nsColor: dynamic(light: NSColor(white: 0.973, alpha: 1),
@@ -190,7 +190,7 @@ struct SettingsContent: View {
     }
 }
 
-// 自绘页面的滚动容器，边距与系统分组表单一致。
+// 统计页的滚动容器，边距与系统分组表单一致。
 struct PageScroll<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -202,71 +202,6 @@ struct PageScroll<Content: View>: View {
             .padding(.horizontal, 20)
             .padding(.top, 20)
             .padding(.bottom, 24)
-        }
-    }
-}
-
-// 表格有自己的滚动区域，页面空间不足时仍能滚动到表格底栏。
-struct PageFill<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                content
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 20)
-            .containerRelativeFrame(.vertical, alignment: .top) { height, _ in max(height, 420) }
-        }
-    }
-}
-
-// 仿系统分组表单的卡片，给表格页用：可选的组标题和组说明，与卡片内文字左对齐。
-struct CardSection<Content: View>: View {
-    var title: String? = nil
-    var footer: String? = nil
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            if let title {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .padding(.horizontal, 10)
-            }
-            VStack(spacing: 0) { content }
-                .clipShape(RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
-                .cardBackground()
-            if let footer {
-                Text(footer)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-            }
-        }
-    }
-}
-
-struct CardRow<Label: View, Control: View>: View {
-    var divider = true
-    @ViewBuilder let label: Label
-    @ViewBuilder let control: Control
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                label
-                Spacer(minLength: 12)
-                control
-            }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 40)
-            if divider {
-                Rectangle().fill(Palette.separator).frame(height: 1).padding(.horizontal, 10)
-            }
         }
     }
 }
@@ -390,33 +325,6 @@ struct SettingHighlight: View {
         Rectangle()
             .fill(Color.accentColor.opacity(model.highlightedRow == id ? 0.16 : 0))
             .background(RowAnchor(id: id, anchors: model.rowAnchors))
-    }
-}
-
-struct RowLabel: View {
-    let title: String
-    var detail: String? = nil
-
-    init(row: SettingRow) {
-        title = row.title
-        detail = row.detail
-    }
-
-    init(_ title: String, detail: String? = nil) {
-        self.title = title
-        self.detail = detail
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-            if let detail {
-                Text(detail)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, detail == nil ? 0 : 6)
     }
 }
 
@@ -579,52 +487,33 @@ private struct GuardPage: View {
 
     var body: some View {
         let row = SettingsCatalog.sections(.inputSourceGuard)[0].rows[0]
-        PageFill {
-            VStack(alignment: .leading, spacing: 7) {
-                CardSection {
-                    CardRow(divider: status != nil) {
-                        RowLabel(row: row)
-                    } control: {
-                        Toggle(row.title, isOn: Binding(get: { client.enabled }, set: { client.setEnabled($0) }))
-                            .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                            .disabled(!client.loaded)
-                    }
-                    .background(SettingHighlight(model: model, id: row.id))
-                    if let status {
-                        CardRow(divider: client.enabled && client.lastMiss != nil) {
-                            RowLabel("状态")
-                        } control: {
-                            statusControl(status)
-                        }
-                    }
-                    if client.enabled, let miss = client.lastMiss {
-                        CardRow(divider: false) {
-                            RowLabel("上次没换回")
-                        } control: {
-                            Text("\(miss.appName) · \(miss.reason) · \(Self.timeFormat.string(from: miss.date))")
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                        }
+        FormTablePage {
+            Section {
+                Toggle(isOn: Binding(get: { client.enabled }, set: { client.setEnabled($0) })) {
+                    Text(row.title)
+                    if let detail = row.detail { Text(detail) }
+                }
+                .disabled(!client.loaded)
+                .background(SettingHighlight(model: model, id: row.id).padding(-6))
+                if let status {
+                    LabeledContent("状态") { statusControl(status) }
+                }
+                if client.enabled, let miss = client.lastMiss {
+                    LabeledContent("上次没换回") {
+                        Text("\(miss.appName) · \(miss.reason) · \(Self.timeFormat.string(from: miss.date))")
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
+            } footer: {
                 if let error = footerError {
-                    Text(error)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 10)
+                    Text(error).foregroundStyle(.red)
                 }
             }
+        } below: {
             if client.loaded && client.enabled {
-                TableCard {
-                    HStack {
-                        Text("不自动换回的应用").font(.system(size: 13, weight: .semibold))
-                        Spacer()
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 40)
-                    Rectangle().fill(Palette.separator).frame(height: 1)
+                TableCard(title: "不自动换回的应用") {
+                    EmptyView()
                 } table: {
                     GuardExcludedTable(client: client, selection: $selection)
                         .overlay {

@@ -227,8 +227,11 @@ __attribute__((constructor)) static void VerifyTables(void) {
                 for (NSUInteger index=0;index<3;index++) DefaultImplementations[index]=method_setImplementation(class_getInstanceMethod(NSClassFromString(defaultClasses[index]),sel_registerName("setDefaultValues")),(IMP)Defaults);
                 AcceptRestore=YES;
                 @try {
+                    [backend setSettingValue:1 forKey:@"desktop.bar"];
                     [backend restoreAllDefaults];
                     Require(AlertCount==2 && DefaultCalls[0]==1 && DefaultCalls[1]==1 && DefaultCalls[2]==1,@"one confirmation invokes all three original default-save methods");
+                    HaoGouSettingState *bar=[backend settingStates][@"desktop.bar"];
+                    Require(bar.available && bar.value==0,@"restore leaves the desktop status bar off");
                 } @finally {
                     AcceptRestore=NO;
                     for (NSUInteger index=0;index<3;index++) method_setImplementation(class_getInstanceMethod(NSClassFromString(defaultClasses[index]),sel_registerName("setDefaultValues")),DefaultImplementations[index]);

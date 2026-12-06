@@ -617,7 +617,8 @@ void RebuildPhraseDisplay(id manager) {
 - (NSDate *)lastBackupDate { return HaoGouPrefsLastBackupDate(); }
 - (void)restoreAllDefaults {
     NSWindow *host=SettingsHost();if (!host || host.attachedSheet) return;
-    NSAlert *alert=[NSAlert new];alert.messageText=@"恢复全部默认设置？";alert.informativeText=@"所有设置项会回到初始值。";
+    NSAlert *alert=[NSAlert new];alert.messageText=@"恢复全部默认设置？";
+    alert.informativeText=@"所有设置项会回到初始值，应用规则会全部关闭，已添加的应用名单保留。用户词库、学习记录、短语内容和输入统计不受影响。建议先备份，以便找回现在的设置。";
     NSButton *restore=[alert addButtonWithTitle:@"恢复默认设置"];restore.hasDestructiveAction=YES;
     [alert addButtonWithTitle:@"取消"];
     [alert beginSheetModalForWindow:host completionHandler:^(NSModalResponse result){
@@ -626,6 +627,8 @@ void RebuildPhraseDisplay(id manager) {
             id object=OwnerObject(owner);
             if ([object respondsToSelector:sel_registerName("setDefaultValues")]) SendVoid(object,"setDefaultValues");
         }
+        // 原生默认值会打开桌面状态栏；设置里已不提供它，重置后保持关闭。
+        [self setSettingValue:0 forKey:@"desktop.bar"];
         [self notifyChanged];
     }];
 }
