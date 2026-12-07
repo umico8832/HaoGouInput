@@ -1,6 +1,6 @@
 # HaoGouInput · 好狗输入法
 
-基于搜狗 Mac 6.25.1.11973 的个人离线精简版拼音输入法，只支持 Apple Silicon，最低 macOS 13。
+基于搜狗 Mac 6.25.1.11973 的个人离线精简版拼音输入法，需要 Apple Silicon 和 macOS 27 或更新版本。
 
 原输入引擎、候选框和内置词库以二进制保留，拼音解析、候选排序和学习算法都沿用原版。自编部分负责：
 
@@ -27,7 +27,7 @@
 
 ## 构建
 
-需要 macOS 13+、Apple Silicon、Command Line Tools 和 Python 3，Python 依赖固定在 `requirements.txt`。
+需要 macOS 27 或更新版本、Apple Silicon、Command Line Tools 和 Python 3，Python 依赖固定在 `requirements.txt`。
 
 ```sh
 python3 -m pip install -r requirements.txt

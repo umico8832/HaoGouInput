@@ -34,7 +34,7 @@ WELCOME = PAGE_STYLE + """<h1>好狗输入法 {version}</h1>
 <h2>安装前</h2>
 <ul>
 <li>需要 Apple Silicon Mac，macOS {minimum} 或更新版本。</li>
-<li>安装包只用于首次安装，发现已经装了好狗时会停止。要重装，请先运行同版本的“卸载好狗输入法.command”；个人数据默认保留。</li>
+<li>安装包只用于首次安装，发现已经装了好狗时会停止。要重装，请先在好狗设置的“数据”页卸载。旧版设置没有卸载入口时，可使用“卸载好狗输入法.command”。个人数据默认保留。</li>
 <li>安装时按系统要求输入管理员密码。</li>
 </ul>
 """
@@ -49,7 +49,7 @@ CONCLUSION = PAGE_STYLE + """<h1>还差一步：把好狗添加到输入法</h1>
 <h2>之后</h2>
 <ul>
 <li>设置：切到好狗后，点菜单栏的输入法菜单，选“设置…”。</li>
-<li>卸载：以当前登录用户运行“卸载好狗输入法.command”，按提示授权，默认保留个人数据。要连同当前账户的数据一起清理，在终端运行它并加 <code>--trash-data</code>，数据会移入废纸篓。</li>
+<li>卸载：打开好狗设置的“数据”页，点“卸载…”，按系统提示授权。个人数据默认保留，勾选同时删除个人数据后会移入废纸篓。</li>
 </ul>
 """
 
@@ -62,10 +62,11 @@ def trash(path):
     run("/usr/bin/trash", "-s", path)
 
 
-def compile_tool(destination):
-    run("xcrun", "swiftc", "-target", "arm64-apple-macos" + project.CONFIG["minimum_macos"],
-        project.ROOT / "first_install_tool.swift", "-o", destination)
-    run("/usr/bin/codesign", "--verify", "--strict", destination)
+def compile_tool(destination, *, standalone=True):
+    run("xcrun", "swiftc", "-parse-as-library", "-target", "arm64-apple-macos" + project.CONFIG["minimum_macos"],
+        project.ROOT / "first_install_tool.swift", project.ROOT / "uninstall_result.swift", "-o", destination)
+    if standalone:
+        run("/usr/bin/codesign", "--verify", "--strict", destination)
 
 
 def write_uninstaller(tool, destination):
@@ -140,6 +141,28 @@ def distribution(component, resources, destination):
     (resources / "首次启用.html").write_text(CONCLUSION, encoding="utf-8")
 
 
+def installer_script(action):
+    minimum = project.CONFIG["minimum_macos"]
+    version_check = r"""version=$(/usr/libexec/PlistBuddy -c 'Print :ProductVersion' "${{target%/}}/System/Library/CoreServices/SystemVersion.plist")
+if ! /usr/bin/awk -v version="$version" -v minimum="{minimum}" '
+    BEGIN {{
+        if (version !~ /^[0-9]+([.][0-9]+)?([.][0-9]+)?$/) exit 1
+        split(version, actual, ".")
+        split(minimum, required, ".")
+        for (i = 1; i <= 3; i++) {{
+            if (actual[i] + 0 < required[i] + 0) exit 1
+            if (actual[i] + 0 > required[i] + 0) exit 0
+        }}
+    }}' </dev/null; then
+    printf '%s\n' '好狗输入法需要 macOS {minimum} 或更新版本。' >&2
+    exit 1
+fi
+""".format(minimum=minimum) if action == "preflight" else ""
+    return ('#!/bin/sh\nset -eu\ntarget=${3:?Installer target root required}\n' + version_check +
+            'script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\n'
+            'exec "$script_dir/installer-tool" ' + action + ' "$target"\n')
+
+
 def inspect_package(package, stage, expected, tool):
     expanded = stage / "expanded"
     run("/usr/sbin/pkgutil", "--expand-full", package, expanded)
@@ -193,8 +216,15 @@ def build():
     metadata = plistlib.loads((project.APP / "Contents/Info.plist").read_bytes())
     if metadata.get("HaoGouProjectVersion") != project.CONFIG["version"]:
         raise RuntimeError("Build product version differs from project.json. Run make build first.")
+    settings = project.settings_bundle(project.APP)
+    uninstaller = settings / "Contents/Helpers/HaoGouUninstall.app"
+    for bundle in (project.APP, settings, uninstaller):
+        info = bundle / "Contents/Info.plist"
+        if not info.is_file() or plistlib.loads(info.read_bytes()).get("LSMinimumSystemVersion") != project.CONFIG["minimum_macos"]:
+            raise RuntimeError("Build product requirements or uninstaller differ from project.json. Run make build first.")
     original = release.build_inventory(project.APP)
-    tool_sources = {name: release.digest(project.ROOT / name) for name in ("first_install.py", "first_install_tool.swift")}
+    tool_sources = {name: release.digest(project.ROOT / name)
+                    for name in ("first_install.py", "first_install_tool.swift", "uninstall_result.swift")}
     stage = Path(tempfile.mkdtemp(prefix="haogou-first-install-"))
     published = []
     try:
@@ -212,7 +242,7 @@ def build():
         compile_tool(tool)
         for name, action in (("preinstall", "preflight"), ("postinstall", "postinstall")):
             script = scripts / name
-            script.write_text('#!/bin/sh\nset -eu\nscript_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$script_dir/installer-tool" ' + action + ' "${3:?Installer target root required}"\n')
+            script.write_text(installer_script(action), encoding="utf-8")
             script.chmod(0o755)
         components = stage / "components.plist"
         run("/usr/bin/pkgbuild", "--analyze", "--root", payload, components)

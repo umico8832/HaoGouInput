@@ -50,6 +50,7 @@ def source_hashes():
     import build_settings_ui
     names += ["build_settings_ui.py", "settings_ui_bridge.h", "settings_ui_bridge.mm", "preferences_runtime.h"]
     names += [path.name for path in build_settings_ui.sources()]
+    names += ["first_install.py", "first_install_tool.swift"]
     names += ["candidate_skin.py", *(candidate_skin.asset_path(name).as_posix() for name in candidate_skin.REPLACEMENTS)]
     return {name:hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
 

@@ -1,16 +1,33 @@
+import plistlib
 import subprocess
 
 import project
 
-# 设置程序单独要求 macOS 27：主程序标成 27.2 SDK 才有系统新外观，界面也用到 27 的 SwiftUI。
-# 输入法整体的最低系统在 project.json，属于输入源保持取证范围，不跟着改。
-MINIMUM_MACOS = "27.0"
+MINIMUM_MACOS = project.CONFIG["minimum_macos"]
 SDK_VERSION = "27.2"
+UNINSTALL_HELPER = "HaoGouUninstall"
+
+
+def build_uninstaller(contents):
+    from first_install import compile_tool
+
+    app = contents / "Helpers" / (UNINSTALL_HELPER + ".app")
+    executable = app / "Contents/MacOS" / UNINSTALL_HELPER
+    executable.parent.mkdir(parents=True)
+    compile_tool(executable, standalone=False)
+    metadata = {"CFBundleIdentifier": "dev.haogou.uninstall", "CFBundleExecutable": UNINSTALL_HELPER,
+                "CFBundleName": UNINSTALL_HELPER, "CFBundleDisplayName": "卸载好狗输入法",
+                "CFBundlePackageType": "APPL", "CFBundleVersion": project.CONFIG["build_number"],
+                "CFBundleShortVersionString": project.CONFIG["version"], "LSBackgroundOnly": True,
+                "LSMinimumSystemVersion": MINIMUM_MACOS}
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(metadata))
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(app)], check=True)
 
 
 def sources():
     return sorted(path for path in project.ROOT.glob("settings_ui_*.swift")
-                  if path.name not in {"settings_ui_spike.swift", "settings_ui_inspect.swift"})
+                  if path.name not in {"settings_ui_spike.swift", "settings_ui_inspect.swift"}) + [
+                      project.ROOT / "uninstall_result.swift"]
 
 
 def build(frameworks):

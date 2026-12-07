@@ -10,5 +10,5 @@
   "connection_name": "SGOff_InputMethod_Connection",
   "settings_name": "SGOffPreference",
   "settings_identifier": "dev.sgoff.SGOffPreference",
-  "minimum_macos": "13.0"
+  "minimum_macos": "27.0"
 }
