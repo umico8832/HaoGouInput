@@ -1,0 +1,140 @@
+{
+  "run_id": "562a0af4-8f24-4a91-9184-2de42cdd6f3c",
+  "status": "completed",
+  "level": "L2",
+  "passed": true,
+  "abc_origin_verified": true,
+  "macos_version": "27.2.1",
+  "test_source": "dev.ht003t.inputmethod.test.pinyin",
+  "sources_unchanged": true,
+  "restore_chinese_committed": true,
+  "application_switch_verified": true,
+  "background_secure_selection_verified": true,
+  "roman_exit_selection_verified": true,
+  "key_events_posted": true,
+  "implementation_commit": "39fd6f0",
+  "started_at": "2026-12-07T14:03:37-04:00",
+  "ended_at": "2026-12-07T14:05:23-04:00",
+  "elapsed_seconds": 106,
+  "session_preparation": "交接会话已被开发清理回收。按原路径首次启动因缺少 session.json 退出。项目工具重建 HT003 后复核签名、指纹和权限，再次取证。",
+  "accessibility_trusted": true,
+  "client": {
+    "status": "completed",
+    "posted_key_pairs": 7,
+    "actual_text": "美国",
+    "marked_text": false,
+    "same_field_yielded": true,
+    "excluded_abc_preserved": true,
+    "return_same_field_yielded": true,
+    "abc_origin_check": {
+      "holder_pid": 50949,
+      "fixture_pid": 50875,
+      "after_restore": 1972235.3050260418,
+      "active_context_source": "dev.ht003t.inputmethod.test.pinyin",
+      "before_initial_abc": 1972229.7673130417,
+      "same_field_abc_at": 1972231.6553502085,
+      "client_source": "dev.ht003t.inputmethod.test.pinyin",
+      "before_return": 1972235.0974114167,
+      "yield_observed_until": 1972232.88211825,
+      "outside_abc_at": 1972233.8137887502
+    },
+    "background_secure_input": {
+      "active_context_source": "dev.ht003t.inputmethod.test.pinyin",
+      "fixture_pid": 50875,
+      "holder_pid": 50949,
+      "target_observed_at": 1972238.5249125834,
+      "before_abc": 1972254.0420091667,
+      "client_source": "dev.ht003t.inputmethod.test.pinyin",
+      "released": true,
+      "after_restore": 1972254.2016149585
+    },
+    "roman_field_exit": {
+      "client_source": "dev.ht003t.inputmethod.test.pinyin",
+      "active_context_source": "dev.ht003t.inputmethod.test.pinyin",
+      "source_before_exit": "com.apple.keylayout.ABC",
+      "after_restore": 1972257.631579875,
+      "before_exit": 1972257.4711437917,
+      "fixture_pid": 50875
+    }
+  },
+  "idle": {
+    "application_subscriptions": 0,
+    "cpu_seconds": 0.429268,
+    "duration_seconds": 60.017550999997184,
+    "focus_queries": 0,
+    "passed": true,
+    "phys_footprint_end": 9405256,
+    "phys_footprint_start": 8127280,
+    "resources_measured": true,
+    "source_stayed_target": true
+  },
+  "abc_origin_events": [
+    {
+      "event": "tis_select",
+      "focus_pid": 50875,
+      "focus_token": 1,
+      "osstatus": 0,
+      "requested_at": 1972229.92101825,
+      "uptime": 1972229.9237723334
+    },
+    {
+      "event": "same_field_yield",
+      "focus_pid": 50875,
+      "focus_token": 1,
+      "uptime": 1972231.6808035835
+    },
+    {
+      "event": "tis_select",
+      "focus_pid": 50875,
+      "focus_token": 1,
+      "osstatus": 0,
+      "requested_at": 1972235.272300125,
+      "secure_test_owner_pid": 50949,
+      "uptime": 1972235.278256375
+    }
+  ],
+  "formal_guard_observations": [
+    {
+      "attempt": 1,
+      "ui_states": [
+        "已开启",
+        "已暂停",
+        "已开启"
+      ]
+    },
+    {
+      "attempt": 2,
+      "ui_states": [
+        "已开启",
+        "已暂停",
+        "已开启"
+      ]
+    }
+  ],
+  "registration_cleanup": {
+    "removed": true,
+    "reason": "verified_isolated_copy",
+    "third_party_registration": {
+      "action": "restore",
+      "domain": "com.apple.inputsources",
+      "entries_after": [],
+      "entries_before": [],
+      "key": "AppleEnabledThirdPartyInputSources",
+      "other_input_sources_unchanged": true,
+      "synchronized": true
+    }
+  },
+  "remaining_ht003_processes": 0,
+  "original_frontmost_application_restored": true,
+  "retained_session": "work/private/HT003/",
+  "raw_evidence": [
+    {
+      "path": "work/build/input-source-guard/frontend-verification.json",
+      "sha256": "b835bb1ef07bcd27eb5a8ba810aefad42983f526e853afa92e234818ecd232c8"
+    },
+    {
+      "path": "/Users/umico/Library/Application Support/HT003/guard-frontend/trace.json",
+      "sha256": "d235a531ec54b2ba74efc82d87e157bb126a788a3f49a4dec66a0805a9b0d3b4"
+    }
+  ]
+}
