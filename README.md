@@ -40,7 +40,7 @@ make verify    # 在隔离副本上做完整后台回归，不安装、不切换
 
 ## 更新与回退
 
-下面的命令只用于更新本机已有的正式安装。首次安装的工具还没有做，计划在 1.0 的分发阶段提供（见[路线图](docs/project/roadmap.md)）。
+下面的命令只用于更新本机已有的正式安装。首次安装用 `make installer-package` 产出的安装包，使用方法见[使用说明](docs/user/README.md)。
 
 ```sh
 make upgrade-plan                                              # 只显示计划
