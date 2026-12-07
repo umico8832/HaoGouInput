@@ -108,11 +108,10 @@ struct InputSourceGuardPolicy {
         guard value != focus else { return }
         invalidate()
         focus = value
-        if let value { attempted = attemptedFoci[value] != nil }
         classify()
     }
 
-    mutating func observe(_ source: Source, targetAvailable: Bool,
+    mutating func observe(_ source: Source, abcOrigin: GuardFocus?, targetAvailable: Bool,
                           now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> GuardRestoreRequest? {
         decline = nil
         guard eligible, let focus else { classify(); return nil }
@@ -124,10 +123,12 @@ struct InputSourceGuardPolicy {
         guard source == .abc else { state = .ready; return nil }
         guard state != .pending else { return nil }
         attemptedFoci = attemptedFoci.filter { now - $0.value < Self.yieldWindow }
-        guard attemptedFoci[focus] == nil else {
+        if focus == abcOrigin, attemptedFoci[focus] != nil {
             state = .yielded; decline = .recentlyAttempted
             return nil
         }
+        // 同一轮持续停在该框时，重复通知不重发已执行或复核失败的请求。
+        if attempted, attemptedFoci[focus] != nil { return nil }
         attemptTimes.removeAll { now - $0 >= 2 }
         guard attemptTimes.count < 3 else { state = .yielded; decline = .rateLimited; return nil }
         attempted = true

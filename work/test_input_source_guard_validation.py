@@ -47,6 +47,10 @@ def run():
             secure = dict(field, holder_pid=44, released=True, before_abc=4)
             good["client"].update(roman_field_forced_abc=True, roman_field_exit_restored=True,
                                   roman_field_exit=dict(field, before_exit=4, source_before_exit="com.apple.keylayout.ABC"))
+            good["client"].update(same_field_yielded=True, excluded_abc_preserved=True,
+                                  abc_origin_check=dict(field, holder_pid=44, before_initial_abc=1, same_field_abc_at=2,
+                                                        yield_observed_until=3.3, outside_abc_at=4, before_return=4.5))
+            good["abc_origin_verified"] = True
             good["roman_exit_selection_verified"] = True
             good["client"]["background_secure_input"] = secure
             good["background_secure_selection_verified"] = True
@@ -64,7 +68,7 @@ def run():
             for key,value in [("level","L1"),("status","pending_accessibility"),("manual_mode",True),("diagnostic_mode",True),
                               ("passed",False),("formal_profile_used",True),("test_source","dev.sgoff.inputmethod.sogou.pinyin"),
                               ("restore_chinese_committed",False),("application_switch_verified",False),("background_secure_selection_verified",False),
-                              ("roman_exit_selection_verified",False),
+                              ("roman_exit_selection_verified",False),("abc_origin_verified",False),
                               ("idle",{}),("source_hashes",{}),("client",{}),("test_source",[] )]:
                 fixture=dict(good);fixture[key]=value
                 report.write_text(json.dumps(fixture))

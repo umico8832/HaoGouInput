@@ -56,12 +56,12 @@ enum GuardCoordinatorTests {
             pump(0.03)
             check("non_abc_idle_zero_focus_queries", e.reads == 0)
             check("non_abc_idle_zero_application_subscriptions", e.subscriptions == 0 && !e.observing)
-            e.source = .abc; c.refresh(); pump(0.08)
+            e.source = .abc; c.refresh(sourceNotification: true); pump(0.08)
             check("abc_restores_then_releases_observer", e.selections == 1 && !e.observing)
             let reads = e.reads, subscriptions = e.subscriptions
             for _ in 0..<1000 { c.refresh() }
             check("restored_idle_zero_additional_activity", e.reads == reads && e.subscriptions == subscriptions)
-            e.source = .abc; c.refresh(); pump(0.04)
+            e.source = .abc; c.refresh(sourceNotification: true); pump(0.04)
             e.focus = nil; c.refresh(); pump(0.02)
             e.focus = focus; c.refresh(); pump(0.04)
             check("return_same_field_yields", e.selections == 1)
@@ -79,7 +79,7 @@ enum GuardCoordinatorTests {
             pump(0.09)
             check("duplicate_notifications_select_once", e.selections == 1)
             e.source = .abc
-            for _ in 0..<100 { c.refresh() }
+            for _ in 0..<100 { c.refresh(sourceNotification: true) }
             pump(0.07)
             check("system_rejection_does_not_loop", e.selections == 1)
             e.focus = GuardFocus(processID: 123, applicationID: app, token: 2, kind: .editable)
@@ -168,6 +168,25 @@ enum GuardCoordinatorTests {
             check("duplicate_during_verification_preserves_valid_action", e.selections == 1)
             c.stop()
         }
+        for scenario in ["secure", "unknown", "superseded", "retry", "missed_transition"] {
+            let (e, c) = fixture()
+            try c.configure(configuration); pump(0.08)
+            e.source = .abc
+            if scenario == "secure" {
+                e.focus = GuardFocus(processID: 123, applicationID: app, token: 2, kind: .restricted)
+            } else if scenario != "missed_transition" {
+                e.focus = nil
+            }
+            if scenario == "superseded" { e.latency = 0.05 }
+            if scenario == "retry" { e.failure = .timeout }
+            c.refresh(sourceNotification: scenario != "missed_transition")
+            if scenario != "superseded" { pump(0.01) }
+            e.focus = focus; e.latency = 0
+            if scenario != "retry" { c.refresh() }
+            pump(scenario == "retry" ? 0.25 : 0.09)
+            check(scenario + "_origin_does_not_block_return", e.selections == 2)
+            c.stop()
+        }
         for reason in [GuardFocusReadReason.axFailure, .timeout, .focusedApplicationFailed] {
             let e = FixtureEnvironment(); e.focus = nil; e.failure = reason
             let c = GuardCoordinator(environment: e, delay: 0.005, retryDelays: [0.01, 0.03, 0.06])
@@ -189,7 +208,7 @@ enum GuardCoordinatorTests {
             for _ in 0..<5 { c.refresh() }
             pump(0.12)
             check("notifications_do_not_replenish_retry_budget", e.contextReads == exhausted + 5)
-            e.source = .other; c.refresh(); e.source = .abc; c.refresh(); pump(0.12)
+            e.source = .other; c.refresh(); e.source = .abc; c.refresh(sourceNotification: true); pump(0.12)
             check("new_abc_episode_gets_fresh_budget", e.contextReads == exhausted + 9)
             c.stop()
         }

@@ -338,7 +338,7 @@ final class GuardMacEnvironment: GuardEnvironment {
         let status = TISSelectInputSource(source)
 #if HAOGOU_GUARD_FRONTEND
         var fields: [String: Any] = ["osstatus": status, "current_source": String(describing: currentSource()),
-                                     "focus_pid": focus.processID, "requested_at": requestedAt]
+                                     "focus_pid": focus.processID, "focus_token": focus.token, "requested_at": requestedAt]
         if case .owned(let pid) = secureInput, let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
            frontendApplications.contains(id) { fields["secure_test_owner_pid"] = pid }
         GuardFrontendTrace.shared.record("tis_select", fields)

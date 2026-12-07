@@ -65,7 +65,7 @@ final class GuardRuntime {
         }
         observe(DistributedNotificationCenter.default(),
                 Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String)) { [weak self] in
-            self?.coordinator.refresh()
+            self?.coordinator.refresh(sourceNotification: true)
         }
         for number in [SIGTERM, SIGINT, SIGUSR1] {
             signal(number, SIG_IGN)

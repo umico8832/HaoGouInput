@@ -95,6 +95,22 @@ def background_secure_restore_valid(client, source):
             type(sample.get("holder_pid")) is int and sample["holder_pid"] > 1 and sample["fixture_pid"] != sample["holder_pid"])
 
 
+def abc_origin_sample_valid(client, source):
+    sample = client.get("abc_origin_check")
+    if not restored_field_valid(sample, source, "before_return"):
+        return False
+    times = [sample.get(key) for key in ("before_initial_abc", "same_field_abc_at", "yield_observed_until",
+                                         "outside_abc_at", "before_return", "after_restore")]
+    if not all(type(t) in (int, float) and math.isfinite(t) for t in times):
+        return False
+    initial, same_field, yielded, outside, returning, restored = times
+    holder = sample.get("holder_pid")
+    return (client.get("same_field_yielded") is True and client.get("excluded_abc_preserved") is True and
+            type(holder) is int and holder > 1 and holder != sample["fixture_pid"] and
+            0 < initial < same_field < yielded < outside < returning < restored and
+            yielded - same_field >= 1.2 and restored - initial < 15)
+
+
 def roman_exit_valid(client, source):
     sample = client.get("roman_field_exit")
     return (client.get("roman_field_forced_abc") is True and client.get("roman_field_exit_restored") is True and
@@ -120,6 +136,7 @@ def validated_frontend_report():
              idle_evidence_valid(value.get("idle")) and value.get("application_switch_verified") is True and
              value.get("restore_chinese_committed") is True and automatic_commit_valid(value.get("client"), source) and
              value.get("background_secure_selection_verified") is True and background_secure_restore_valid(value["client"], source) and
+             value.get("abc_origin_verified") is True and abc_origin_sample_valid(value["client"], source) and
              value.get("roman_exit_selection_verified") is True and roman_exit_valid(value["client"], source) and
              value.get("source_hashes") == source_hashes())
     return value if valid else None

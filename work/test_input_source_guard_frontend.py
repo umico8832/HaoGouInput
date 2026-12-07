@@ -96,6 +96,24 @@ def run():
     roman = dict(active_context_source=source_id, client_source=source_id, source_before_exit="com.apple.keylayout.ABC",
                  fixture_pid=45, before_exit=20, after_restore=21)
     client["roman_field_exit"] = roman
+    origin = dict(active_context_source=source_id, client_source=source_id, holder_pid=44, fixture_pid=45,
+                  before_initial_abc=1, same_field_abc_at=3, yield_observed_until=4.3,
+                  outside_abc_at=5, before_return=6.5, after_restore=7)
+    client["abc_origin_check"] = origin
+    initial = dict(event="tis_select", osstatus=0, focus_pid=45, focus_token=1, requested_at=1.3)
+    yielded = dict(event="same_field_yield", focus_pid=45, focus_token=1, uptime=3.1)
+    returned = dict(initial, secure_test_owner_pid=44, requested_at=6.8)
+    checks["matches_origin_yield_and_return_to_initial_selection"] = frontend.abc_origin_verified(origin, [initial, yielded, returned])
+    for name, events in [
+            ("no_yield", [initial, returned]), ("wrong_origin", [initial, dict(yielded, focus_token=2), returned]),
+            ("system_only", [initial, yielded]), ("another_field", [initial, yielded, dict(returned, focus_token=2)]),
+            ("outside_interval", [initial, yielded, dict(returned, requested_at=6)]),
+            ("attempt_during_yield", [initial, yielded, dict(initial, requested_at=4), returned])]:
+        checks["reject_origin_trace_" + name] = not frontend.abc_origin_verified(origin, events)
+    for key, bad in [("after_restore", 16), ("outside_abc_at", 2), ("yield_observed_until", 3.5),
+                     ("active_context_source", "abc"), ("holder_pid", 45)]:
+        incomplete = dict(client, abc_origin_check=dict(origin, **{key: bad}))
+        checks["reject_origin_sample_" + key] = not frontend.evidence_passed(preflight, runtime, incomplete, source_id, idle)
     secure = dict(active_context_source=source_id, client_source=source_id, holder_pid=44, fixture_pid=45, released=True, before_abc=18.5, after_restore=19)
     client["background_secure_input"] = secure
     select = dict(event="tis_select", osstatus=0, secure_test_owner_pid=44, focus_pid=45, requested_at=18.7)

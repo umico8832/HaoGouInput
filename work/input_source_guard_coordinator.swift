@@ -79,6 +79,9 @@ final class GuardCoordinator {
     private var retryCount = 0
     private var retryStarted: TimeInterval?
     private var refreshRevision: UInt64 = 0
+    private var lastSource: InputSourceGuardPolicy.Source?
+    private var abcOrigin: GuardFocus?
+    private var readingABCOrigin = false
     var missChanged: ((GuardMiss) -> Void)?
     private(set) var lastMiss: GuardMiss?
     private(set) var policy = InputSourceGuardPolicy() {
@@ -120,7 +123,7 @@ final class GuardCoordinator {
         if !value { refresh() }
     }
 
-    func refresh() {
+    func refresh(sourceNotification: Bool = false) {
         dispatchPrecondition(condition: .onQueue(.main))
         let source = environment.currentSource()
 #if HAOGOU_GUARD_FRONTEND
@@ -128,14 +131,22 @@ final class GuardCoordinator {
 #endif
         guard policy.configuration.enabled, policy.state != .paused, source == .abc else {
             cancel()
+            if policy.configuration.enabled, policy.state != .paused { lastSource = source }
             policy.updateFocus(nil)
             return
         }
+        if sourceNotification && readingABCOrigin { return }
+        // 只有观察到切入 ABC 的通知时发起的首次查询能认定来源。被焦点事件替代或失败后，补读只认当前目标。
+        let captureOrigin = sourceNotification && lastSource != nil && lastSource != .abc
+        lastSource = .abc
+        readingABCOrigin = captureOrigin
         refreshRevision &+= 1
         let revision = refreshRevision
         environment.readFocus(excluded: Set(policy.configuration.excluded), purpose: .context) { [weak self] result in
             guard let self, self.refreshRevision == revision else { return }
             guard self.environment.currentSource() == .abc else { self.refresh(); return }
+            self.readingABCOrigin = false
+            if captureOrigin { self.abcOrigin = result.focus }
             let oldRevision = self.policy.revision
             self.policy.updateFocus(result.focus)
             if oldRevision != self.policy.revision {
@@ -210,6 +221,9 @@ final class GuardCoordinator {
     }
 
     private func cancel() {
+        lastSource = nil
+        abcOrigin = nil
+        readingABCOrigin = false
         refreshRevision &+= 1
         cancelRetry()
         retryCount = 0
@@ -221,10 +235,16 @@ final class GuardCoordinator {
 
     private func evaluate() {
         guard policy.shouldObserveSource else { return }
-        guard let request = policy.observe(environment.currentSource(), targetAvailable: environment.targetAvailable())
+        guard let request = policy.observe(environment.currentSource(), abcOrigin: abcOrigin, targetAvailable: environment.targetAvailable())
         else {
             switch policy.decline {
-            case .recentlyAttempted: recordMiss(.recentlyRestored, policy.focus?.applicationID)
+            case .recentlyAttempted:
+#if HAOGOU_GUARD_FRONTEND
+                if let focus = policy.focus {
+                    GuardFrontendTrace.shared.record("same_field_yield", ["focus_pid": focus.processID, "focus_token": focus.token])
+                }
+#endif
+                recordMiss(.recentlyRestored, policy.focus?.applicationID)
             case .rateLimited: recordMiss(.rateLimited, policy.focus?.applicationID)
             case .targetUnavailable: recordMiss(.targetUnavailable, policy.focus?.applicationID)
             case nil: break

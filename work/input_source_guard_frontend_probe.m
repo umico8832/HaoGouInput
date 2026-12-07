@@ -34,6 +34,7 @@ static void Write(NSString *name, NSDictionary *value) {
 @property NSWindow *window;
 @property NSTextView *text;
 @property NSMutableDictionary *report;
+@property NSMutableDictionary *originCheck;
 @property NSRunningApplication *outside;
 @property BOOL holdsSecureInput;
 @property BOOL finished;
@@ -115,14 +116,14 @@ static void Write(NSString *name, NSDictionary *value) {
     NSDictionary *idle=Read(@"idle.json");
     if (idle) {
         if (![idle[@"passed"] boolValue]) { [self finish:@"idle_measurement_failed"]; return; }
-        [self recover:NO];
+        [self recover];
         return;
     }
     if (NSProcessInfo.processInfo.systemUptime>=deadline) { [self finish:@"idle_timed_out"]; return; }
     [self later:0.05 action:^{[self waitForIdle:deadline];}];
 }
 - (void)observeABC:(NSTimeInterval)deadline next:(void (^)(void))next {
-    if (![self focused] || ![CurrentSource() isEqual:@"com.apple.keylayout.ABC"]) { [self finish:@"abc_not_preserved"]; return; }
+    if (![self focused] || self.window.firstResponder != self.text || ![CurrentSource() isEqual:@"com.apple.keylayout.ABC"]) { [self finish:@"abc_not_preserved"]; return; }
     if (NSProcessInfo.processInfo.systemUptime>=deadline) { next(); return; }
     [self later:0.05 action:^{[self observeABC:deadline next:next];}];
 }
@@ -143,9 +144,11 @@ static void Write(NSString *name, NSDictionary *value) {
             self.report[@"actual_text"] = [self.text.string copy];
             self.report[@"marked_text"] = @(self.text.hasMarkedText);
             self.report[@"restore_chinese_committed"] = @YES;
+            self.originCheck[@"same_field_abc_at"] = @(NSProcessInfo.processInfo.systemUptime);
             if (![self select:@"com.apple.keylayout.ABC"]) return;
             [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
                 self.report[@"same_field_yielded"] = @YES;
+                self.originCheck[@"yield_observed_until"] = @(NSProcessInfo.processInfo.systemUptime);
                 [self switchOutside];
             }];
         }];
@@ -190,7 +193,7 @@ static void Write(NSString *name, NSDictionary *value) {
 - (void)holdSecureInput {
     if (![self focused] || EnableSecureEventInput() != noErr) { [self finish:@"secure_input_enable_failed"]; return; }
     self.holdsSecureInput = YES;
-    Write(@"outside.json", @{@"status": @"holding_secure_input", @"holder_pid": @(getpid()), @"excluded_abc_preserved": @YES});
+    Write(@"outside.json", @{@"status": @"holding_secure_input", @"holder_pid": @(getpid()), @"outside_abc_at": self.report[@"outside_abc_at"], @"excluded_abc_preserved": @YES});
     [self waitFor:^BOOL { return ![self focused] || Read(@"return-focus.json") != nil; }
           deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
         NSRunningApplication *fixture = [NSRunningApplication runningApplicationWithProcessIdentifier:
@@ -315,15 +318,17 @@ static void Write(NSString *name, NSDictionary *value) {
         }];
     }];
 }
-- (void)recover:(BOOL)returning {
+- (void)recover {
+    self.originCheck = [@{@"before_initial_abc": @(NSProcessInfo.processInfo.systemUptime), @"fixture_pid": @(getpid())} mutableCopy];
+    self.report[@"abc_origin_check"] = self.originCheck;
     if (![self select:@"com.apple.keylayout.ABC"]) return;
     // 此处只观察辅助程序的恢复，不设置 NSTextInputContext 的输入源。
     [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
           deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
         if (![self focused]) { [self finish:@"interrupted_during_restore"]; return; }
-        self.report[returning?@"return_source_restored":@"source_restored"]=@YES;
-        self.report[returning?@"return_context_source":@"context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
-        [self confirmRestore:returning];
+        self.report[@"source_restored"]=@YES;
+        self.report[@"context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
+        [self confirmRestore:NO];
     }];
 }
 - (void)switchOutside {
@@ -343,6 +348,9 @@ static void Write(NSString *name, NSDictionary *value) {
                     [self finish:@"outside_check_failed_or_interrupted"]; return;
                 }
                 self.report[@"excluded_abc_preserved"]=@YES;
+                self.originCheck[@"holder_pid"] = outside[@"holder_pid"];
+                self.originCheck[@"outside_abc_at"] = outside[@"outside_abc_at"];
+                self.originCheck[@"before_return"] = @(NSProcessInfo.processInfo.systemUptime);
                 Write(@"return-focus.json", @{});
                 [self waitFor:^BOOL {
                     pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -352,20 +360,33 @@ static void Write(NSString *name, NSDictionary *value) {
                     if (![self focused] || self.window.firstResponder != self.text) {
                         [self finish:@"interrupted_return_focus"]; return;
                     }
-                    if (![self select:@"com.apple.keylayout.ABC"]) return;
-                    [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
-                        self.report[@"return_same_field_yielded"]=@YES;
-                        [self replaceField];
-                        [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
-                              deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
-                            self.report[@"return_source_restored"]=@YES;
-                            self.report[@"return_context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
-                            [self confirmRestore:YES];
-                        }];
-                    }];
+                    [self observeOriginalFieldReturn];
                 }];
             }];
         });
+    }];
+}
+- (void)observeOriginalFieldReturn {
+    [self waitFor:^BOOL { return ![self focused] || [self fieldUsesTarget]; }
+          deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
+        if (![self fieldUsesTarget]) { [self finish:@"interrupted_original_field"]; return; }
+        self.originCheck[@"after_restore"] = @(NSProcessInfo.processInfo.systemUptime);
+        [self later:0.8 action:^{
+            if (![self fieldUsesTarget]) { [self finish:@"original_field_restore_not_stable"]; return; }
+            self.originCheck[@"client_source"] = CurrentSource();
+            self.originCheck[@"active_context_source"] = self.text.inputContext.selectedKeyboardInputSource;
+            if (![self select:@"com.apple.keylayout.ABC"]) return;
+            [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
+                self.report[@"return_same_field_yielded"]=@YES;
+                [self replaceField];
+                [self waitFor:^BOOL {return [CurrentSource() isEqual:Target];}
+                      deadline:NSProcessInfo.processInfo.systemUptime+3 next:^{
+                    self.report[@"return_source_restored"]=@YES;
+                    self.report[@"return_context_source_after_restore"]=self.text.inputContext.selectedKeyboardInputSource ?: @"";
+                    [self confirmRestore:YES];
+                }];
+            }];
+        }];
     }];
 }
 // 手动模式不发模拟按键：人按回车开始，客户端切到 ABC，之后由人用实体键盘输入，这里只记录输入源和文字的变化。
@@ -431,10 +452,18 @@ static void Write(NSString *name, NSDictionary *value) {
     self.report[@"window_opened"]=@YES;
     [self later:0.3 action:^{
         if ([Role isEqual:@"outside"]) {
-            if (![self select:@"com.apple.keylayout.ABC"]) return;
-            [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
-                self.report[@"excluded_abc_preserved"]=@YES;
-                [self holdSecureInput];
+            // 进排除应用时可能已是 ABC，先建立 HT，再在这个框里实际切入 ABC。
+            if (![self select:Target]) return;
+            [self later:0.4 action:^{
+                if (![self focused] || self.window.firstResponder != self.text || ![CurrentSource() isEqual:Target]) {
+                    [self finish:@"outside_target_not_active"]; return;
+                }
+                self.report[@"outside_abc_at"] = @(NSProcessInfo.processInfo.systemUptime);
+                if (![self select:@"com.apple.keylayout.ABC"]) return;
+                [self observeABC:NSProcessInfo.processInfo.systemUptime+1.2 next:^{
+                    self.report[@"excluded_abc_preserved"]=@YES;
+                    [self holdSecureInput];
+                }];
             }];
         } else if (Manual && ![self focused]) {
             // 手动模式下窗口可能抢不到前台，等人点进窗口再开始。

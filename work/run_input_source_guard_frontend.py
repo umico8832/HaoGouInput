@@ -233,7 +233,7 @@ def stop_app(app):
 
 def evidence_passed(preflight, runtime, client, source, idle=None, diagnostic=False):
     return (not diagnostic and guard_build.automatic_commit_valid(client, source) and guard_build.idle_evidence_valid(idle) and
-            guard_build.background_secure_restore_valid(client, source) and
+            guard_build.background_secure_restore_valid(client, source) and guard_build.abc_origin_sample_valid(client, source) and
             preflight.get("accessibility_trusted") is True and runtime.get("runtime_started") is True and
             runtime.get("accessibility_trusted") is True and client.get("passed") is True and
             client.get("status") == "completed" and client.get("application_switch_verified") is True and
@@ -250,6 +250,22 @@ def selection_verified(sample, events, start_key):
         event.get("secure_test_owner_pid") == sample.get("holder_pid") and
         type(event.get("requested_at")) in (int, float) and start <= event["requested_at"] <= end
         for event in events)
+
+
+def abc_origin_verified(sample, events):
+    if not isinstance(events, list):
+        return False
+    def tokens(event_name, time_key, start_key, end_key, **required):
+        return {event["focus_token"] for event in events if isinstance(event, dict) and
+                event.get("event") == event_name and event.get("focus_pid") == sample["fixture_pid"] and
+                type(event.get("focus_token")) is int and type(event.get(time_key)) in (int, float) and
+                sample[start_key] <= event[time_key] <= sample[end_key] and
+                all(type(event.get(k)) is type(v) and event[k] == v for k, v in required.items())}
+    initial = tokens("tis_select", "requested_at", "before_initial_abc", "same_field_abc_at", osstatus=0)
+    yielded = tokens("same_field_yield", "uptime", "same_field_abc_at", "yield_observed_until")
+    returned = tokens("tis_select", "requested_at", "before_return", "after_restore",
+                      osstatus=0, secure_test_owner_pid=sample["holder_pid"])
+    return bool(initial & yielded & returned) and not tokens("tis_select", "requested_at", "same_field_abc_at", "yield_observed_until")
 
 
 def run(session, pending_only=False, trace_input_method=False, manual=False):
@@ -409,9 +425,12 @@ def run(session, pending_only=False, trace_input_method=False, manual=False):
                 events = trace.get("events")
                 background = selection_verified(client["background_secure_input"], events, "before_abc")
                 roman = selection_verified(client["roman_field_exit"], events, "before_exit")
-                result.update(background_secure_selection_verified=background, roman_exit_selection_verified=roman,
+                origin = abc_origin_verified(client["abc_origin_check"], events)
+                result.update(abc_origin_verified=origin, background_secure_selection_verified=background, roman_exit_selection_verified=roman,
                               background_secure_chinese_evidence="独立实体键盘记录 secure-realkey-result.log（2026-12-06，正式环境，Chrome 后台占用时上屏“美国”）。本轮 HT 仅核对换回。")
-                if not background or not roman:
+                if not origin:
+                    result.update(status="failed_abc_origin", passed=False)
+                elif not background or not roman:
                     result.update(status="failed_secure_owner_selection" if not background else "failed_roman_exit_selection", passed=False)
         except (OSError, ValueError) as error:
             result["guard_trace_error"] = str(error)
