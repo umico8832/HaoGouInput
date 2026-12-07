@@ -218,7 +218,11 @@ final class GuardSettingsController: NSWindowController, NSTableViewDataSource, 
             !model.permissionAvailable() ? "需要辅助功能权限" : !model.targetAvailable() ? "请先启用好狗输入法" :
             model.configuration.enabled ? (model.runtimeRunning() ? (paused ? "已临时暂停" : "已开启") : "尚未运行") : "已关闭")
         if model.operationMessage == nil, model.runtimeRunning(), let miss = model.lastMiss() {
-            let time = DateFormatter.localizedString(from: miss.date, dateStyle: .none, timeStyle: .short)
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.dateFormat = "yyyy-MM-dd HH:mm"
+            let time = formatter.string(from: miss.date)
             status.stringValue += "\n上次没换回：\(GuardSettingsModel.appName(miss.applicationID)) · \(GuardSettingsModel.reason(miss)) · \(time)"
         }
         emptyLabel.isHidden = !model.configuration.excluded.isEmpty

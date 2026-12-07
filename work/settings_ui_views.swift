@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // 浅色深色跟随系统。设置都用系统分组表单；只有表格和统计这类表单画不了的才自绘卡片（D7）。
 // 自绘卡片照系统分组表单取色：卡片底色、行间细线、圆角都与表单一致，不加描边。
@@ -57,7 +58,7 @@ private struct AboutButton: View {
         let selected = model.query.isEmpty && model.page == .about
         Button { model.show(.about) } label: {
             Label {
-                Text("关于\(model.backend.displayName())")
+                Text("关于")
             } icon: {
                 Image(systemName: "info.circle")
             }
@@ -393,6 +394,20 @@ private struct StatusBanner: View {
 
 // MARK: 其他页面
 
+// 设置里的时间一律写成 2026-12-05 15:08，24 小时制，不用“昨天”这类相对说法。
+enum SettingsTimeFormat {
+    private static let format: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = Calendar(identifier: .gregorian)
+        format.timeZone = .current
+        format.dateFormat = "yyyy-MM-dd HH:mm"
+        return format
+    }()
+
+    static func string(from date: Date) -> String { format.string(from: date) }
+}
+
 // 只有标题的说明行，用在分组表单里。
 private struct DetailLabel: View {
     let title: String
@@ -406,20 +421,76 @@ private struct DetailLabel: View {
 
 private struct DataPage: View {
     @ObservedObject var model: SettingsModel
+    @State private var uninstalling = false
+    @State private var importing = false
+    @State private var importResult: Result<String, ImportFailure>?
 
-    private static let dateFormat: DateFormatter = {
-        let format = DateFormatter()
-        format.dateStyle = .medium
-        format.timeStyle = .short
-        format.doesRelativeDateFormatting = true
-        return format
-    }()
+    private struct ImportFailure: Error { let message: String }
+
+    private func chooseDictionary() {
+        presentOpenPanel({ panel in
+            panel.message = "在搜狗输入法的偏好设置里，从“词库 → 中文用户词库 → 导出”得到 .bin 文件"
+            panel.prompt = "导入"
+            panel.allowedContentTypes = [UTType(filenameExtension: "bin") ?? .data]
+            panel.allowsMultipleSelection = false
+        }, onSelection: { urls in
+            if let url = urls.first { importDictionary(url) }
+        })
+    }
+
+    // 原生导入没有进度，导入期间和备份一样把窗口置灰，备份、恢复也就点不了。
+    private func importDictionary(_ url: URL) {
+        importing = true
+        importResult = nil
+        model.backupPaused = true
+        HaoGouImportChineseDictionary(url) { added, error in
+            importing = false
+            model.backupPaused = false
+            if let error {
+                importResult = .failure(ImportFailure(message: error.localizedDescription))
+            } else {
+                importResult = .success(added.map { "导入完成，加入 \($0.intValue) 个词" } ?? "导入完成")
+            }
+        }
+    }
+
+    // 确认后由卸载工具弹管理员密码框；成功时设置自己退出，取消时什么都不变。
+    private func confirmUninstall() {
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
+              window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "卸载好狗输入法？"
+        alert.informativeText = "词库、学习记录、短语和输入统计默认保留，重新安装后可以继续使用。卸载需要输入管理员密码。"
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = "同时删除个人数据（移到废纸篓）"
+        alert.suppressionButton?.state = .off
+        alert.addButton(withTitle: "卸载").hasDestructiveAction = true
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let trashData = alert.suppressionButton?.state == .on
+            uninstalling = true
+            Task { @MainActor in
+                let result = await SettingsUninstaller.uninstall(trashData: trashData)
+                uninstalling = false
+                if case .failure(let message) = result { showUninstallFailure(message, in: window) }
+            }
+        }
+    }
+
+    private func showUninstallFailure(_ message: String, in window: NSWindow) {
+        let alert = NSAlert()
+        alert.messageText = "没能卸载"
+        alert.informativeText = message
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
 
     var body: some View {
         Form {
             Section {
                 LabeledContent("上次备份") {
-                    Text(model.lastBackup.map(Self.dateFormat.string(from:)) ?? "还没有备份")
+                    Text(model.lastBackup.map(SettingsTimeFormat.string(from:)) ?? "还没有备份")
                 }
                 .background(SettingHighlight(model: model, id: "上次备份").padding(-6))
                 LabeledContent("备份") {
@@ -434,6 +505,28 @@ private struct DataPage: View {
                 Text("备份")
             }
             Section {
+                LabeledContent {
+                    if importing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("正在导入…").foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Button("导入…") { chooseDictionary() }
+                    }
+                } label: {
+                    Text("导入搜狗词库")
+                    Text("选择搜狗输入法导出的 .bin 文件，词会加到现有词库里")
+                }
+                .background(SettingHighlight(model: model, id: "导入搜狗词库").padding(-6))
+            } footer: {
+                switch importResult {
+                case .success(let message): Text(message).foregroundStyle(.secondary)
+                case .failure(let failure): Text(failure.message).foregroundStyle(.red)
+                case nil: EmptyView()
+                }
+            }
+            Section {
                 LabeledContent("数据文件夹") {
                     Button("在访达中显示") { model.backend.revealDataFolder() }
                 }
@@ -442,6 +535,16 @@ private struct DataPage: View {
                     Button("重置…") { model.backend.restoreAllDefaults() }
                 }
                 .background(SettingHighlight(model: model, id: "恢复全部默认设置").padding(-6))
+            }
+            Section {
+                LabeledContent("卸载好狗输入法") {
+                    HStack(spacing: 8) {
+                        if uninstalling { ProgressView().controlSize(.small) }
+                        Button("卸载…") { confirmUninstall() }
+                            .disabled(uninstalling)
+                    }
+                }
+                .background(SettingHighlight(model: model, id: "卸载好狗输入法").padding(-6))
             }
         }
         .formStyle(.grouped)
@@ -458,14 +561,6 @@ private struct GuardPage: View {
     @ObservedObject var model: SettingsModel
     @StateObject private var client = SettingsGuardClient()
     @State private var selection: String?
-
-    private static let timeFormat: DateFormatter = {
-        let format = DateFormatter()
-        format.dateStyle = .short
-        format.timeStyle = .short
-        format.doesRelativeDateFormatting = true
-        return format
-    }()
 
     private enum Status { case failed(String), stopped, needsPermission, paused, on }
 
@@ -499,7 +594,7 @@ private struct GuardPage: View {
                 }
                 if client.enabled, let miss = client.lastMiss {
                     LabeledContent("上次没换回") {
-                        Text("\(miss.appName) · \(miss.reason) · \(Self.timeFormat.string(from: miss.date))")
+                        Text("\(miss.appName) · \(miss.reason) · \(SettingsTimeFormat.string(from: miss.date))")
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .help(miss.detail ?? "")
@@ -512,7 +607,7 @@ private struct GuardPage: View {
             }
         } below: {
             if client.loaded && client.enabled {
-                TableCard(title: "不自动换回的应用") {
+                TableCard(title: "不自动换回的应用", height: client.excluded.isEmpty ? 84 : nil) {
                     EmptyView()
                 } table: {
                     GuardExcludedTable(client: client, selection: $selection)
@@ -628,6 +723,10 @@ private struct GuardExcludedTable: NSViewRepresentable {
 
 private struct AboutPage: View {
     @ObservedObject var model: SettingsModel
+    @State private var copied = false
+
+    // 离线保护拦着打开网页，主页只给文字和复制，不做成链接。
+    private static let homepage = "github.com/umico8832/HaoGouInput"
 
     var body: some View {
         Form {
@@ -637,13 +736,25 @@ private struct AboutPage: View {
                 }
                 .background(SettingHighlight(model: model, id: "版本").padding(-6))
                 LabeledContent("输入引擎") {
-                    Text(model.backend.engineVersion()).textSelection(.enabled)
+                    Text("搜狗 \(model.backend.engineVersion())").textSelection(.enabled)
                 }
                 .background(SettingHighlight(model: model, id: "输入引擎").padding(-6))
-                LabeledContent("网络") {
-                    Text("不联网")
+                LabeledContent("项目主页") {
+                    HStack(spacing: 6) {
+                        Text(Self.homepage).textSelection(.enabled)
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString("https://" + Self.homepage, forType: .string)
+                            copied = true
+                        } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .frame(width: 14)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(copied ? "已复制" : "复制地址")
+                    }
                 }
-                .background(SettingHighlight(model: model, id: "网络").padding(-6))
+                .background(SettingHighlight(model: model, id: "项目主页").padding(-6))
             } header: {
                 VStack(spacing: 6) {
                     Image(nsImage: NSApp.applicationIconImage)
@@ -652,9 +763,18 @@ private struct AboutPage: View {
                     Text(model.backend.displayName())
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(.primary)
+                    Text("搜狗输入引擎 · 全新设置界面 · 去除联网和冗余功能")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 10)
+            } footer: {
+                Text("个人自用输入法，免费分享")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 14)
             }
         }
         .formStyle(.grouped)

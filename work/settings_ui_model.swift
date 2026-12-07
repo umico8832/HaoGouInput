@@ -234,12 +234,14 @@ enum SettingsCatalog {
                     SettingRow("备份", .reference),
                     SettingRow("从备份恢复", .reference),
                 ]),
+                SettingSection("", [SettingRow("导入搜狗词库", .reference, detail: "选择搜狗输入法导出的 .bin 文件，词会加到现有词库里")]),
                 SettingSection("数据", [SettingRow("数据文件夹", .reference), SettingRow("恢复全部默认设置", .reference)]),
+                SettingSection("", [SettingRow("卸载好狗输入法", .reference)]),
             ]
         case .inputSourceGuard:
             return [SettingSection("", [SettingRow("自动换回好狗输入法", .reference, detail: "系统切成 ABC 时换回好狗"), SettingRow("不自动换回的应用", .reference)])]
         case .about:
-            return [SettingSection("", [SettingRow("版本", .reference), SettingRow("输入引擎", .reference), SettingRow("网络", .reference)])]
+            return [SettingSection("", [SettingRow("版本", .reference), SettingRow("输入引擎", .reference), SettingRow("项目主页", .reference)])]
         }
     }
 }

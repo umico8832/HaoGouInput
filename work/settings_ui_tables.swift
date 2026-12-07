@@ -4,6 +4,16 @@ import UniformTypeIdentifiers
 
 @MainActor
 func presentApplicationPicker(onSelection: @escaping ([URL]) -> Void) {
+    presentOpenPanel({ panel in
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.allowsMultipleSelection = true
+    }, onSelection: onSelection)
+}
+
+// 选择窗口以 sheet 挂在设置窗口上。
+@MainActor
+func presentOpenPanel(_ configure: (NSOpenPanel) -> Void, onSelection: @escaping ([URL]) -> Void) {
     guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
           window.attachedSheet == nil else { return }
     let screen = window.screen
@@ -13,10 +23,8 @@ func presentApplicationPicker(onSelection: @escaping ([URL]) -> Void) {
         if NSEvent.pressedMouseButtons & 1 != 0 { dragged = true }
     }
     let panel = NSOpenPanel()
-    panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-    panel.allowedContentTypes = [.applicationBundle]
-    panel.allowsMultipleSelection = true
     panel.canChooseDirectories = false
+    configure(panel)
     panel.beginSheetModal(for: window) { response in
         NotificationCenter.default.removeObserver(observer)
         // 靠近屏幕边缘时，AppKit 会平移母窗口给较宽的选择器让位。
@@ -203,6 +211,8 @@ struct FormTablePage<FormContent: View, Below: View>: View {
 // 表格卡片：组标题在卡片外，和分组表单的组标题一样；卡片里是表格和底栏，占满剩余高度，表格数据在卡片内滚动。
 struct TableCard<Accessory: View, Table: View, Footer: View>: View {
     let title: String
+    // 给了高度就不再占满剩余空间，用在空名单这种只有一行提示的卡片上。
+    var height: CGFloat? = nil
     @ViewBuilder let accessory: Accessory
     @ViewBuilder let table: Table
     @ViewBuilder let footer: Footer
@@ -223,7 +233,7 @@ struct TableCard<Accessory: View, Table: View, Footer: View>: View {
                     .padding(.horizontal, 6)
                     .frame(height: 30)
             }
-            .frame(minHeight: 150)
+            .frame(minHeight: height ?? 150, maxHeight: height ?? .infinity)
             .cardBackground()
             .clipShape(RoundedRectangle(cornerRadius: Palette.cardRadius, style: .continuous))
         }

@@ -181,6 +181,7 @@ def compile_app(app, source_id):
             "CFBundlePackageType": "APPL", "CFBundleVersion": project.CONFIG["build_number"],
             "CFBundleShortVersionString": project.CONFIG["version"], "LSUIElement": True,
             "LSMinimumSystemVersion": "13.0", "CFBundleIconFile": "HaoGou.icns",
+            "CFBundleAllowMixedLocalizations": True,
             "HaoGouGuardTargetSource": source_id, "HaoGouGuardValidated": verified,
             "HaoGouGuardValidationOS": evidence.get("macos_version", "") if verified else ""}
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))

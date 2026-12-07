@@ -388,7 +388,11 @@ final class BackupApplication: NSObject, NSApplicationDelegate {
         panel.allowedContentTypes = [UTType(exportedAs: "dev.haogou.backup", conformingTo: .data)]
         guard let source = chooseFile(panel) else { return }
         let archive = try work("正在检查备份") { try BackupStorage.decode(BackupStorage.read(source)) }
-        let date = DateFormatter.localizedString(from: archive.createdAt, dateStyle: .medium, timeStyle: .short)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        let date = formatter.string(from: archive.createdAt)
         guard confirm("备份时间：\(date)\n好狗版本：\(archive.appVersion)\n\n导入会整体替换当前用户数据。恢复前将自动保存现有数据的备份。") else { return }
         do { try coordinator.prepare() } catch { failureDetail = coordinator.failureDetail; throw error }
         let recovery = try work("正在恢复备份") { [context] in

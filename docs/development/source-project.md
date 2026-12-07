@@ -16,7 +16,7 @@ python3 work/import_base_program.py /绝对路径/SogouInput.app
 
 ## 构建与后台验证
 
-需要 macOS 13 或更新版本、Apple Silicon、Command Line Tools 和 Python 3。Python 依赖版本以 `requirements.txt` 为准。可在自己的 Python 虚拟环境中运行 `python3 -m pip install -r requirements.txt` 准备依赖。导入通过后：
+需要 macOS 27 或更新版本、Apple Silicon、Command Line Tools 和 Python 3。Python 依赖版本以 `requirements.txt` 为准。可在自己的 Python 虚拟环境中运行 `python3 -m pip install -r requirements.txt` 准备依赖。导入通过后：
 
 ```sh
 make build
