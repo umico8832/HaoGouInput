@@ -33,7 +33,7 @@ def source_hashes():
     names=["project.json","base_program.json","project.py","build_offline.py","build_preferences.py",
            "component_policy.py","network_policy.py","device_grade_policy.py","native_network_policy.py","native_network_guards.json",
            "network_audit.py","network_review.json","run_native_network_tests.py","native_network_probe.mm","run_core_adapter_tests.py",
-           "offline_compatibility.mm","offline_network.mm","offline_network.h","dictionary_save_guard.mm","dictionary_save_guard.h",
+           "offline_compatibility.mm","offline_network.mm","offline_network.h","dictionary_save_guard.mm","dictionary_save_guard.h","dictionary_import.mm","dictionary_import.h",
            "statistics_storage.mm","statistics_storage.h","statistics_heatmap.mm","statistics_heatmap.h","local_settings.mm","local_settings.h",
            "input_core_adapter.mm","input_core_adapter.h","preferences_customization.mm",
            "input_source_guard_client.mm","input_source_guard_client.h","build_input_source_guard.py",

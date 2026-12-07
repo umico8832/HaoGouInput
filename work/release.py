@@ -162,6 +162,7 @@ def _verify(dictionary_save_report=None):
     import network_audit
     import run_input_source_guard_tests
     import run_backup_tests
+    import run_dictionary_import_tests
     manifest=json.loads((ROOT/"build/patch-manifest.json").read_text())
     if manifest.get("build_sources")!=sources:
         raise RuntimeError("Production sources changed after the build; run make build before verification")
@@ -203,6 +204,7 @@ def _verify(dictionary_save_report=None):
         "device_grade":run_device_grade_tests.run(),
         "input_source_guard":run_input_source_guard_tests.run(run_contacts_tests.SESSION,register_source=False),
         "data_backup":run_backup_tests.run(),
+        "dictionary_import":run_dictionary_import_tests.run(),
         "dictionary_save_guard":cached_save_report or dictionary_save_verification(),
     }
     ensure_unchanged(sources, inventory, tools)

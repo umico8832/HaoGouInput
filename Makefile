@@ -78,6 +78,10 @@ verify-window:
 verify-navigation:
 	$(DEV_RUN) python3 work/run_settings_navigation_tests.py --interface $(SETTINGS_UI)
 
+.PHONY: verify-dictionary-import
+verify-dictionary-import:
+	$(DEV_RUN) python3 work/run_dictionary_import_tests.py
+
 .PHONY: verify-backup
 verify-backup:
 	$(DEV_RUN) python3 work/run_backup_tests.py

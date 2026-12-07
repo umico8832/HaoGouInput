@@ -2,6 +2,7 @@
 // 新界面不直接写配置：每个设置项都对应一个隐藏的原生控件，修改时设置原生控件的值并发送它原来的 action，
 // 由原生代码负责保存和通知输入进程。
 #import <AppKit/AppKit.h>
+#import "dictionary_import.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

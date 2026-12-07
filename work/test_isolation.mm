@@ -123,7 +123,32 @@ NSString *HaoGouTestSandboxProfile(NSString *base) {
     return profile;
 }
 
+// 在产品重映射的下层隔离旧 DO 名。产品回归时，HT 也只能误连本会话的替身。
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static IMP OriginalDORegister, OriginalDOLookup, OriginalDOConnection;
+static NSString *TestDOName(NSString *name) {
+    return [name isEqual:@"SOGOU_NOTIFY_SERVER"] ? [HAOGOU_INPUT_SOURCE stringByAppendingString:@".legacyNotifyFixture"] : name;
+}
+static BOOL TestDORegister(id obj,SEL sel,NSString *name) {
+    return ((BOOL(*)(id,SEL,id))OriginalDORegister)(obj,sel,TestDOName(name));
+}
+static id TestDOLookup(id obj,SEL sel,NSString *name,NSString *host) {
+    return ((id(*)(id,SEL,id,id))OriginalDOLookup)(obj,sel,TestDOName(name),host);
+}
+static id TestDOConnection(id obj,SEL sel,NSString *name,NSString *host) {
+    return ((id(*)(id,SEL,id,id))OriginalDOConnection)(obj,sel,TestDOName(name),host);
+}
+static void IsolateLegacyDO(void) {
+    Class cls=NSConnection.class;
+    OriginalDORegister=method_setImplementation(class_getInstanceMethod(cls,@selector(registerName:)),(IMP)TestDORegister);
+    OriginalDOLookup=method_setImplementation(class_getClassMethod(cls,@selector(rootProxyForConnectionWithRegisteredName:host:)),(IMP)TestDOLookup);
+    OriginalDOConnection=method_setImplementation(class_getClassMethod(cls,@selector(connectionWithRegisteredName:host:)),(IMP)TestDOConnection);
+}
+#pragma clang diagnostic pop
+
 void HaoGouTestSandboxReady(void) {
+    IsolateLegacyDO();
     SandboxReady=YES;
     pid_t owner=[Session[@"owner_pid"] intValue];
     if (owner<=1) _exit(80);

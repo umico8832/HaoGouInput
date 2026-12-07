@@ -23,6 +23,8 @@
 #import "test_isolation.h"
 #endif
 
+void HaoGouInstallDictionaryImport(NSString *dataRoot);
+
 static IMP OriginalSettingGetter;
 static IMP OriginalInputMenu;
 static IMP OriginalDeactivateServer;
@@ -473,6 +475,7 @@ __attribute__((constructor)) static void InstallOfflineProtection(void) {
 #ifdef HAOGOU_TEST_SANDBOX
         HaoGouTestSandboxReady();
 #endif
+        HaoGouInstallDictionaryImport(dataRoot);
         DisableSystemAddressBook();
 #ifdef SG_OFF_PREFERENCES
         [NSDistributedNotificationCenter.defaultCenter addObserverForName:[HAOGOU_INPUT_SOURCE stringByAppendingString:@".pauseForDataBackup"] object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){

@@ -57,6 +57,8 @@ WORK_FILES = frozenset({
     "work/delivery_regressions.py", "work/device_grade_policy.py",
     "work/device_grade_probe.mm", "work/dictionary_save_guard.h",
     "work/dictionary_save_guard.mm", "work/dictionary_save_guard_probe.mm",
+    "work/dictionary_import.h", "work/dictionary_import.mm", "work/dictionary_import_probe.mm",
+    "work/dictionary_import_client_probe.mm", "work/run_dictionary_import_tests.py",
     "work/engine_host_probe.mm", "work/engine_input_contract_probe.h",
     "work/engine_input_contract_probe.mm", "work/engine_learning_probe.h",
     "work/engine_learning_probe.mm", "work/engine_probe.mm",
