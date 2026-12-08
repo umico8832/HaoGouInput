@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 import argparse
-import base64
 import json
 import os
 from pathlib import Path
@@ -21,7 +20,6 @@ PAGE_STYLE = """<!doctype html><meta charset="utf-8"><meta name="color-scheme" c
 <style>
 body{font:13px -apple-system,"PingFang SC",sans-serif;line-height:1.6;margin:0 4px}
 h1{font-size:15px;font-weight:600;margin:0 0 10px}
-h2{font-size:13px;font-weight:600;margin:16px 0 4px}
 ol,ul{padding-left:20px;margin:4px 0}
 li{margin:2px 0}
 p{margin:6px 0}
@@ -30,27 +28,20 @@ p{margin:6px 0}
 """
 
 WELCOME = PAGE_STYLE + """<h1>好狗输入法 {version}</h1>
-<p>基于搜狗输入法 Mac 版精简的离线拼音输入法。不联网，词库、学习记录和输入统计只保存在这台 Mac 上。</p>
-<h2>安装前</h2>
+<p>基于搜狗输入法 Mac 版精简的离线拼音输入法。不联网，数据只存在这台 Mac 上。</p>
 <ul>
 <li>需要 Apple Silicon Mac，macOS {minimum} 或更新版本。</li>
-<li>安装包只用于首次安装，发现已经装了好狗时会停止。要重装，请先在好狗设置的“数据”页卸载。旧版设置没有卸载入口时，可使用“卸载好狗输入法.command”。个人数据默认保留。</li>
-<li>安装时按系统要求输入管理员密码。</li>
+<li>已经装了好狗的话，先卸载旧版再安装，步骤见使用说明。</li>
 </ul>
 """
 
 CONCLUSION = PAGE_STYLE + """<h1>还差一步：把好狗添加到输入法</h1>
 <ol>
 <li>打开“系统设置 → 键盘”，在“文字输入”一栏点“编辑…”。</li>
-<li>点左下角“+”，在左侧选“简体中文”，找到“好狗输入法”，点“添加”。</li>
-<li>从菜单栏的输入法菜单切到好狗输入法，打几个字试试。</li>
+<li>点左下角“+”，选“简体中文”里的“好狗输入法”，点“添加”。</li>
+<li>从菜单栏切到好狗，打几个字试试。</li>
 </ol>
-<p class="note">列表里找不到好狗时，先退出并重新打开系统设置；仍然没有就注销后重新登录。系统询问是否允许第三方输入法时，确认名称是好狗输入法后允许。</p>
-<h2>之后</h2>
-<ul>
-<li>设置：切到好狗后，点菜单栏的输入法菜单，选“设置…”。</li>
-<li>卸载：打开好狗设置的“数据”页，点“卸载…”，按系统提示授权。个人数据默认保留，勾选同时删除个人数据后会移入废纸篓。</li>
-</ul>
+<p class="note">列表里没有好狗时，退出系统设置再打开。</p>
 """
 
 
@@ -64,40 +55,9 @@ def trash(path):
 
 def compile_tool(destination, *, standalone=True):
     run("xcrun", "swiftc", "-parse-as-library", "-target", "arm64-apple-macos" + project.CONFIG["minimum_macos"],
-        project.ROOT / "first_install_tool.swift", project.ROOT / "uninstall_result.swift", "-o", destination)
+        project.ROOT / "first_install_tool.swift", "-o", destination)
     if standalone:
         run("/usr/bin/codesign", "--verify", "--strict", destination)
-
-
-def write_uninstaller(tool, destination):
-    encoded = base64.b64encode(tool.read_bytes()).decode("ascii")
-    lines = "\n".join(encoded[index:index + 76] for index in range(0, len(encoded), 76))
-    checksum = release.digest(tool)
-    destination.write_text("""#!/bin/sh
-set -eu
-umask 077
-for argument in "$@"; do
-    if [ "$argument" = "--help" ]; then
-        printf '%s\\n' '用法 ./卸载好狗输入法.command [--trash-data]' '默认保留个人数据。--trash-data 将当前账户的好狗数据移入废纸篓。' '请以当前登录用户运行，程序移除时会请求管理员授权。'
-        exit 0
-    fi
-done
-temporary=$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/haogou-uninstall.XXXXXXXX")
-temporary=$(CDPATH= cd -- "$temporary" && pwd -P)
-tool="$temporary/tool"
-cleanup() {
-    if [ -x "$tool" ]; then "$tool" trash-temporary "$temporary" || printf '%s\\n' "临时工具保留于 $temporary" >&2; fi
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-/usr/bin/base64 -D > "$tool" <<'HAOGOU_TOOL'
-""" + lines + "\nHAOGOU_TOOL\n" +
-        'actual=$(/usr/bin/shasum -a 256 "$tool")\n' +
-        'if [ "${actual%% *}" != "' + checksum + '" ]; then\n' +
-        '    printf \'%s\\n\' "卸载工具校验失败，临时目录保留于 $temporary" >&2\n    exit 1\nfi\n' +
-        '/bin/chmod 700 "$tool"\n"$tool" uninstall "$@"\n', encoding="utf-8")
-    destination.chmod(0o755)
 
 
 def normalize_payload(root):
@@ -208,8 +168,7 @@ def build():
     outputs = project.ROOT.parent / "outputs"
     outputs.mkdir(exist_ok=True)
     stem = "HaoGouInput-" + project.CONFIG["version"] + "-arm64"
-    destinations = [outputs / (stem + ".pkg"), outputs / "卸载好狗输入法.command",
-                    outputs / (stem + "-首次安装检查.json")]
+    destinations = [outputs / (stem + ".pkg"), outputs / (stem + "-首次安装检查.json")]
     if any(path.is_symlink() or (path.exists() and not path.is_file()) for path in destinations):
         raise RuntimeError("Output paths must be ordinary files")
     app_update.verify_app(project.APP)
@@ -217,14 +176,13 @@ def build():
     if metadata.get("HaoGouProjectVersion") != project.CONFIG["version"]:
         raise RuntimeError("Build product version differs from project.json. Run make build first.")
     settings = project.settings_bundle(project.APP)
-    uninstaller = settings / "Contents/Helpers/HaoGouUninstall.app"
-    for bundle in (project.APP, settings, uninstaller):
+    for bundle in (project.APP, settings):
         info = bundle / "Contents/Info.plist"
         if not info.is_file() or plistlib.loads(info.read_bytes()).get("LSMinimumSystemVersion") != project.CONFIG["minimum_macos"]:
-            raise RuntimeError("Build product requirements or uninstaller differ from project.json. Run make build first.")
+            raise RuntimeError("Build product requirements differ from project.json. Run make build first.")
     original = release.build_inventory(project.APP)
     tool_sources = {name: release.digest(project.ROOT / name)
-                    for name in ("first_install.py", "first_install_tool.swift", "uninstall_result.swift")}
+                    for name in ("first_install.py", "first_install_tool.swift")}
     stage = Path(tempfile.mkdtemp(prefix="haogou-first-install-"))
     published = []
     try:
@@ -265,20 +223,17 @@ def build():
         run("/usr/bin/productbuild", "--distribution", dist, "--resources", resources,
             "--package-path", stage, package)
         report = inspect_package(package, stage, staged_inventory, tool)
-        uninstaller = stage / destinations[1].name
-        write_uninstaller(tool, uninstaller)
-        run("/bin/sh", "-n", uninstaller)
         if tool_sources != {name: release.digest(project.ROOT / name) for name in tool_sources}:
             raise RuntimeError("Installer sources changed during packaging")
         if release.build_inventory(project.APP) != original:
             raise RuntimeError("Build changed during packaging, retry after the other build completes")
         report.update({"version": project.CONFIG["version"], "package": package.name,
-                       "package_sha256": release.digest(package), "uninstaller_sha256": release.digest(uninstaller),
+                       "package_sha256": release.digest(package),
                        "developer_signed": False, "notarized": False, "installer_sources": tool_sources,
-                       "acceptance": "pending_user_L3_clean_account_install_enable_type_uninstall",
+                       "acceptance": "pending_user_L3_manual_uninstall_reinstall_enable_type",
                        "application_backend_regression": "not_run_by_this_target",
                        "pkgbuild_diagnostics": package_result.stderr.splitlines()})
-        (stage / destinations[2].name).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        (stage / destinations[1].name).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         for destination in destinations:
             if destination.exists():
                 trash(destination)

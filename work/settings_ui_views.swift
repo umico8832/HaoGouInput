@@ -421,7 +421,6 @@ private struct DetailLabel: View {
 
 private struct DataPage: View {
     @ObservedObject var model: SettingsModel
-    @State private var uninstalling = false
     @State private var importing = false
 
     private var settingsWindow: NSWindow? {
@@ -463,38 +462,6 @@ private struct DataPage: View {
                            + "搜狗词库里的词已加到好狗现有的词库里，打字时就能用到。")
             }
         }
-    }
-
-    // 确认后由卸载工具弹管理员密码框；成功时设置自己退出，取消时什么都不变。
-    private func confirmUninstall() {
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" }),
-              window.attachedSheet == nil else { return }
-        let alert = NSAlert()
-        alert.messageText = "卸载好狗输入法？"
-        alert.informativeText = "词库、学习记录、短语和输入统计默认保留，重新安装后可以继续使用。卸载需要输入管理员密码。"
-        alert.showsSuppressionButton = true
-        alert.suppressionButton?.title = "同时删除个人数据（移到废纸篓）"
-        alert.suppressionButton?.state = .off
-        alert.addButton(withTitle: "卸载").hasDestructiveAction = true
-        alert.addButton(withTitle: "取消")
-        alert.beginSheetModal(for: window) { response in
-            guard response == .alertFirstButtonReturn else { return }
-            let trashData = alert.suppressionButton?.state == .on
-            uninstalling = true
-            Task { @MainActor in
-                let result = await SettingsUninstaller.uninstall(trashData: trashData)
-                uninstalling = false
-                if case .failure(let message) = result { showUninstallFailure(message, in: window) }
-            }
-        }
-    }
-
-    private func showUninstallFailure(_ message: String, in window: NSWindow) {
-        let alert = NSAlert()
-        alert.messageText = "没能卸载"
-        alert.informativeText = message
-        alert.addButton(withTitle: "好")
-        alert.beginSheetModal(for: window)
     }
 
     var body: some View {
@@ -540,16 +507,6 @@ private struct DataPage: View {
                     Button("重置…") { model.backend.restoreAllDefaults() }
                 }
                 .background(SettingHighlight(model: model, id: "恢复全部默认设置").padding(-6))
-            }
-            Section {
-                LabeledContent("卸载好狗输入法") {
-                    HStack(spacing: 8) {
-                        if uninstalling { ProgressView().controlSize(.small) }
-                        Button("卸载…") { confirmUninstall() }
-                            .disabled(uninstalling)
-                    }
-                }
-                .background(SettingHighlight(model: model, id: "卸载好狗输入法").padding(-6))
             }
         }
         .formStyle(.grouped)

@@ -2,7 +2,7 @@
   "name": "SGOffInput",
   "display_name": "好狗输入法",
   "version": "1.0.0",
-  "build_number": "43",
+  "build_number": "47",
   "base_version": "6.25.1.11973",
   "bundle_identifier": "dev.sgoff.inputmethod.sogou",
   "input_source_identifier": "dev.sgoff.inputmethod.sogou.pinyin",

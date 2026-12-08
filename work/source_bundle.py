@@ -29,7 +29,6 @@ DOC_SUFFIXES = frozenset({".md", ".html"})
 # index. Local accessibility-permission helpers are deliberately absent.
 WORK_FILES = frozenset({
     "work/first_install.py", "work/first_install_tool.swift", "work/test_first_install.py",
-    "work/settings_ui_uninstall.swift", "work/uninstall_result.swift",
     "work/backup_storage.swift", "work/backup_application.swift", "work/backup_main.swift",
     "work/backup_platform.h", "work/backup_platform.m", "work/data_access_lock.h", "work/build_backup.py",
     "work/backup_tests.swift", "work/backup_ui_probe.mm", "work/backup_statistics_probe.mm", "work/run_backup_tests.py",
