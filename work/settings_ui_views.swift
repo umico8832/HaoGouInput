@@ -423,9 +423,20 @@ private struct DataPage: View {
     @ObservedObject var model: SettingsModel
     @State private var uninstalling = false
     @State private var importing = false
-    @State private var importResult: Result<String, ImportFailure>?
 
-    private struct ImportFailure: Error { let message: String }
+    private var settingsWindow: NSWindow? {
+        NSApp.windows.first(where: { $0.identifier?.rawValue == "HaoGouSettingsUI" })
+    }
+
+    // 导入结果跟备份、恢复一样用提示框告诉用户，不只在页面上留一行字。
+    private func showResult(_ title: String, _ text: String) {
+        guard let window = settingsWindow else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
 
     private func chooseDictionary() {
         presentOpenPanel({ panel in
@@ -441,15 +452,15 @@ private struct DataPage: View {
     // 原生导入没有进度，导入期间和备份一样把窗口置灰，备份、恢复也就点不了。
     private func importDictionary(_ url: URL) {
         importing = true
-        importResult = nil
         model.backupPaused = true
         HaoGouImportChineseDictionary(url) { added, error in
             importing = false
             model.backupPaused = false
             if let error {
-                importResult = .failure(ImportFailure(message: error.localizedDescription))
+                showResult("没能导入", error.localizedDescription)
             } else {
-                importResult = .success(added.map { "导入完成，加入 \($0.intValue) 个词" } ?? "导入完成")
+                showResult("词库已导入", (added.map { "加入了 \($0.intValue) 个词。" } ?? "")
+                           + "搜狗词库里的词已加到好狗现有的词库里，打字时就能用到。")
             }
         }
     }
@@ -519,12 +530,6 @@ private struct DataPage: View {
                     Text("选择搜狗输入法导出的 .bin 文件，词会加到现有词库里")
                 }
                 .background(SettingHighlight(model: model, id: "导入搜狗词库").padding(-6))
-            } footer: {
-                switch importResult {
-                case .success(let message): Text(message).foregroundStyle(.secondary)
-                case .failure(let failure): Text(failure.message).foregroundStyle(.red)
-                case nil: EmptyView()
-                }
             }
             Section {
                 LabeledContent("数据文件夹") {
