@@ -17,7 +17,7 @@
 
 ## 下载
 
-在本仓库的 Releases 页面下载安装包 `HaoGouInput-<版本>-arm64.pkg`。
+到 [Releases 页面](https://github.com/umico8832/HaoGouInput/releases/latest) 下载安装包 `HaoGouInput-<版本>-arm64.pkg`。
 
 ## 安装
 
@@ -64,15 +64,15 @@
 简单说：先让好狗停下来，再把程序拖进废纸篓。
 
 1. 打开“系统设置 → 键盘”，在“文字输入”一栏点“编辑…”，选中好狗输入法，点左下角“−”。
-2. 打开“活动监视器”（在“应用程序 → 实用工具”里），在右上角搜索“好狗”。把列出的进程（好狗输入法、好狗输入源保持，开着设置的话还有好狗输入法设置）逐个选中，点工具栏上的 ⓧ，选“退出”。
-3. 打开访达，按 ⌘⇧G，输入 `/Library/Input Methods/` 回车，把 `SGOffInput` 拖进废纸篓，它就是好狗输入法；按提示输入管理员密码。同一个文件夹里的 `SogouInput` 是原版搜狗，别动它。
+2. 打开“活动监视器”（在“应用程序 → 实用工具”里），在右上角搜索“好狗”，搜到几个就退出几个：选中，点工具栏上的 ⓧ，选“退出”。
+3. 打开访达，按 ⌘⇧G，输入 `/Library/Input Methods/` 回车，把 `SGOffInput` 拖进废纸篓，它就是好狗输入法；按提示输入管理员密码。如果还装着搜狗输入法，旁边会有一个 `SogouInput`，那是搜狗的，别拖错。
 
 第 3 步提示“因为它已打开”，说明还有好狗的进程没退出，回到第 2 步再看一遍。
 
-卸载只移除程序，词库、学习记录、短语、设置和统计都留在这台 Mac 上，以后重新安装可以接着用。要把这些也删掉，先在设置里做一次备份以防万一，卸载后把下面这些移到废纸篓：
+卸载只移除程序，词库、学习记录、短语、设置和统计都留在这台 Mac 上，以后重新安装可以接着用。想把这些也删掉，再把下面几项拖进废纸篓：
 
-- `~/Library/Application Support/HaoGouInput`（个人数据）
-- `~/Library/Application Support/SGOff`（指向上面文件夹的替身）
+- `~/Library/Application Support/HaoGouInput`
+- `~/Library/Application Support/SGOff`
 - `~/Library/Preferences/dev.sgoff.inputmethod.sogou.plist`
 - `~/Library/Preferences/dev.sgoff.SGOffPreference.plist`
 
@@ -80,7 +80,7 @@
 
 ## 重装或换新版本
 
-安装包发现已经装了好狗时会停止安装。先按上面的步骤卸载，再用新的安装包安装，然后按“启用”的步骤加回好狗。个人数据不受影响，装好后接着用。
+已经装着好狗时，安装包会提示安装失败。先按上面的步骤卸载，再用新的安装包安装；装好后输入法菜单里没有好狗，就按“启用”的步骤加回。个人数据不受影响，装好后接着用。
 
 ## 数据与隐私
 
@@ -94,4 +94,4 @@
 
 **能和原版搜狗输入法同时装吗？** 可以，两者的程序和数据分开，互不影响。
 
-**会自动更新吗？** 不会。好狗不联网，新版本需要到 Releases 页面手动下载。
+**会自动更新吗？** 不会。好狗不联网，新版本需要到 [Releases 页面](https://github.com/umico8832/HaoGouInput/releases) 手动下载。
