@@ -2,6 +2,8 @@
 
 基于搜狗输入法 Mac 版 6.25.1 的离线精简版拼音输入法，由个人维护，不是搜狗官方产品。需要 Apple Silicon 和 macOS 27 或更新版本。
 
+介绍页：<https://haogou.umico.space>
+
 ## 下载和安装
 
 到 [Releases](https://github.com/umico8832/HaoGouInput/releases) 下载 `HaoGouInput-<版本>-arm64.pkg`。安装包没有苹果开发者签名，第一次打开要到“系统设置 → 隐私与安全性”点“仍要打开”。安装、启用、输入源保持、导入搜狗词库、备份和卸载的步骤见[使用说明](docs/user/README.md)。

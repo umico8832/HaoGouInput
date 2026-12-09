@@ -5,11 +5,8 @@
 ## 当前版本
 
 - 1.0.0（build 47），用户的正式安装就是这一版，用安装包装上。正式安装版本、构建是否已验证和有效回退命令以 `make status` 为准，开发版本以 `work/project.json` 为准。
-
-## 进行中
-
-- 发布：L3 已通过（[L3-1.0.0](../acceptance/L3-1.0.0-2026-12-08.md)）。用户最后把关后推送，把仓库 umico8832/HaoGouInput 改为公开，发 Release 1.0.0，只放安装包。
-- 宣传页 `outputs/showcase/`，不卡发布。已按 1.0 改版（文字压短，换 1.0 截图和数字），发了私有链接，等用户审；要公开由用户在页面的分享菜单里设置。
+- 2026-12-09 仓库 umico8832/HaoGouInput 改为公开，发布 [Release 1.0.0](https://github.com/umico8832/HaoGouInput/releases/tag/v1.0.0)，只放安装包。
+- 介绍页 <https://haogou.umico.space>，源文件在不入库的 `outputs/showcase/`，放在服务器 `/var/www/haogou/`；上传办法记在服务器的 `/opt/web/README.md`。
 
 ## 验收缺口
 
@@ -30,5 +27,4 @@
 
 ## 下一步
 
-1. 用户审完发布材料后，Claude 推送、公开仓库、发 Release 1.0.0；公开时把 [Git 规则](../development/git-rules.md)里的“保持私有”改掉。
-2. 用户审宣传页。
+- 暂无排定的开发任务。新用户首次安装的缺口靠用户反馈补。
