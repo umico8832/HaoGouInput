@@ -1,9 +1,9 @@
 import json
 from contextlib import nullcontext
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
-import uuid
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -68,6 +68,54 @@ def keyboard_tooling_checks():
                 pass
             result = json.loads((root / "keyboard.json").read_text())
             checks["client_crash_preserves_unknown_window_and_event_state"] = result["passed"] is False and result["probe_started"] and result["window_opened"] is None and result["key_events_posted"] is None
+    return checks
+
+
+def registration_preferences_checks():
+    checks = {}
+    with tempfile.TemporaryDirectory(prefix="input-source-preferences-") as temporary:
+        root = Path(temporary)
+        binary = root / "preferences-test"
+        subprocess.run(["xcrun", "swiftc", "-D", "HAOGOU_PREFERENCE_TEST", "-module-cache-path", str(root / "module-cache"),
+                        str(project.ROOT / "test_input_source_preferences.swift"), "-o", str(binary)],
+                       check=True, capture_output=True)
+        bundle = "dev.ht999t.inputmethod.test"
+        transaction = root / "preferences-transaction.json"
+        preferences = root / "registration-preferences.plist"
+        key = "AppleEnabledThirdPartyInputSources"
+
+        def seed(rows):
+            preferences.write_bytes(plistlib.dumps({} if rows is None else {key: rows}))
+
+        def command(name):
+            return [str(binary), name, bundle, bundle + ".pinyin", str(transaction)]
+
+        def action(name):
+            return json.loads(subprocess.check_output(command(name), text=True))
+
+        other = {"Bundle ID": "synthetic.unrelated", "InputSourceKind": "Keyboard Input Method"}
+        existing = {"Bundle ID": bundle, "InputSourceKind": "Keyboard Input Method"}
+        seed([other, existing])
+        prepared = action("prepare")
+        checks["prepare_preserves_unrelated_and_existing_entries"] = (
+            prepared["other_input_sources_unchanged"] and len(prepared["entries_after"]) == 2)
+        action("prepare")
+        added_other = {"Bundle ID": "synthetic.concurrent", "InputSourceKind": "Keyboard Input Method"}
+        seed([other, added_other] + prepared["entries_after"])
+        restored = action("restore")
+        checks["restore_preserves_concurrent_entries_and_original_ht_entry"] = (
+            restored["other_input_sources_unchanged"] and restored["entries_after"] == [existing] and not transaction.exists())
+        seed(None)
+        action("prepare")
+        restored = action("restore")
+        checks["missing_preference_round_trip"] = (
+            restored["entries_after"] == [] and not transaction.exists() and key not in plistlib.loads(preferences.read_bytes()))
+        action("prepare")
+        data = json.loads(transaction.read_text())
+        data["bundle_id"] = "synthetic.other"
+        transaction.write_text(json.dumps(data))
+        rejected = subprocess.run(command("restore"), capture_output=True)
+        checks["mismatched_transaction_rejected"] = rejected.returncode == 78
     return checks
 
 
@@ -206,47 +254,7 @@ def run():
                 test_input_source.third_party_registration(session, "prepare")
             except ValueError:
                 checks["formal_identity_rejected_before_preferences"] = not command.called
-        domain = "dev.haogou.preference-tests." + uuid.uuid4().hex
-        binary = root / "preferences-test"
-        subprocess.run(["xcrun", "swiftc", "-D", "HAOGOU_PREFERENCE_TEST",
-                        str(project.ROOT / "test_input_source_preferences.swift"), "-o", str(binary)],
-                       check=True, capture_output=True)
-        bundle = "dev.ht999t.inputmethod.test"
-        transaction = root / "preferences-transaction.json"
-        key = "AppleEnabledThirdPartyInputSources"
-        code = '''import Foundation
-let key=CommandLine.arguments[2] as CFString,domain=CommandLine.arguments[1] as CFString
-let value=try JSONSerialization.jsonObject(with:Data(CommandLine.arguments[3].utf8),options:.fragmentsAllowed)
-CFPreferencesSetValue(key,value is NSNull ? nil:value as CFPropertyList,domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost)
-guard CFPreferencesSynchronize(domain,kCFPreferencesCurrentUser,kCFPreferencesAnyHost) else {exit(74)}'''
-        def seed(rows):
-            subprocess.run(["xcrun", "swift", "-e", code, domain, key, json.dumps(rows)], check=True, capture_output=True)
-        def action(name):
-            return json.loads(subprocess.check_output([str(binary), name, bundle, bundle + ".pinyin", str(transaction), domain], text=True))
-        other = {"Bundle ID": "synthetic.unrelated", "InputSourceKind": "Keyboard Input Method"}
-        existing = {"Bundle ID": bundle, "InputSourceKind": "Keyboard Input Method"}
-        try:
-            seed([other, existing])
-            prepared = action("prepare")
-            checks["prepare_preserves_unrelated_and_existing_entries"] = prepared["other_input_sources_unchanged"] and len(prepared["entries_after"]) == 2
-            action("prepare")
-            added_other = {"Bundle ID": "synthetic.concurrent", "InputSourceKind": "Keyboard Input Method"}
-            seed([other, added_other] + prepared["entries_after"])
-            restored = action("restore")
-            checks["restore_preserves_concurrent_entries_and_original_ht_entry"] = restored["other_input_sources_unchanged"] and restored["entries_after"] == [existing] and not transaction.exists()
-            seed(None)
-            action("prepare")
-            restored = action("restore")
-            checks["missing_preference_round_trip"] = restored["entries_after"] == [] and not transaction.exists()
-            action("prepare")
-            data = json.loads(transaction.read_text())
-            data["bundle_id"] = "synthetic.other"
-            transaction.write_text(json.dumps(data))
-            rejected = subprocess.run([str(binary), "restore", bundle, bundle + ".pinyin", str(transaction), domain], capture_output=True)
-            checks["mismatched_transaction_rejected"] = rejected.returncode == 78
-        finally:
-            seed(None)
-            (Path.home() / "Library/Preferences" / (domain + ".plist")).unlink(missing_ok=True)
+    checks.update(registration_preferences_checks())
     if not all(checks.values()): raise RuntimeError("Input source cleanup safety checks failed: " + json.dumps(checks))
     return {"passed": True, "checks": checks, "real_input_sources_modified": False}
 
