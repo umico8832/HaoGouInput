@@ -6,7 +6,7 @@
 
 - 1.0.0（build 47），用户的正式安装就是这一版，用安装包装上。正式安装版本、构建是否已验证和有效回退命令以 `make status` 为准，开发版本以 `work/project.json` 为准。
 - 2026-12-09 仓库 umico8832/HaoGouInput 改为公开，发布 [Release 1.0.0](https://github.com/umico8832/HaoGouInput/releases/tag/v1.0.0)，只放安装包。
-- 介绍页 <https://haogou.umico.space>，源文件在不入库的 `outputs/showcase/`，放在服务器 `/var/www/haogou/`；上传办法记在服务器的 `/opt/web/README.md`。
+- 介绍页 <https://haogouinput.umico.space>，源文件在不入库的 `outputs/showcase/`，放在服务器 `/var/www/haogouinput/`；上传办法记在服务器的 `/opt/web/README.md`。
 
 ## 验收缺口
 

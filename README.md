@@ -2,7 +2,7 @@
 
 基于搜狗输入法 Mac 版 6.25.1 的离线精简版拼音输入法，由个人维护，不是搜狗官方产品。需要 Apple Silicon 和 macOS 27 或更新版本。
 
-介绍页：<https://haogou.umico.space>
+介绍页：<https://haogouinput.umico.space>
 
 ## 下载和安装
 
